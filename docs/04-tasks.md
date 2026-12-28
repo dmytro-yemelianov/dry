@@ -12,9 +12,9 @@ Legend: `[ ]` todo, `[~]` partially landed, `[x]` landed for the current v0 scop
 The current milestone; its scope and exit gate are in [`02-roadmap.md`](02-roadmap.md). GitHub issues in
 the "Core re-verification" milestone hold the details.
 
-- `[~]` **V1.1** (L) **Safety train for v0.13.0.** Merged: unsafe outputs disabled (#367), dependency
-  advisories cleared (#368), repository guards (#370), cached CI tools (#372). In review: the
-  `rewrite-gcode` fixes and the LinuxCNC before/after comparison.
+- `[x]` **V1.1** (L) **Safety train for v0.13.0.** Unsafe outputs disabled (#367), dependency advisories
+  cleared (#368), repository guards (#370), cached CI tools (#372), and the `rewrite-gcode` fixes with
+  the LinuxCNC before/after comparison (#392). Follow-ups: #391.
 - `[ ]` **V1.2** (M) `--mode max` lifts CNC cuts above their programmed depth (#382).
 - `[ ]` **V1.3** (M) The verifier misses cold extrusion on `G0` and flow on the first move (#383).
 - `[ ]` **V1.4** (M) Holder and monotonic-Z checks look only at end points (#384).
