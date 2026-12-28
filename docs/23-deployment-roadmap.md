@@ -32,6 +32,8 @@ The supported embedded alternative is `dry-wasm`/`@dry/sdk`, which runs locally 
 
 ## Current truth
 
+**Paused on 2026-12-28** until the core re-verification milestone in [`02-roadmap.md`](02-roadmap.md) is done.
+
 The topology is implemented, locally tested and deployment-config validated. That is not evidence
 that a public service is live. Until Cloudflare resources are provisioned and the authenticated
 staging job plus rollback drill succeed, docs and release notes must use **implemented** or
