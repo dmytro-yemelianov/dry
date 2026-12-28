@@ -109,10 +109,6 @@ reports how many motion lines it kept.
 - **`--mode max` lifts CNC cuts.** Its z-hop pass raises every move that deposits nothing, which on a
   mill is every cut, and the safety gate accepts the result. `--optimize --reorder-travel` changes such
   moves too. Use `safe` for CNC programs.
-- **`--mode max` and `--optimize --reorder-travel` drop retractions.** Coasting removes the extrusion from
-  the end of a run. A retraction there (`G1 E-0.8`), or any other extrusion in place, has no length and
-  goes with it. The `G1 E0.8` that follows stays, so the nozzle oozes on the travel and over-extrudes
-  after it. Do not use either on files that retract with `E` words.
 - **`M221` scales extrusion but not retraction.** Import applies the flow factor to positive `E` only, so
   under `M221 S90` a rewrite retracts 0.8 mm for `E-0.8` and primes 0.72 mm for `E0.8`. Firmware may well
   scale both; this has not been tested on a machine. Compare the primes in a rewritten file that uses

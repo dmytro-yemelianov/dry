@@ -31,6 +31,11 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
   trade places within a layer, and an order that is not shorter is not used. `rewrite-gcode` refuses any
   replacement that ends elsewhere than the source. Check files written by earlier versions with either
   option.
+- **`--mode max` and `--reorder-travel` no longer lose retractions.** Coasting removed a `G1 E-0.8` at the end
+  of a run and kept the `G1 E0.8` after the travel, so the nozzle oozed on every such travel and
+  over-extruded after it. Coasting now acts on the last bead before the retraction. Reordering keeps each
+  prime behind its own retraction. Do not print files that earlier versions wrote with either option if
+  the slicer retracts with `E` words.
 - **`rewrite-gcode` handles programs with jumps and subprograms.** It deleted the line numbers that `M97`
   jumps to, and wrote a subprogram called under `G91` in absolute coordinates. Labelled lines are now
   copied, and modes and position are unknown after a call or label until the file states them again.

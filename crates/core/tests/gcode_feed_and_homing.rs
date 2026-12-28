@@ -1126,9 +1126,23 @@ fn same_print_on(
         // be the last of its run.
         let (mut total, mut coasted) = (0.0, 0.0);
         for event in source {
-            let share = (0.3 / distance(event.from, event.to)).min(0.5);
+            let length = distance(event.from, event.to);
             total += event.extruded;
-            coasted += event.extruded * share;
+            if length > 0.0 && event.extruded > 0.0 {
+                coasted += event.extruded * (0.3 / length).min(0.5);
+            }
+        }
+        // Every retraction is still there, and still followed by its own prime.
+        let (pulled, starved, primed) = filament_state(source);
+        let (pulled_now, starved_now, primed_now) = filament_state(written);
+        if (pulled - pulled_now).abs() > 1e-5 * (1 + written.len()) as f64
+            || starved_now > starved + 1e-5
+            || primed_now > primed + 1e-5
+        {
+            return Err(format!(
+                "retracts {pulled_now} instead of {pulled}, prints with {starved_now} mm missing \
+                 (source {starved}) and primes {primed_now} mm too much (source {primed}) before {want:?}"
+            ));
         }
         let extruded: f64 = written.iter().map(|event| event.extruded).sum();
         let slack = 1e-5 * (1 + written.len()) as f64;
@@ -1173,6 +1187,24 @@ fn same_print_on(
         }
     }
     Ok(deposits)
+}
+
+/// Filament retracted in total, the most that was still retracted when a bead began, and the most that
+/// was pushed out in place beyond what had been retracted.
+fn filament_state(events: &[Event]) -> (f64, f64, f64) {
+    let (mut pulled, mut starved, mut primed) = (0.0, 0.0_f64, 0.0_f64);
+    let mut missing = 0.0_f64;
+    for event in events {
+        if event.extruded < 0.0 {
+            pulled -= event.extruded;
+        } else if event.extruded > 0.0 && distance(event.from, event.to) > 0.0 {
+            starved = starved.max(missing);
+        } else {
+            primed = primed.max(event.extruded - missing);
+        }
+        missing = (missing - event.extruded).max(0.0);
+    }
+    (pulled, starved, primed)
 }
 
 fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -1239,6 +1271,27 @@ fn a_reordered_span_ends_where_the_source_does() {
 }
 
 #[test]
+fn a_retraction_before_a_travel_survives_coasting_and_reordering() {
+    let source = "M83\nG1 X0 Y0 Z1 F6000\nG1 X10 E1\nG1 E-0.8\nG0 X50\nG1 E0.8\nG1 X60 E1\n";
+    assert_same_print(source);
+    let out = rewrite(source, &EmitParams::default(), OptimizeMode::Max).unwrap();
+    for line in ["G1 X9.7 E0.97", "G1 X10 E0", "G1 E-0.8", "G1 E0.8"] {
+        assert!(out.iter().any(|written| written == line), "{line}: {out:?}");
+    }
+    // Only some of these travels are retracted, so the islands cannot trade places freely.
+    assert_same_print(
+        "M83\nG1 X0 Y0 Z1 F6000\nG1 X10 E1\nG1 E-0.8\nG0 X50\nG1 E0.8\nG1 X60 E1\nG0 X12\nG1 X20 E1\n\
+         G1 E-0.8\nG0 X70\nG1 E0.8\nG1 X80 E1\n",
+    );
+    // Retracted between all of them, they can.
+    let (_, reordered) = assert_same_print(
+        "M83\nG1 X0 Y0 Z1 F6000\nG1 X10 E1\nG1 E-0.8\nG0 X50\nG1 E0.8\nG1 X60 E1\nG1 E-0.8\nG0 X12\n\
+         G1 E0.8\nG1 X20 E1\nG1 E-0.8\nG0 X70\nG1 E0.8\nG1 X80 E1\n",
+    );
+    assert!(reordered);
+}
+
+#[test]
 fn a_higher_layer_is_not_printed_before_a_lower_one() {
     assert_same_print(
         "M83\nG1 X0 Y0 Z1 F6000\nG1 X10 E1\nG0 X50 Z1\nG1 X60 E1\nG0 X12 Z1.2\nG1 X20 E1\n\
@@ -1278,8 +1331,8 @@ fn a_replacement_that_ends_elsewhere_is_refused() {
     refuses(&|span| span.segments.truncate(1));
 }
 
-/// Printer programs through `max`: islands on several layers with copied lines in between. No bead stays
-/// in place and nothing retracts, because `coasting` drops such extrusion at the end of a run (`docs/14`).
+/// Printer programs through `max`: islands on several layers, some of them behind a retraction, with
+/// copied lines in between.
 #[test]
 fn generated_prints_survive_every_mode() {
     let mut seed = 0x2545_f491_4f6c_dd1d_u64;
@@ -1298,7 +1351,9 @@ fn generated_prints_survive_every_mode() {
     let (mut deposits, mut reordered) = (0, 0);
     for case in 0..600 {
         let absolute = case % 2 == 0;
-        let mut e = 0;
+        // Retract before no travel, before every one, or before some.
+        let habit = below(3);
+        let mut e = 0.0;
         let mut z = 1;
         let mut program = vec![if absolute { "M82" } else { "M83" }.to_string()];
         if below(4) > 0 {
@@ -1309,16 +1364,17 @@ fn generated_prints_survive_every_mode() {
             match below(12) {
                 0..=2 => {
                     for _ in 0..1 + below(3) {
-                        e = if absolute {
-                            e + 1 + below(3)
-                        } else {
-                            1 + below(3)
-                        };
+                        e = if absolute { e } else { 0.0 } + (1 + below(3)) as f64;
                         program.push(format!("G1 {} E{e}{feed}", point(&mut below)));
                     }
                 }
                 3..=8 => {
                     let command = ["G0", "G1"][below(2) as usize];
+                    let retracts = habit == 1 || (habit == 2 && below(2) == 0);
+                    if retracts {
+                        e = if absolute { e } else { 0.0 } - 0.8;
+                        program.push(format!("G1 E{e:.4}"));
+                    }
                     let rise = if below(6) == 0 {
                         z += 1;
                         format!(" Z{z}")
@@ -1326,12 +1382,16 @@ fn generated_prints_survive_every_mode() {
                         String::new()
                     };
                     program.push(format!("{command} {}{rise}{feed}", point(&mut below)));
-                    e = if absolute { e + 1 } else { 1 };
+                    if retracts {
+                        e = if absolute { e } else { 0.0 } + 0.8;
+                        program.push(format!("G1 E{e:.4}"));
+                    }
+                    e = if absolute { e } else { 0.0 } + 1.0;
                     program.push(format!("G1 {} E{e}", point(&mut below)));
                 }
                 9 => program.push(format!("M106 S{} ; {number}", below(255))),
                 10 if absolute => {
-                    e = 0;
+                    e = 0.0;
                     program.push(format!("G92 E0 ; {number}"));
                 }
                 10 => program.push(format!("M221 S{} ; {number}", 80 + 10 * below(3))),

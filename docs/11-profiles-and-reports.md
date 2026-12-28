@@ -451,7 +451,7 @@ differ only in the IR→IR pipeline they run:
 | --- | --- | --- |
 | `safe` | `merge_collinear` | geometry canonicalisation only (no metric or order change) |
 | `balanced` | `safe` + `adaptive_speed` | also shapes feedrate at sharp junctions / tight arcs; no reordering. Consumes the profile's `machine.kinematics` (§1) when present — its max acceleration sets the arc centripetal limit and its max junction velocity caps the per-junction feedrate; absent, it uses the built-in 500 mm/s² default with no junction cap |
-| `max` | `balanced` + `coasting` + `travel_reorder` + `z_hop` | the full order-changing pipeline: trims ooze, reorders independent extrusion runs within a layer to cut travel (the first and last run of a span keep their places), and lifts the nozzle on travels |
+| `max` | `balanced` + `coasting` + `travel_reorder` + `z_hop` | the full order-changing pipeline: trims ooze, reorders independent extrusion runs within a layer to cut travel (the first and last run of a span keep their places, and so do runs next to a change between retracted and unretracted travels), and lifts the nozzle on travels |
 
 **Arc fitting is disabled in every mode.** The `arc_fit` pass checked only the vertices of a run against
 the fitted circle, not how far each chord lies from the arc, so four sides of a square became one full

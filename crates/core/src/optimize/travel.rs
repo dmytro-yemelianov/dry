@@ -13,6 +13,23 @@ struct Run {
     /// [`travel_reorder`]) — never of process state, which a regenerated travel takes from the run it
     /// now follows.
     lead_travel: Option<Segment>,
+    /// Filament retracted (in 1e-6 mm) both when the run starts and when it ends, or `None` if the two
+    /// differ or the run primes more than this toolpath retracted.
+    retracted: Option<i64>,
+}
+
+/// Follow the retracted filament through `segs`, for [`Run::retracted`]. What is pushed out repays it.
+fn follow_retraction(segs: &[Segment], missing: &mut f64) -> Option<i64> {
+    const TOLERANCE_MM: f64 = 1e-6;
+    let enters = *missing;
+    let mut accounted = true;
+    for seg in segs {
+        let pushed = seg.filament.value();
+        accounted &= seg.length.value() > 1e-9 || pushed <= *missing + TOLERANCE_MM;
+        *missing = (*missing - pushed).max(0.0);
+    }
+    (accounted && (*missing - enters).abs() <= TOLERANCE_MM)
+        .then(|| libm::round(enters / TOLERANCE_MM) as i64)
 }
 
 impl Run {
@@ -24,16 +41,17 @@ impl Run {
     fn end(&self) -> [Option<Length>; 3] {
         self.segs[self.segs.len() - 1].end
     }
-    /// The one height the whole run prints at, or `None` for a run whose place in the order matters for
-    /// another reason: it climbs, or some coordinate or its feedrate is not known.
-    fn layer(&self) -> Option<Length> {
+    /// The one height the whole run prints at and the filament retracted around it. Runs that agree in
+    /// both may trade places. `None` for a run whose place matters for another reason: it climbs, leaves
+    /// the filament in another state, or some coordinate or its feedrate is not known.
+    fn place(&self) -> Option<(Length, i64)> {
         let height = self.start()[2]?;
         let settled = self.segs.iter().all(|seg| {
             let known = seg.start.iter().chain(&seg.end).all(Option::is_some);
             let level = seg.start[2] == Some(height) && seg.end[2] == Some(height);
             known && level && seg.speed.value() > 0.0
         });
-        settled.then_some(height)
+        settled.then_some((height, self.retracted?))
     }
 }
 
@@ -146,7 +164,8 @@ fn make_travel(from: [Option<Length>; 3], to: [Option<Length>; 3], state: Proces
 /// travel moves. The first run is kept fixed (it begins the print), and so is the last: whatever follows
 /// this toolpath continues from where it ends, retracted or not. The runs between them are greedily
 /// ordered by nearest-neighbour from the current end position, within one layer at a time, so that
-/// nothing is printed below a layer already printed. Connecting travels are regenerated as single
+/// nothing is printed below a layer already printed, and among runs with the same filament retracted
+/// around them, so that each prime still follows its own retraction. Connecting travels are regenerated as single
 /// straight moves that continue the machine state of the run they follow, with the beam commanded off
 /// (see [`connecting_state`]). Conservative: if the toolpath contains dwells/arcs in travel position,
 /// has fewer than four runs, or would not get shorter, it is returned unchanged.
@@ -157,6 +176,7 @@ pub fn travel_reorder(tp: &Toolpath) -> Toolpath {
     // conservative and deterministic.
     let segs = &tp.segments;
     let mut runs: Vec<Run> = Vec::new();
+    let mut missing = 0.0;
     let mut i = 0;
     while i < segs.len() {
         let mut lead_travel: Option<Segment> = None;
@@ -185,6 +205,7 @@ pub fn travel_reorder(tp: &Toolpath) -> Toolpath {
         runs.push(Run {
             segs: segs[run_start..i].to_vec(),
             lead_travel,
+            retracted: follow_retraction(&segs[run_start..i], &mut missing),
         });
     }
 
@@ -216,11 +237,11 @@ pub fn travel_reorder(tp: &Toolpath) -> Toolpath {
     let mut pos = first.end();
     ordered.push(first);
     while !remaining.is_empty() {
-        // Runs up to the next layer change may trade places.
-        let layer = remaining[0].layer();
+        // Runs up to the next change of layer or retraction may trade places.
+        let place = remaining[0].place();
         let movable = remaining
             .iter()
-            .take_while(|run| layer.is_some() && run.layer() == layer)
+            .take_while(|run| place.is_some() && run.place() == place)
             .count();
         // pick the run among them whose start is closest to the current position. Ties broken by index
         // (the first such run) for determinism.
