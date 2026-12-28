@@ -77,6 +77,9 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
 ## [0.11.0] - 2026-09-06
 
 ### Changed
+- **Merging to `main` no longer deploys `services/cloud` to staging.** The hosted beta is paused until
+  the core re-verification milestone is done, so `deploy-verify` deploys only for a manual run or a
+  version tag. The policy check fails if the old condition returns (#380).
 - **Hosted verification now has one product topology.** `services/cloud` is the sole public,
   asynchronous ingress and dispatches persisted jobs to the private native
   `containers/verify-runner`. The duplicate synchronous `deploy/cloudflare` proxy is retired;

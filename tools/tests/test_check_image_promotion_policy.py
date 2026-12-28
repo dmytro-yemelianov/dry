@@ -56,6 +56,32 @@ class ImagePromotionPolicyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("inputs.environment", result.stderr)
 
+    def test_deploying_on_a_push_to_a_branch_fails(self) -> None:
+        for condition in (
+            "github.event_name != 'pull_request' && github.repository == 'dmytro-yemelianov/dry'",
+            "(github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || github.ref == 'refs/heads/main')"
+            " && github.repository == 'dmytro-yemelianov/dry'",
+        ):
+            with self.subTest(condition=condition):
+                result = self.mutate(
+                    DEPLOY,
+                    "    if: (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag')"
+                    " && github.repository == 'dmytro-yemelianov/dry'",
+                    f"    if: {condition}",
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("push to a branch", result.stderr)
+
+    def test_a_deploy_job_without_a_condition_fails(self) -> None:
+        result = self.mutate(
+            DEPLOY,
+            "    if: (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag')"
+            " && github.repository == 'dmytro-yemelianov/dry'\n",
+            "",
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("push to a branch", result.stderr)
+
     def test_an_unpinned_action_fails(self) -> None:
         result = self.mutate(
             BUILDER,

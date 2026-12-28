@@ -1,8 +1,9 @@
 name: deploy-verify
 
 # ADR 0003: services/cloud is the sole public async control plane and
-# containers/verify-runner is its private native verifier. Staging deploys on
-# merge to main; a version tag promotes the same topology to production.
+# containers/verify-runner is its private native verifier. A version tag promotes
+# the topology to production. Automatic staging deploys on merge to main are paused
+# (#380): staging deploys only from a manual run until the hosted beta resumes.
 on:
   push:
     branches: [main]
@@ -104,7 +105,9 @@ jobs:
     name: deploy (${{ inputs.environment || github.ref_type == 'tag' && 'production' || 'staging' }})
     needs: [runner, control-plane]
     runs-on: ubuntu-latest
-    if: github.event_name != 'pull_request' && github.repository == 'dmytro-yemelianov/dry'
+    # A push to main does not deploy (#380). tools/check_image_promotion_policy.py
+    # holds this condition; change both together when the pause is lifted.
+    if: (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && github.repository == 'dmytro-yemelianov/dry'
     environment:
       name: ${{ inputs.environment || github.ref_type == 'tag' && 'production' || 'staging' }}
     # `packages: read` and `attestations: read` are what let the promotion gate

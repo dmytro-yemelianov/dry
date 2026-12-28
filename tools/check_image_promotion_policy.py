@@ -99,6 +99,17 @@ def check_deploy(root: Path) -> None:
         ):
             raise PolicyError(f"{where}:{number} does not let inputs.environment choose the target")
 
+    # Automatic staging deploys are paused (#380): a push to a branch must not reach
+    # the deploy job. Lift this rule together with the workflow condition.
+    condition = re.search(r"^    if: (?P<expr>.+)$", deploy, re.MULTILINE)
+    if condition is None or not condition["expr"].startswith(
+        "(github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && "
+    ):
+        raise PolicyError(
+            f"{where} deploy can run on a push to a branch; only a manual run or a "
+            "version tag may deploy while automatic staging deploys are paused"
+        )
+
     require(deploy, "tools/promote_runner_image.py resolve", where=f"{where} deploy")
     require(deploy, "tools/promote_runner_image.py finalize", where=f"{where} deploy")
     for permission in ("packages: read", "attestations: read"):
