@@ -98,9 +98,9 @@ impl Assumed {
         path: true,
     };
 
-    fn apply(&mut self, line: &ParsedGcodeLine) {
+    fn apply(&mut self, line: &ParsedGcodeLine, comments: bool) {
         self.apply_words(line);
-        if let Some(text) = hidden_text(line) {
+        if let Some(text) = &hidden_text(line, comments) {
             // The modes may have been changed, and to what depends on who reads the line.
             *self = Assumed {
                 units: false,
@@ -176,6 +176,9 @@ impl Assumed {
 /// the machine ends wherever control arrives from, or returns from, somewhere else.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ControlFlow {
+    /// `( … )` is a comment. It is on a mill. Printer firmware may take it for words, so it is not in a
+    /// program that uses an extruder or a heater.
+    comments: bool,
     /// Some line jumps or calls, so any `N` or `O` label may be a target.
     jumps: bool,
     /// The program may start again from its own end.
@@ -187,7 +190,12 @@ struct ControlFlow {
 
 impl ControlFlow {
     fn scan(lines: &[ParsedGcodeLine]) -> Self {
+        let comments = !lines.iter().any(|line| {
+            line.words.iter().any(|word| word.letter == 'E')
+                || has_m_code(line, &[820, 830, 1040, 1090, 1400, 1900])
+        });
         let mut flow = ControlFlow {
+            comments,
             jumps: false,
             loops: false,
             entered: Assumed::DEFAULT,
@@ -197,14 +205,14 @@ impl ControlFlow {
             // A program number at the top labels the whole file.
             flow.jumps |= transfers_control(line) || (is_program_label(line) && !starts);
             flow.loops |= has_m_code(line, &[470, 990]);
-            if let Some(hidden) = hidden_text(line).and_then(hidden_line) {
+            if let Some(hidden) = hidden_text(line, comments).and_then(|text| hidden_line(&text)) {
                 flow.jumps |= transfers_control(&hidden);
                 flow.loops |= has_m_code(&hidden, &[470, 990]);
             }
             starts = false;
 
             let mut stated = Assumed::DEFAULT;
-            stated.apply(line);
+            stated.apply(line, comments);
             flow.entered.feed &= stated.feed;
             flow.entered.centres &= stated.centres;
             flow.entered.coordinates &= stated.coordinates;
@@ -226,7 +234,9 @@ impl ControlFlow {
 
 /// The part of a line that the parser did not read as words, if a machine may act on it: `M38 G91` names
 /// a file on a printer and changes the distance mode on a mill, and `G28 X G91` scans only in part.
-fn hidden_text(line: &ParsedGcodeLine) -> Option<&str> {
+///
+/// With `comments`, what stands in parentheses is left out. Without, the line is read both ways.
+fn hidden_text(line: &ParsedGcodeLine, comments: bool) -> Option<String> {
     let [command] = line.words[..] else {
         return None;
     };
@@ -241,13 +251,43 @@ fn hidden_text(line: &ParsedGcodeLine) -> Option<&str> {
             .find(|(_, c)| !number(*c))
             .map_or(text.len(), |(at, _)| at)
     };
-    let mut text = line.raw.split([';', '*']).next().unwrap_or("").trim_start();
+    let mut text = line.raw.trim_start();
     if text.starts_with(['N', 'n']) {
         text = text[after_word(text)..].trim_start();
     }
     let text = &text[after_word(text)..];
-    let has_words = text.contains(|c: char| c.is_ascii_alphabetic());
-    (has_words && (super::takes_free_text(&command) || names_a_command(text))).then_some(text)
+    let hides = |text: &String| {
+        text.contains(|c: char| c.is_ascii_alphabetic())
+            && (super::takes_free_text(&command) || names_a_command(text))
+    };
+    let as_words = || text.split([';', '*']).next().map(str::to_owned);
+    Some(without_comments(text))
+        .filter(hides)
+        .or_else(|| as_words().filter(|text| !comments && hides(text)))
+}
+
+/// `text` up to a `;` or a checksum, without its `( … )` comments. A comment that does not end, or has
+/// another `(` in it, is an error on one controller and something else on the next: from there on
+/// everything is kept.
+fn without_comments(mut text: &str) -> String {
+    let mut out = String::new();
+    while let Some(at) = text.find(['(', ';', '*']) {
+        out.push_str(&text[..at]);
+        if !text[at..].starts_with('(') {
+            return out;
+        }
+        match text[at + 1..].split_once(')') {
+            Some((comment, rest)) if !comment.contains('(') => {
+                out.push(' ');
+                text = rest;
+            }
+            _ => {
+                text = &text[at..];
+                break;
+            }
+        }
+    }
+    out + text
 }
 
 /// `text` as the words it would be on a machine that reads it so.
@@ -604,7 +644,7 @@ impl SourceContext {
     /// Call before [`SourceContext::push`].
     pub(super) fn is_foreign_arc(&self, line: &ParsedGcodeLine) -> bool {
         let mut assumed = self.states[self.states.len() - 1].assumed;
-        assumed.apply(line);
+        assumed.apply(line, self.flow.comments);
         matches!(&line.record, GcodeRecord::Motion(motion) if is_arc(motion.mode))
             && !(assumed.plane && assumed.centres)
     }
@@ -624,7 +664,7 @@ impl SourceContext {
             before.known = Known::NOTHING;
         }
         let mut assumed = before.assumed;
-        assumed.apply(line);
+        assumed.apply(line, self.flow.comments);
         let mut known = before.known;
         let relative = line.state_after.distance_mode == DistanceMode::Relative;
         let absolute_e = line.state_after.extrusion_mode == ExtrusionMode::Absolute;
@@ -737,7 +777,7 @@ impl SourceContext {
             assumed = self.flow.entered;
             known = Known::NOTHING;
         }
-        if hidden_text(line).is_some() {
+        if hidden_text(line, self.flow.comments).is_some() {
             known = Known::NOTHING;
             traits.moves = true;
             traits.resets_feed = true;

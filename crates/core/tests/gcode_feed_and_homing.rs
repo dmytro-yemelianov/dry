@@ -198,6 +198,31 @@ impl Machine {
         out
     }
 
+    /// The line without its `( )` comments. An open one, or one inside another, stops a mill or is read
+    /// as something else, so the interpreter obeys what is in it.
+    fn without_comments(line: &str) -> String {
+        let mut out = String::new();
+        let mut chars = line.chars();
+        while let Some(c) = chars.next() {
+            if c == ';' {
+                break;
+            }
+            let rest = chars.as_str();
+            if c == '(' {
+                match rest.split_once(')') {
+                    Some((text, after)) if !text.contains('(') => {
+                        out.push(' ');
+                        chars = after.chars();
+                    }
+                    _ => return out + &rest.replace(';', " "),
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
     fn run(self, program: &[String]) -> Vec<Event> {
         self.trace(program).0
     }
@@ -207,13 +232,24 @@ impl Machine {
         let mut events = Vec::new();
         let mut returns = Vec::new();
         let mut index = 0;
+        // Firmware of a printer has no such comments, but a program without `E` is not for a printer.
+        let text = program;
+        let mut program: Vec<String> = text.iter().map(|l| Self::without_comments(l)).collect();
+        let prints = |line: &String| {
+            Self::words(line)
+                .iter()
+                .any(|w| w.0 == 'E' && w.1.is_some())
+        };
+        if !self.controller.cnc && program.iter().any(prints) {
+            program = text.to_vec();
+        }
         // A program that loops for ever loops the same way before and after.
         for _ in 0..10 * program.len() {
             let Some(line) = program.get(index) else {
                 break;
             };
-            if line.contains(';') {
-                self.mark(line, events.len());
+            if text[index].contains(';') {
+                self.mark(&text[index], events.len());
             }
             let next = if self.controller.cnc {
                 Self::control(line)
@@ -1038,7 +1074,15 @@ fn generated_programs_survive_a_safe_rewrite() {
                     "M38 G41 D1",
                     "M23 G18",
                     "G28 X G91",
-                ][random.below(14) as usize]
+                    "M38 (LOW GEAR)",
+                    "M38 (LOW GEAR) G91",
+                    "M8 (USE G91)",
+                    "M8 (USE G91) G20",
+                    "M8 (A;B) G91",
+                    "M8 (OPEN G91",
+                    "G54 (SEE G55 X5)",
+                    "G80 (CANCEL G81)",
+                ][random.below(22) as usize]
                     .to_string(),
                 32 => [
                     "M106 S9",
@@ -1591,6 +1635,63 @@ fn words_of_printer_commands_and_messages_are_not_motion_or_modes() {
             !out.contains(&"G91".to_string()) && !out.contains(&"G20".to_string()),
             "{out:?}"
         );
+    }
+}
+
+#[test]
+fn a_comment_in_parentheses_hides_nothing() {
+    let program = |line: &str| format!("G21 G90 G17\nG0 X0 Y0 Z5\n{line}\nG1 X5 F100\nG1 X9 Y0\n");
+    let rewritten = |source: &str| {
+        assert_survives(source);
+        rewrite_safe(source, &params(FirmwareFlavor::Rs274)).unwrap()
+    };
+    for line in [
+        "G54 (USE G55 FOR OP 2)",
+        "M8 (SEE G54)",
+        "G80 (CANCEL G81)",
+        "M30 (END)",
+        "M38 (low gear)",
+        "N5 M38 (low gear)",
+        "M38 (low gear) (G91)",
+        "M38 (low; G91)",
+        "M0 (THEN M97 P100)",
+        "M8 (SEE G54) ; (G91",
+    ] {
+        let out = rewritten(&program(line));
+        assert!(out.contains(&"G1 F100 X5".to_string()), "{line}: {out:?}");
+        assert!(out.contains(&line.to_string()), "{line}: {out:?}");
+    }
+    // A word beside the comment is read, and so is all the text of a comment that is not one.
+    for line in [
+        "M38 (low gear) G91",
+        "M38 G91 (low gear)",
+        "M8 (COOLANT) G91",
+        "M8 (A;B) G91",
+        "M8 (5*3) G91",
+        "M38 (low G91",
+        "M38 (low",
+        "M8 (OPEN G91",
+        "M8 (OPEN ; G91",
+        "M8 (A (B) G91)",
+    ] {
+        let out = rewritten(&program(line));
+        assert!(
+            out.ends_with(&lines("G1 X5 F100\nG1 X9 Y0")),
+            "{line}: {out:?}"
+        );
+    }
+}
+
+/// Printer firmware has no comments in parentheses, and some of it obeys every command on a line.
+#[test]
+fn parentheses_are_text_in_a_program_that_prints() {
+    for (setup, bead) in [("M83", " E1"), ("M104 S200", ""), ("M82", "")] {
+        for line in ["M8 (SEE G91)", "M38 (low gear)", "M8 (A;B) G91"] {
+            let source = format!("G21 G90 G17\n{setup}\nG0 X0 Y0 Z5\n{line}\nG1 X5{bead} F100\n");
+            assert_survives(&source);
+            let out = rewrite_safe(&source, &EmitParams::default()).unwrap();
+            assert_eq!(*out.last().unwrap(), format!("G1 X5{bead} F100"), "{line}");
+        }
     }
 }
 

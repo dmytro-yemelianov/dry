@@ -92,6 +92,11 @@ reports how many motion lines it kept.
   `M38 G91` as a mode change, so after such a line with words on it, and after a line that scans only in
   part and names a `G` or `M` word (`G28 X G91`), every mode and position is unknown to the rewrite until
   the file states it again. That includes `G94` and `G40`, which few files repeat.
+- **Comments in parentheses are recognised in part.** `M30 (END)` and `M8 (SEE G54)` hide nothing, so the
+  rewrite goes on after them. A program that uses an extruder or a heater is taken for a printer's, whose
+  firmware may not know such comments, and there the text still counts as words. So does everything after a
+  parenthesis that is not closed or has another one inside. A line that starts with a comment, and a move
+  with one, are still refused at import.
 - **Fanuc lathe dialects are not supported.** With G-code system A, `G90`, `G92` and `G94` are cutting
   cycles and `X` is a diameter. Dry reads them as modes and an origin reset. Do not rewrite such files.
 - **A copied line makes unknown what it may change.** `G28` (with or without axes), `G30`, `G53`-`G59`,

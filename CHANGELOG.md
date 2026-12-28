@@ -49,7 +49,9 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
 - **Text and parameters of printer commands are no longer read as moves or modes.** `M117 G91` switched
   import to relative moves, `M106 P0 S1 X0.8` became a move to X0.8, and `M109 S200 B230` failed the import.
   `M38 G91` is a file name on a printer and a mode change on a mill, so `rewrite-gcode` copies all motion
-  after such a line until the file states its modes again.
+  after such a line until the file states its modes again. A comment in parentheses, as in `M30 (END)`, is
+  not such text, except in a program for a printer. A `;` or `*` inside one no longer hides the rest of
+  the line, so the `G91` in `M8 (A;B) G91` is seen.
 - **`import-gcode` says what it leaves out.** Spindle and coolant words, canned cycles, offsets and arcs
   outside `G17` are not part of the IR, and a program emitted from it lacks them. They are now listed on
   stderr and by `review-gcode`. `Z5 M9` and `G90 X10` are imported as the moves they are, a hole after
