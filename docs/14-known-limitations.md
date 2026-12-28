@@ -87,6 +87,11 @@ reports how many motion lines it kept.
   the active motion command are unknown until the file states them again. Labelled lines in such a file
   are copied, because a jump may name them. Import reads the file from top to bottom, so its IR holds a
   subprogram once, where it is written, however often it is called.
+- **Words after a file name command are ambiguous.** Import reads the rest of `M16`, `M20`, `M23`, `M28`,
+  `M30`, `M32`, `M36`, `M38`, `M550`, `M810`-`M819` and `M928` as text, and lists the line. A mill may read
+  `M38 G91` as a mode change, so after such a line with words on it, and after a line that scans only in
+  part and names a `G` or `M` word (`G28 X G91`), every mode and position is unknown to the rewrite until
+  the file states it again. That includes `G94` and `G40`, which few files repeat.
 - **Fanuc lathe dialects are not supported.** With G-code system A, `G90`, `G92` and `G94` are cutting
   cycles and `X` is a diameter. Dry reads them as modes and an origin reset. Do not rewrite such files.
 - **A copied line makes unknown what it may change.** `G28` (with or without axes), `G30`, `G53`-`G59`,
@@ -108,6 +113,10 @@ reports how many motion lines it kept.
   the end of a run. A retraction there (`G1 E-0.8`), or any other extrusion in place, has no length and
   goes with it. The `G1 E0.8` that follows stays, so the nozzle oozes on the travel and over-extrudes
   after it. Do not use either on files that retract with `E` words.
+- **`M221` scales extrusion but not retraction.** Import applies the flow factor to positive `E` only, so
+  under `M221 S90` a rewrite retracts 0.8 mm for `E-0.8` and primes 0.72 mm for `E0.8`. Firmware may well
+  scale both; this has not been tested on a machine. Compare the primes in a rewritten file that uses
+  `M221` and retracts with `E` words.
 - **Merging spreads filament evenly.** Two collinear moves with different amounts of `E` per millimetre
   become one move with the same total, in every mode.
 - **A `T` word on a heater, fan or flow command is read as a tool change.** After `M104 S200 T1` the IR names
