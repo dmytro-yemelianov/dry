@@ -7,7 +7,23 @@ refined as they approach.
 
 Legend: `[ ]` todo, `[~]` partially landed, `[x]` landed for the current v0 scope. IDs are stable references.
 
-## Active release train (2026-09-06)
+## Core re-verification (2026-12-28)
+
+The current milestone; its scope and exit gate are in [`02-roadmap.md`](02-roadmap.md). GitHub issues in
+the "Core re-verification" milestone hold the details.
+
+- `[~]` **V1.1** (L) **Safety train for v0.13.0.** Merged: unsafe outputs disabled (#367), dependency
+  advisories cleared (#368), repository guards (#370), cached CI tools (#372). In review: the
+  `rewrite-gcode` fixes and the LinuxCNC before/after comparison.
+- `[ ]` **V1.2** (M) `--mode max` lifts CNC cuts above their programmed depth (#382).
+- `[ ]` **V1.3** (M) The verifier misses cold extrusion on `G0` and flow on the first move (#383).
+- `[ ]` **V1.4** (M) Holder and monotonic-Z checks look only at end points (#384).
+- `[ ]` **V1.5** (S) `M104 S200 T1` changes the active tool on import (#385).
+- `[ ]` **V1.6** (M) Mark features outside the supported scope as Experimental or disable them (#386).
+- `[ ]` **V1.7** (S) Licence renewals and failed emails (#387).
+- `[ ]` **V1.8** (M) Each Supported row in the support matrix names its independent check. **Dep:** V1.6.
+
+## Release train (2026-09-06)
 
 - `[x]` **R0.10** (S) **Cut the DryMachina v0.10.0 publication baseline before post-audit behavior
   changes merge.** **Released 2026-09-05:** main was fully green, including post-merge Codecov;
@@ -228,10 +244,8 @@ verifier, so `emit` is the last gate.
 
 ## Immediate next 5 (if starting today)
 
-1. **Deployment readiness** — see [`23-deployment-roadmap.md`](23-deployment-roadmap.md). The engine
-   and the single async-control-plane/private-runner topology are gated; the product is not yet live.
-   Provision staging/production resources, execute an authenticated end-to-end smoke and rollback
-   drill, approve the data policy, and turn the measured capacity curve into an asserted SLO.
+1. **Core re-verification** — the section at the top of this file, in order. Deployment readiness
+   ([`23-deployment-roadmap.md`](23-deployment-roadmap.md)) is paused until that milestone is done.
 2. **Should `resolve` force travels dark? — DECIDED: no (2026-08-30).** The narrower question, a
    "beam on during travel" verify rule, was settled by gating `laser-power-during-travel` on
    `process.travel_must_be_dark`. This is the other half, and it closes on the *same* argument.

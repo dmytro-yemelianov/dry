@@ -76,6 +76,10 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
 - **The Cura script and `dry_postprocess.sh` no longer claim to optimize.** The Cura script only
   ever added a header; the shell hook added one or failed. The shell hook now refuses and leaves the
   file untouched, and the Studio slicer wizard no longer offers a command that cannot run.
+- **Dependencies with known advisories are updated in every build root.** This includes
+  `ed25519-dalek` 2 to 3 (licence verification), `zip` 0.6 to 9.0.5 (tests only), rustls, quinn,
+  serde_json, vite, undici and ws. `cargo audit` reports no vulnerabilities in any lockfile, and the
+  npm audit gates pass.
 
 ### Added
 - **Dry IR segments have an optional `at_feed` marker**, set by g-code import on a travel commanded at a
@@ -134,6 +138,9 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
 ## [0.11.0] - 2026-09-06
 
 ### Changed
+- **Merging to `main` no longer deploys `services/cloud` to staging.** The hosted beta is paused until
+  the core re-verification milestone is done, so `deploy-verify` deploys only for a manual run or a
+  version tag. The policy check fails if the old condition returns (#380).
 - **Hosted verification now has one product topology.** `services/cloud` is the sole public,
   asynchronous ingress and dispatches persisted jobs to the private native
   `containers/verify-runner`. The duplicate synchronous `deploy/cloudflare` proxy is retired;

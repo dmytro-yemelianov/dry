@@ -91,6 +91,25 @@ def check_deploy(root: Path) -> None:
     require_pinned_actions(text, where=where)
     deploy = job_block(text, "deploy", where=where)
 
+    # A manual run names its environment. If the ref decided first, choosing staging
+    # on a release tag would deploy to production.
+    for number, line in enumerate(text.splitlines(), 1):
+        if "'production'" in line and not re.search(
+            r"inputs\.environment \|\| github\.ref_type == 'tag' && 'production' \|\| 'staging'", line
+        ):
+            raise PolicyError(f"{where}:{number} does not let inputs.environment choose the target")
+
+    # Automatic staging deploys are paused (#380): a push to a branch must not reach
+    # the deploy job. Lift this rule together with the workflow condition.
+    condition = re.search(r"^    if: (?P<expr>.+)$", deploy, re.MULTILINE)
+    if condition is None or not condition["expr"].startswith(
+        "(github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && "
+    ):
+        raise PolicyError(
+            f"{where} deploy can run on a push to a branch; only a manual run or a "
+            "version tag may deploy while automatic staging deploys are paused"
+        )
+
     require(deploy, "tools/promote_runner_image.py resolve", where=f"{where} deploy")
     require(deploy, "tools/promote_runner_image.py finalize", where=f"{where} deploy")
     for permission in ("packages: read", "attestations: read"):
