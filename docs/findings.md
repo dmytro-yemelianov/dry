@@ -1,0 +1,41 @@
+# Findings
+
+One log of every known defect, gap and open question. How it is used: [workflow.md](workflow.md).
+
+- **Evidence:** `reproduced` means a wrong output was seen. `reported` means a review found it and nobody has
+  reproduced it yet; reproduce it before fixing it.
+- **State:** `open`, `deferred` or `frozen` (not worked on until the owner reopens the area), `disabled`,
+  `fixed` with its pull request.
+- Security problems are not listed here. They go to private security advisories.
+
+Paths without a folder are in `crates/core/src`.
+
+| ID | Kind | What | Where | Evidence | State |
+|---|---|---|---|---|---|
+| F1 | defect | `G0` with extrusion below the minimum temperature gives only a warning | `verify.rs:1320` | reproduced | open, #383 |
+| F2 | defect | Flow limit not checked when the start position is unknown, and the report does not say so | `verify.rs:1285` | reproduced | open, #383 |
+| F3 | defect | `--monotonic-z` compares only the ends of a move, so a spline can dip | `verify.rs:1308` | read in code | open, #384 |
+| F4 | defect | `M104 S200 T1` changes the active tool | `gcode.rs:699` | reproduced | open, #385 |
+| F5 | gap | No independent program checks printer G-code |  |  | open, #395 |
+| F6 | unknown | Whether `M221` flow applies to retractions; needs a real printer | [limitations](14-known-limitations.md) | not decided | open, #391 |
+| F7 | unknown | `balanced` can write `F0` | `optimize/adaptive_speed.rs` | tried, not reproduced | open |
+| F8 | test | Fewer programs are reordered in the generated-print test (126 of 1000, was 166 of 600) | `crates/core/tests/gcode_feed_and_homing.rs` | measured | open, #391 |
+| F9 | test | No test covers the run-wide filament limit when merging | `optimize/merge.rs` | shown by mutation | open, #391 |
+| F10 | gap | Lines such as `G21 G90 G17 (SETUP)` or a move with a comment are refused or stop rewriting | [limitations](14-known-limitations.md) | reproduced | open, #391 |
+| F11 | defect | `balanced` and `max` lift CNC cuts | `optimize/` | `max` reproduced | deferred, #382 |
+| F12 | defect | Tool holder collision checks only the ends of a move | `verify/collision.rs:133` | read in code | deferred |
+| F13 | defect | Helical pocket entry cuts 3 mm into the wall | `generate/pocket.rs` | reproduced | deferred, #386 |
+| F14 | defect | Lathe cuts are emitted as `G0` | `generate/lathe.rs` | reproduced | frozen, #386 |
+| F15 | defect | 5-axis coordinates are wrong | `emit/` | B/C reproduced, A/C reported | frozen, #386 |
+| F16 | defect | ABB RAPID: wrong speed unit, lost splines, tool direction | `emit/rapid.rs` | speed reproduced | disabled in #367 |
+| F17 | defect | Studio downloads the original lines as "optimized" | `OptimizerDiffs.tsx:40` | read in code | frozen, #386 |
+| F18 | defect | Studio export mixes absolute mode with relative extrusion | `web/src/data/exporters.ts` | reported | frozen, #386 |
+| F19 | defect | Four of six `/api/macros` succeed without any motion | `functions/api/macros.ts` | reproduced | frozen, #386 |
+| F20 | defect | STEP slicing ignores part placement and accepts other files |  | reported | frozen, #386 |
+| F21 | defect | MCP server: safety check passes unsafe code, pocket tool leaves the pocket | `sdk/mcp` | reported | frozen, #386 |
+| F22 | defect | Fusion post drops Z on helical arcs; FreeCAD arc centres are wrong | `integrations/` | reported | frozen, #386 |
+| F23 | defect | Licence renewals and failed emails | `tools/license-issuer` | reported | frozen, #387 |
+| F24 | defect | Feed moves became rapids; moves after homing were lost | `gcode/`, `emit/` | LinuxCNC | fixed, #392 |
+| F25 | defect | Coasting, reordering and merging lost retractions or changed the bead | `optimize/` | reproduced | fixed, #392 |
+| F26 | defect | Safety hooks passed files they could not check | `integrations/` | reproduced | fixed, #367 |
+| F27 | defect | Arc fitting turned corners into arcs | `optimize/arc.rs` | reproduced | disabled in #367 |

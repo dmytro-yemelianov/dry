@@ -2,6 +2,14 @@
 
 Parametric design/CAM DSL: a Rust engine (`crates/core`) that resolves feature-based designs to IR, G-code, and reports, with a CLI (`crates/cli`). Bindings — `crates/wasm` (wasm-bindgen), `crates/cloud` (workers-rs), `py/` (PyO3), `containers/verify-runner` (axum) — are excluded from the Cargo workspace and build standalone with their own locks; all four now have dedicated CI jobs (`wasm`, `python-sdk`, `cloud`, `verify-runner`) — still build and test them locally too before claiming done, since each has its own lock and can drift between CI runs. `sdk/ts` is a separate npm package built from the wasm engine. Formal artifacts live in `proofs/` (numeric contracts and mutation claims), `formal/` (Lean 4), `spec/` (JSON schemas), and `conformance/`.
 
+## Read first
+
+1. [`docs/workflow.md`](docs/workflow.md): how work is chosen, checked and reported.
+2. [`docs/status.md`](docs/status.md): the board. Work only on its `next` or `running` card, one at a time.
+3. The card (a GitHub issue).
+
+Known defects are in [`docs/findings.md`](docs/findings.md). Do not start work in a frozen or deferred area.
+
 ## Commands
 
 - `cargo test -p dry-core` — engine tests
