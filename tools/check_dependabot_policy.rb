@@ -45,7 +45,13 @@ found = updates.map.with_index do |entry, index|
   fail_policy("#{key}: open-pull-requests-limit must equal 2") unless entry["open-pull-requests-limit"] == 2
 
   groups = entry["groups"]
-  fail_policy("#{key}: groups must contain only non-major") unless groups.is_a?(Hash) && groups.keys == ["non-major"]
+  unless groups.is_a?(Hash) && groups.keys == ["non-major", "security"]
+    fail_policy("#{key}: groups must be exactly non-major and security")
+  end
+  # The audit gates fail on any advisory in a root, so one-package security PRs cannot pass there.
+  unless groups["security"] == { "applies-to" => "security-updates", "patterns" => ["*"] }
+    fail_policy("#{key}: expected the canonical security group")
+  end
   non_major = groups["non-major"]
   unless non_major.is_a?(Hash) && non_major["patterns"] == ["*"] && non_major["update-types"] == ["minor", "patch"]
     fail_policy("#{key}: expected the canonical minor/patch group")

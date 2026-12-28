@@ -38,6 +38,7 @@ web/pkg-node/
 web/fullcontrol-gallery.generated.js
 sdk/ts/wasm/
 dist-site/
+dist-ci/
 web/dist-gallery/
 
 # Playwright MCP scratch (headless verification)

@@ -47,6 +47,15 @@ class ImagePromotionPolicyTests(unittest.TestCase):
         self.assertIn("npx wrangler deploy --dry-run", text)
         self.assertEqual(self.run_checker(ROOT).returncode, 0)
 
+    def test_a_ref_that_overrides_the_chosen_environment_fails(self) -> None:
+        result = self.mutate(
+            DEPLOY,
+            "TARGET: ${{ inputs.environment || github.ref_type == 'tag' && 'production' || 'staging' }}",
+            "TARGET: ${{ github.ref_type == 'tag' && 'production' || inputs.environment || 'staging' }}",
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("inputs.environment", result.stderr)
+
     def test_an_unpinned_action_fails(self) -> None:
         result = self.mutate(
             BUILDER,

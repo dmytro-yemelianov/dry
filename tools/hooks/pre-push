@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Refuses to push a branch or tag whose commit has no stamp of a passed tools/check_all.py.
+# DRY_PUSH_UNCHECKED=1 git push ... pushes anyway, for example a draft; CI still decides.
+# A hook of the same name in .git/hooks runs afterwards, with the same input.
+common=$(git rev-parse --path-format=absolute --git-common-dir) || exit 0
+refs=$(cat)
+bad=0
+while read -r line; do
+  [ -n "$line" ] || continue
+  # <local ref> <local sha> <remote ref> <remote sha>, read from the end: a local ref may hold spaces
+  line=${line% *}; ref=${line##* }; line=${line% *}; sha=${line##* }
+  [ -n "${sha//0/}" ] || continue   # a deletion
+  commit=$(git rev-parse --verify -q "$sha^{commit}") || commit=$sha
+  if [ "${DRY_PUSH_UNCHECKED:-}" != 1 ] && [ ! -f "$common/dry-checked/$commit" ]; then
+    echo "pre-push: ${ref#refs/*/} at ${commit:0:12} was not checked: run tools/check_all.py on a clean tree," >&2
+    echo "  or DRY_PUSH_UNCHECKED=1 git push ... to push it unchecked." >&2
+    bad=1
+  fi
+done <<< "$refs"
+[ "$bad" = 0 ] || exit 1
+old="$common/hooks/pre-push"
+if [ -x "$old" ]; then exec "$old" "$@" <<< "$refs"; fi
