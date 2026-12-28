@@ -33,15 +33,17 @@ gate was green. When 12 CNC programs were run through LinuxCNC before and after 
 moved as its source did: ten differed and two were rejected. "Completed" and "Released" in the
 table above therefore mean merged and shipped, not independently verified.
 
-- **Supported scope:** verification, import and `rewrite-gcode` for 3-axis FFF and for RS-274. RS-274
-  stays Experimental in the [support matrix](16-support-matrix.md) until this milestone is done.
-- **Independent check:** a program we did not write (LinuxCNC `rs274`) for RS-274; for FFF, a separate
-  motion interpreter and the slicer corpus.
-- **Frozen, not removed:** robots, 5-axis, lathe, TPMS, Studio and the hosted service. They receive
-  security fixes, and are marked Experimental or disabled where their output is known to be wrong (#386).
+- **Supported scope:** verification, import and `rewrite-gcode` for 3-axis FFF.
+- **Independent check:** a program we did not write reads the G-code. Klipper is the candidate (#395).
+- **Deferred (2026-12-29):** CNC. RS-274 stays Experimental in the
+  [support matrix](16-support-matrix.md). The LinuxCNC comparison stays in CI, and no new CNC work starts.
+- **Frozen, not removed:** robots, 5-axis, lathe, TPMS, Studio, the hosted service and the licence issuer.
+  They are marked Experimental or disabled where their output is known to be wrong (#386), and are not
+  repaired until the owner reopens them. The hosted service must not be deployed while it is frozen.
 - **Paused:** the hosted beta milestone and automatic staging deploys (#380).
 - **Exit gate:** the "Core re-verification" GitHub milestone has no open issues, and each row marked
   Supported in the support matrix names the check that covers it.
+- **Board:** [`status.md`](status.md). How work is done: [`workflow.md`](workflow.md).
 
 > **Version status (2026-09-06).** GitHub releases v0.9.0, v0.9.1,
 > [v0.10.0](https://github.com/dmytro-yemelianov/dry/releases/tag/v0.10.0), and

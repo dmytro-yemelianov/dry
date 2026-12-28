@@ -2,6 +2,14 @@
 
 Parametric design/CAM DSL: a Rust engine (`crates/core`) that resolves feature-based designs to IR, G-code, and reports, with a CLI (`crates/cli`). Bindings — `crates/wasm` (wasm-bindgen), `crates/cloud` (workers-rs), `py/` (PyO3), `containers/verify-runner` (axum) — are excluded from the Cargo workspace and build standalone with their own locks. CI has dedicated `wasm`, `python-sdk`, `cloud`, and `verify-runner` jobs; the cloud crate is compile-gated rather than unit-tested. Run the touched target's CI-equivalent gates locally before claiming completion because root workspace commands do not validate these roots. `sdk/ts` is a separate npm package built from the wasm engine. Formal artifacts live in `proofs/` (numeric contracts and mutation claims), `formal/` (Lean 4), `spec/` (JSON schemas), and `conformance/`.
 
+## Read first
+
+1. [`docs/workflow.md`](docs/workflow.md): how work is chosen, checked and reported.
+2. [`docs/status.md`](docs/status.md): the board. Work only on its `next` or `running` card, one at a time.
+3. The card (a GitHub issue).
+
+Known defects are in [`docs/findings.md`](docs/findings.md). Do not start work in a frozen or deferred area.
+
 ## Codebase Knowledge Graph
 
 Use codebase-memory-mcp for code discovery in this order:
@@ -90,7 +98,7 @@ After three materially different attempts with no progress on the same cause, st
 ## Repository guards
 
 - `tools/check_all.py` runs the steps of `.github/workflows/ci.yml` locally and ends with what only CI can check. `--job <name>` runs one job. A full pass on a clean tree writes a stamp for that commit.
-- A commit that removes or ignores a Rust test, removes an assertion or changes an expected value must say so, one line per test: `Test-change: <test name>: <reason>`. `tools/check_test_weakening.py` checks each commit in CI, for commits made from 2027-01-01 on. It covers `.rs` files only; the rule above on goldens and other suites still holds.
+- A commit that removes or ignores a Rust test, removes an assertion or changes an expected value must say so, one line per test: `Test-change: <test name>: <reason>`. `tools/check_test_weakening.py` checks each commit in CI, for commits made from 2026-12-29 on. It covers `.rs` files only; the rule above on goldens and other suites still holds.
 - `tools/setup_hooks.sh` opts a clone in to the git hooks: `commit-msg` runs the test check, `pre-push` asks for the stamp. `DRY_PUSH_UNCHECKED=1` pushes without it.
 
 ## GitHub Workflow: Projects, Issues, and PR Lifecycle

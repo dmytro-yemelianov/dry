@@ -15,13 +15,8 @@ the "Core re-verification" milestone hold the details.
 - `[x]` **V1.1** (L) **Safety train for v0.13.0.** Unsafe outputs disabled (#367), dependency advisories
   cleared (#368), repository guards (#370), cached CI tools (#372), and the `rewrite-gcode` fixes with
   the LinuxCNC before/after comparison (#392). Follow-ups: #391.
-- `[ ]` **V1.2** (M) `--mode max` lifts CNC cuts above their programmed depth (#382).
-- `[ ]` **V1.3** (M) The verifier misses cold extrusion on `G0` and flow on the first move (#383).
-- `[ ]` **V1.4** (M) Holder and monotonic-Z checks look only at end points (#384).
-- `[ ]` **V1.5** (S) `M104 S200 T1` changes the active tool on import (#385).
-- `[ ]` **V1.6** (M) Mark features outside the supported scope as Experimental or disable them (#386).
-- `[ ]` **V1.7** (S) Licence renewals and failed emails (#387).
-- `[ ]` **V1.8** (M) Each Supported row in the support matrix names its independent check. **Dep:** V1.6.
+- `[~]` **V1.2** The open cards, their order and state are on the board in [`status.md`](status.md). Known
+  defects, including deferred and frozen ones, are in [`findings.md`](findings.md).
 
 ## Release train (2026-09-06)
 
@@ -244,7 +239,7 @@ verifier, so `emit` is the last gate.
 
 ## Immediate next 5 (if starting today)
 
-1. **Core re-verification** — the section at the top of this file, in order. Deployment readiness
+1. **Core re-verification** — the board in [`status.md`](status.md), in order. Deployment readiness
    ([`23-deployment-roadmap.md`](23-deployment-roadmap.md)) is paused until that milestone is done.
 2. **Should `resolve` force travels dark? — DECIDED: no (2026-08-30).** The narrower question, a
    "beam on during travel" verify rule, was settled by gating `laser-power-during-travel` on

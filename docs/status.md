@@ -1,0 +1,26 @@
+# Status
+
+At most 60 lines. How to work: [workflow.md](workflow.md).
+
+**Milestone:** core re-verification, for 3-axis printing. Latest release: v0.13.0 (2026-12-28).
+
+**Goal:** Dry can be trusted to check, import and rewrite printer G-code, and a program we did not write
+confirms it.
+
+| Card | What | State |
+|---|---|---|
+| #396 | This process, and CNC deferred in the plan | done with its pull request |
+| #395 | Spike: compare printer G-code through Klipper | next |
+| #383 | Verifier: cold extrusion on `G0`, flow on the first move | waits |
+| #385 | Import: `M104 S200 T1` changes the active tool | waits |
+| #384 | Verifier: `--monotonic-z` looks only at end points | waits |
+| #386 | Frozen and deferred features say so, or refuse to run | waits |
+| #391 | Follow-ups from the rewrite review | waits |
+
+**Deferred by the owner (2026-12-29):** CNC. The LinuxCNC comparison stays in CI, nothing new is built.
+
+**Frozen:** robots, 5-axis, lathe, TPMS, Studio, the hosted service, the licence issuer.
+
+## Waiting on the owner
+
+- Five people who run someone else's or generated G-code, to try the before/after comparison.

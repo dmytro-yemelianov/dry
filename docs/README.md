@@ -12,6 +12,9 @@ GPLv3 FullControl) with FullControl used only as design inspiration and a dev/CI
 
 | Doc | What it covers |
 |---|---|
+| [`status.md`](status.md) | The board: what is in progress, what is next, what is deferred or frozen. |
+| [`workflow.md`](workflow.md) | How work is chosen, done, checked and reported. |
+| [`findings.md`](findings.md) | Every known defect and gap, with its evidence and state. |
 | [`00-vision-and-scope.md`](00-vision-and-scope.md) | The thesis (compiler infrastructure, not a library), in/out of scope, success criteria, relationship to the fork, the honest risk. |
 | [`01-architecture.md`](01-architecture.md) | The multi-level IR (L0 design → L1 path → L2 motion → L3 target), the toolframe model, typed units & channels, the pure-functional pass framework, columnar/streaming storage, the engine API, the SDKs, targets/interop, and the behavioural-reference map (clean-room: FC as oracle/inspiration). |
 | [`02-roadmap.md`](02-roadmap.md) | Phases P0–P6 with goals, deliverables and hard exit gates; the risk register; sequencing/critical path. |

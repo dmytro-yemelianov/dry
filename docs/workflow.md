@@ -1,0 +1,52 @@
+# How work is done here
+
+One page. The state is in [status.md](status.md), the known defects in [findings.md](findings.md), and the
+plan in [02-roadmap.md](02-roadmap.md).
+
+## What may be worked on
+
+- Only a card marked `next` or `running` on the board in [status.md](status.md). **One card runs at a time.**
+- A frozen or deferred area is not touched, not even to fix a known defect in it. It gets a findings row.
+  Only the owner reopens an area.
+- A new defect found on the way is a findings row, not extra work. The card's scope does not grow.
+- The owner orders the board. Approval of a plan is approval of its board, not of anything outside it.
+
+## A card
+
+A card is a GitHub issue. It states the goal, the files it may change, the tests, and when it is done.
+A card that cannot be finished in one pull request is split first.
+
+1. Read the card and the files it names. If something is missing, say so; do not explore to fill the gap.
+2. Write the failing test, then the fix.
+3. Two failed attempts at the same defect: stop and report.
+4. `crates/core`, `proofs/`, `formal/`, `spec/` and `conformance/` go to `kernel-engineer`, and an
+   independent `reviewer` checks the result ([AGENTS.md](../AGENTS.md)).
+
+## Checking against something real
+
+- A test that Dry reads its own output correctly does not show that a machine will. A change to import,
+  rewrite or emit is compared with a program we did not write: LinuxCNC for RS-274
+  (`tools/linuxcnc_motion_diff.py`), and for printers the one chosen in #395.
+- The check must fail on a version known to be wrong. A check that has never failed proves nothing.
+
+## Review
+
+- Find, then refute: the reviewer lists findings with a reproduction, and each one is reproduced by someone
+  other than its author before it is fixed. What cannot be reproduced is marked so, not fixed.
+- The author never accepts their own change.
+
+## Guards
+
+- `tools/check_all.py` before every push. It runs the steps of CI and stamps the commit.
+- A changed or removed test expectation needs a `Test-change: <test>: <reason>` trailer in its own commit.
+- `tools/setup_hooks.sh` makes git enforce both, once per clone.
+
+## After a merge
+
+Update the board and the findings rows in the same pull request as the change. A finding is `fixed` only with
+its pull request number.
+
+## Report
+
+At most 15 lines: card, result (`done`, `blocked`, `stopped`), pull request, commands with their results,
+new findings, and what was not checked.
