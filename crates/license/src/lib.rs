@@ -165,7 +165,7 @@ mod tests {
     use ed25519_dalek::{Signer, SigningKey};
 
     fn keypair() -> (SigningKey, [u8; 32]) {
-        let sk = SigningKey::generate(&mut rand::rngs::OsRng);
+        let sk = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let vk = sk.verifying_key().to_bytes();
         (sk, vk)
     }
