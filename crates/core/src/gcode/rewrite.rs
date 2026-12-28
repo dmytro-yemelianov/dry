@@ -37,7 +37,8 @@ pub(super) fn replaces_motion(tenths: i32) -> bool {
     matches!(tenths, 50..=53 | 330 | 331 | 380..=389 | 730 | 760 | 800 | 810..=890)
 }
 
-/// `G` codes that only set a mode, on any controller that knows them, and leave the axis words of their line to the active motion command.
+/// `G` codes that only set a mode, on any controller that knows them, and leave the axis words of their
+/// line to the active motion command.
 fn is_modal_setting(tenths: i32) -> bool {
     matches!(
         tenths,
