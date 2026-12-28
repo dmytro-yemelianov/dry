@@ -36,10 +36,21 @@ jobs:
       # `crates/core/tests/wasm_native_math.rs` shells out to `web/build.sh`, which needs node and
       # the wasm-bindgen CLI pinned to the crate version (=0.2.123), same as the `core` job's `test`
       # step; without this the instrumented run fails on "wasm build failed".
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/wasm-bindgen-test-runner
+            ~/.cargo/bin/wasm2es6js
+          key: ${{ runner.os }}-${{ runner.arch }}-wasm-bindgen-0.2.123
       - name: install wasm-bindgen CLI
-        run: cargo install wasm-bindgen-cli --version 0.2.123 --locked
+        run: tools/ci_install.sh wasm-bindgen-cli 0.2.123 wasm-bindgen
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-llvm-cov
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-llvm-cov-0.9.0
       - name: install cargo-llvm-cov
-        run: cargo install cargo-llvm-cov --version 0.9.0 --locked
+        run: tools/ci_install.sh cargo-llvm-cov 0.9.0 cargo llvm-cov
       # `--tests` instruments the workspace's unit and integration test binaries.
       # `--workspace --all-features --locked` matches the `core` job's test surface.
       # The install is pinned to 0.9.0 (the version the report flags below are verified

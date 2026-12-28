@@ -39,7 +39,8 @@ LANES = [
     ["python-sdk", "verify-runner", "cloud", "bench"],
     ["test-weakening", "spec-vectors", "services-cloud", "license-issuer", "security", "formal-assurance"],
 ]
-SETUP_ACTIONS = ("actions/checkout", "actions/setup-node", "actions/setup-python", "dtolnay/rust-toolchain")
+SETUP_ACTIONS = ("actions/cache", "actions/checkout", "actions/setup-node", "actions/setup-python",
+                 "dtolnay/rust-toolchain")
 CI_ONLY_JOBS = {
     "linuxcnc": "needs the LinuxCNC interpreter (tools/linuxcnc_check.sh)",
     "krl": "needs a JRE and the external grammar (tools/krl_check.sh)",
