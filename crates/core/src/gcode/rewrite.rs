@@ -1,26 +1,126 @@
-//! What a source-preserving rewrite may rely on, and the spans it writes.
+//! What a source-preserving rewrite may touch, and the spans it writes.
 //!
-//! The rewrite replaces motion and copies every other line. The copied lines still run, so two things
-//! have to hold at every border between the two:
+//! The rewrite fails closed. A line is rewritten only if every word on it is a modelled motion word, in
+//! a modelled state (known units, `G94`, `G17` for an arc, no canned cycle), from a position the file
+//! itself establishes. **Every other line is copied**, and makes unknown whatever it could change. So
+//! two things have to hold where the two meet:
 //!
-//! * **The rewriter only relies on what the file establishes.** A line in between may home the machine,
-//!   move its origin, change tools or run a macro. After it a position is unknown until the source
-//!   states it again, whatever the importer last lifted.
+//! * **The rewriter only relies on what the file establishes.** A copied line may home the machine, move
+//!   its origin, change tools or run a macro. After it a position is unknown until the source states it
+//!   again, whatever the importer last lifted.
 //! * **A copied line runs in the state it was written for.** The spans are written in millimetres and
-//!   absolute coordinates, so units, distance mode, extruder mode, extruder coordinate, flow and
-//!   feedrate go back to the source's own after each span.
-//!
-//! A span whose meaning depends on something unknown (a relative move from an unknown place, say) has
-//! no absolute form, so it is copied too.
+//!   absolute coordinates, so units, distance mode, extruder mode, extruder coordinate, flow, feedrate
+//!   and motion command go back to the source's own after each span.
 
 use super::lift::{GcodeImportError, GcodeMotionSpan, ImportedGcode};
 use super::{
-    rounded_code, DistanceMode, ExtrusionMode, GcodeModalState, GcodeRecord, MotionMode,
-    ParsedGcodeLine, StateCommand, UnitMode,
+    word_value, DistanceMode, ExtrusionMode, GcodeModalState, GcodeRecord, MotionMode,
+    ParsedGcodeLine, ProcessCommand, StateCommand, UnitMode,
 };
 use crate::emit::{emit_span, format_number, EmitParams, FirmwareFlavor, ModalState};
 use crate::ir::{Segment, SegmentKind, Toolpath};
 use crate::units::{Feedrate, Length};
+
+/// Ten times a `G` code, so that `G91.1` is distinct from `G91`; `-1` for anything finer.
+pub(super) fn tenths(code: f64) -> i32 {
+    let scaled = code * 10.0;
+    if (scaled - scaled.round()).abs() <= 1e-6 {
+        scaled.round() as i32
+    } else {
+        -1
+    }
+}
+
+/// Whether `G` code `tenths` replaces `G0`-`G3` as the active motion command: splines, threading,
+/// probing and canned cycles, and `G80`, after which none is active.
+pub(super) fn replaces_motion(tenths: i32) -> bool {
+    matches!(tenths, 50..=53 | 330 | 331 | 380..=389 | 730 | 760 | 800 | 810..=890)
+}
+
+/// `G` codes that only set a mode, on any controller that knows them, and leave the axis words of their line to the active motion command.
+fn is_modal_setting(tenths: i32) -> bool {
+    matches!(
+        tenths,
+        170 | 180
+            | 190
+            | 200
+            | 210
+            | 400
+            | 610
+            | 611
+            | 640
+            | 900
+            | 901
+            | 910
+            | 911
+            | 930
+            | 940
+            | 950
+    )
+}
+
+/// Which modes outside [`GcodeModalState`] are the ones this parser assumes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Assumed {
+    /// `G20`/`G21`, not `G70`/`G71`.
+    units: bool,
+    /// `G17`.
+    plane: bool,
+    /// `G94`: `F` is a distance per minute.
+    feed: bool,
+    /// `G91.1`: `I`/`J` are relative to the arc's start.
+    centres: bool,
+    /// Axis words are plain coordinates. Cleared for good by a `G` code that is not on the list in
+    /// [`Assumed::apply`]: it may be polar coordinates, diameter programming or a modal macro.
+    coordinates: bool,
+}
+
+impl Assumed {
+    fn apply(&mut self, line: &ParsedGcodeLine) {
+        for word in line.words.iter().filter(|word| word.letter == 'G') {
+            match tenths(word.value) {
+                200 | 210 => self.units = true,
+                700 | 710 => self.units = false,
+                170 => self.plane = true,
+                171..=199 => self.plane = false,
+                940 => self.feed = true,
+                930 | 950 => self.feed = false,
+                911 => self.centres = true,
+                901 => self.centres = false,
+                code if replaces_motion(code) || is_modal_setting(code) => {}
+                // Motion, homing, offsets, tool compensation, spindle modes, and the levelling and
+                // calibration commands of printer firmware.
+                0
+                | 10
+                | 20
+                | 30
+                | 40
+                | 100
+                | 110
+                | 280..=309
+                | 320
+                | 340
+                | 390..=399
+                | 410
+                | 420
+                | 430
+                | 431
+                | 490
+                | 520..=593
+                | 920..=923
+                | 960
+                | 970
+                | 980
+                | 990
+                | 1500..=1509
+                | 3800
+                | 3920
+                | 4250 => {}
+                _ => self.coordinates = false,
+            }
+        }
+    }
+}
 
 /// Which of the importer's running values the source has actually established.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -35,24 +135,32 @@ struct Known {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct SourceState {
     modes: GcodeModalState,
+    assumed: Assumed,
     known: Known,
+    /// The extruder mode was stated after the distance mode, so no firmware lets the latter decide it.
+    e_mode_is_later: bool,
     /// Extruder coordinate (mm) and feedrate (mm/min) as lifted.
     e: f64,
     feedrate: Option<f64>,
     flow: f64,
 }
 
-/// What one source line does to anything the rewriter remembers about the controller.
+/// What one source line is to the rewrite.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 struct LineTraits {
-    /// Axes whose coordinate may differ after the line.
-    moves: [bool; 3],
-    resets_e: bool,
+    /// Nothing but modelled motion, from an established state. Copied all the same where
+    /// [`ImportedGcode::rewritable_lines`] finds the flow factor in the way.
+    plain: bool,
+    /// Any axis may be elsewhere after the line.
+    moves: bool,
     resets_feed: bool,
-    states_motion: bool,
     states_e: bool,
-    /// The line has no equivalent in absolute millimetres.
-    opaque: bool,
+    /// Reads the extruder coordinate, or states it (`G92 E`).
+    reads_e: bool,
+    sets_e: bool,
+    states_motion: bool,
+    /// Has axis words for whichever motion command is active.
+    continues_motion: bool,
 }
 
 /// Per-line context recorded by the import; one more state than there are lines.
@@ -62,46 +170,161 @@ pub(super) struct SourceContext {
     lines: Vec<LineTraits>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Effect {
-    None,
-    /// The position or its origin may change.
-    Position,
-    /// Nothing can be said about the machine afterwards.
-    Everything,
+/// What a line that is not plain motion may change.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct Effect {
+    position: bool,
+    e: bool,
+    /// Everything else too: feedrate and flow.
+    rest: bool,
 }
 
-/// The effect of a line's commands other than modelled motion, `G92` and the modes.
+impl Effect {
+    const EVERYTHING: Effect = Effect {
+        position: true,
+        e: true,
+        rest: true,
+    };
+
+    fn is_none(self) -> bool {
+        self == Effect::default()
+    }
+}
+
+fn word(line: &ParsedGcodeLine, letter: char) -> Option<f64> {
+    word_value(&line.words, letter)
+}
+
+fn states_any(line: &ParsedGcodeLine, letters: &[char]) -> bool {
+    line.words.iter().any(|word| letters.contains(&word.letter))
+}
+
+/// The line has no word outside `letters` and none twice.
+fn only_words(line: &ParsedGcodeLine, letters: &[char]) -> bool {
+    line.words.iter().enumerate().all(|(index, word)| {
+        letters.contains(&word.letter)
+            && !line.words[..index]
+                .iter()
+                .any(|earlier| earlier.letter == word.letter)
+    })
+}
+
+/// The line is an `M` command that takes axis letters, `F` or `T` as parameters or as text.
+fn owns_its_parameters(line: &ParsedGcodeLine) -> bool {
+    line.words
+        .iter()
+        .find(|word| word.letter != 'N')
+        .is_some_and(|first| {
+            first.letter == 'M'
+                && matches!(
+                    tenths(first.value),
+                    730 | 1050
+                        | 1100
+                        | 1150
+                        | 1170
+                        | 1180
+                        | 2010
+                        | 2030
+                        | 2040
+                        | 2050
+                        | 5720
+                        | 5930
+                        | 9000
+                )
+        })
+}
+
+/// The parser kept the command and gave up on the rest of the line.
+fn is_degraded(line: &ParsedGcodeLine) -> bool {
+    let code = line.raw.split([';', '*']).next().unwrap_or("");
+    code.chars().filter(char::is_ascii_alphabetic).count() > line.words.len()
+}
+
+/// `G92` with nothing but the coordinates it sets.
+fn is_plain_g92(line: &ParsedGcodeLine) -> bool {
+    line.record == GcodeRecord::State(StateCommand::SetPosition)
+        && only_words(line, &['N', 'G', 'X', 'Y', 'Z', 'E'])
+        && states_any(line, &['X', 'Y', 'Z', 'E'])
+}
+
+/// The effect of any line that is neither plain motion nor a plain `G92`.
 ///
 /// The list of harmless commands is closed. A command that is not on it may do anything.
 fn effect_of(line: &ParsedGcodeLine) -> Effect {
-    let has_m = line.words.iter().any(|word| word.letter == 'M');
-    let mut effect = Effect::None;
+    let owned = owns_its_parameters(line);
+    let mut effect = Effect::default();
+    // Homing names its axes without numbers (`G28 X`), and has parameters of its own.
+    let first = line.words.iter().find(|word| word.letter != 'N');
+    if first.is_some_and(|first| first.letter == 'G' && tenths(first.value) == 280) {
+        effect.position = true;
+        return effect;
+    }
+    if is_degraded(line) && !owned {
+        return Effect::EVERYTHING;
+    }
     for word in &line.words {
-        let this = match (word.letter, rounded_code(word.value)) {
-            ('G', Some(0..=4 | 17 | 20 | 21 | 40 | 61 | 64 | 80 | 90 | 91 | 94)) => Effect::None,
-            // Homing, the machine frame, tool-length and work offsets, position reset.
-            ('G', Some(28 | 30 | 43 | 49 | 53..=59 | 92)) => Effect::Position,
-            ('G', _) => Effect::Everything,
-            (
-                'M',
-                Some(
-                    3 | 4 | 5 | 7 | 8 | 9 | 73 | 82 | 83 | 104 | 105 | 106 | 107 | 109 | 110 | 115
-                    | 117 | 118 | 140 | 141 | 190 | 191 | 201 | 203 | 204 | 205 | 220 | 400 | 572
-                    | 593 | 900,
-                ),
-            ) => Effect::None,
-            ('M', Some(221)) if line.words.iter().any(|word| word.letter == 'S') => Effect::None,
-            ('M', _) => Effect::Everything,
-            // On an `M` line `T` is a parameter (`M204 T4000`).
-            ('T', _) if !has_m => Effect::Everything,
-            _ => Effect::None,
-        };
-        effect = match (effect, this) {
-            (Effect::Everything, _) | (_, Effect::Everything) => Effect::Everything,
-            (Effect::Position, _) | (_, Effect::Position) => Effect::Position,
-            _ => Effect::None,
-        };
+        let code = tenths(word.value);
+        match word.letter {
+            'G' => match code {
+                0 | 10 | 20 | 30 | 40 => {}
+                _ if is_modal_setting(code) => {}
+                // Homing, the machine frame, offsets, the end of a cycle.
+                280 | 300 | 430 | 431 | 490 | 520 | 530 | 540..=593 | 800 => {
+                    effect.position = true;
+                }
+                // Without words it may zero every axis, the extruder included.
+                920 => {
+                    effect.position = true;
+                    effect.e = true;
+                }
+                _ => return Effect::EVERYTHING,
+            },
+            'M' => match code {
+                30
+                | 40
+                | 50
+                | 70
+                | 80
+                | 90
+                | 730
+                | 820
+                | 830
+                | 1040..=1070
+                | 1090
+                | 1100
+                | 1150
+                | 1170
+                | 1180
+                | 1400
+                | 1410
+                | 1900
+                | 1910
+                | 2010
+                | 2030
+                | 2040
+                | 2050
+                | 2200
+                | 4000
+                | 5720
+                | 5930
+                | 9000 => {}
+                2210 if states_any(line, &['S']) => {}
+                _ => return Effect::EVERYTHING,
+            },
+            'T' if !owned => return Effect::EVERYTHING,
+            _ => {}
+        }
+    }
+    if !owned {
+        // Whether these words move anything depends on the controller (`G90 X10` does on a mill and
+        // does not on a printer).
+        effect.position |= line.words.iter().any(|word| {
+            !matches!(
+                word.letter,
+                'N' | 'G' | 'M' | 'T' | 'E' | 'F' | 'S' | 'P' | 'H' | 'D' | 'O'
+            )
+        });
+        effect.e |= states_any(line, &['E']);
     }
     effect
 }
@@ -112,16 +335,52 @@ fn effect_of(line: &ParsedGcodeLine) -> Effect {
 /// command's own parameter.
 pub(super) fn standalone_feedrate(line: &ParsedGcodeLine) -> Option<f64> {
     if matches!(line.record, GcodeRecord::Motion(_))
-        || effect_of(line) != Effect::None
-        || line.words.iter().any(|word| word.letter == 'M')
+        || !effect_of(line).is_none()
+        || states_any(line, &['M'])
     {
         return None;
     }
     word(line, 'F')
 }
 
-fn word(line: &ParsedGcodeLine, letter: char) -> Option<f64> {
-    super::word_value(&line.words, letter)
+/// The first word of `line` that import drops although the machine acts on it, if any.
+///
+/// Commands the importer does not model at all have a record of their own and are not repeated here.
+pub(super) fn dropped_word(line: &ParsedGcodeLine) -> Option<super::GcodeWord> {
+    let motion = match &line.record {
+        GcodeRecord::Motion(motion) => motion,
+        GcodeRecord::Other { .. } => return None,
+        _ if is_plain_g92(line) || owns_its_parameters(line) => return None,
+        _ => {
+            let axis = |word: &&super::GcodeWord| matches!(word.letter, 'X' | 'Y' | 'Z');
+            return line.words.iter().find(axis).copied();
+        }
+    };
+    // The import-only KRL dialect spells its commands with letters of its own.
+    if states_any(
+        line,
+        &[
+            super::ROBOT_PT,
+            super::ROBOT_LIN,
+            super::ROBOT_CIRC,
+            super::ROBOT_WAIT,
+        ],
+    ) {
+        return None;
+    }
+    line.words
+        .iter()
+        .find(|word| match word.letter {
+            'G' => !matches!(
+                tenths(word.value),
+                0 | 10 | 20 | 30 | 40 | 170 | 200 | 210 | 400 | 610 | 640 | 900 | 910 | 911 | 940
+            ),
+            'M' => !matches!(tenths(word.value), 820 | 830),
+            'S' | 'P' => motion.mode != MotionMode::Dwell,
+            'N' | 'X' | 'Y' | 'Z' | 'E' | 'F' | 'I' | 'J' | 'A' | 'B' | 'C' => false,
+            _ => true,
+        })
+        .copied()
 }
 
 impl SourceContext {
@@ -129,6 +388,13 @@ impl SourceContext {
         SourceContext {
             states: vec![SourceState {
                 modes,
+                assumed: Assumed {
+                    units: true,
+                    plane: true,
+                    feed: true,
+                    centres: true,
+                    coordinates: true,
+                },
                 // A job starts with the extruder at 0 and the flow at 100 %. Where the axes are, and
                 // how fast they last moved, is up to whatever ran before.
                 known: Known {
@@ -137,12 +403,22 @@ impl SourceContext {
                     flow: true,
                     feed: false,
                 },
+                e_mode_is_later: false,
                 e: 0.0,
                 feedrate: None,
                 flow: 1.0,
             }],
             lines: Vec::new(),
         }
+    }
+
+    /// Whether `line` is an arc that the importer's in-plane, incremental-centre geometry would misread.
+    /// Call before [`SourceContext::push`].
+    pub(super) fn is_foreign_arc(&self, line: &ParsedGcodeLine) -> bool {
+        let mut assumed = self.states[self.states.len() - 1].assumed;
+        assumed.apply(line);
+        matches!(&line.record, GcodeRecord::Motion(motion) if is_arc(motion.mode))
+            && !(assumed.plane && assumed.centres)
     }
 
     /// Record one line, with the importer's running values after it.
@@ -154,134 +430,281 @@ impl SourceContext {
         flow: f64,
     ) {
         let before = self.states[self.states.len() - 1];
+        let mut assumed = before.assumed;
+        assumed.apply(line);
         let mut known = before.known;
         let relative = line.state_after.distance_mode == DistanceMode::Relative;
+        let absolute_e = line.state_after.extrusion_mode == ExtrusionMode::Absolute;
         let axis_words = ['X', 'Y', 'Z'].map(|letter| word(line, letter).is_some());
-        let states_e = word(line, 'E').is_some();
-        let states_feed = word(line, 'F').is_some() || word(line, 'V').is_some();
-        let mut traits = LineTraits::default();
-        let mut effect = effect_of(line);
+        let owned = owns_its_parameters(line);
+        let g_codes = || {
+            line.words
+                .iter()
+                .filter(|word| word.letter == 'G')
+                .map(|word| tenths(word.value))
+        };
+        let states_e = !owned && word(line, 'E').is_some();
+        let states_feed = !owned && (word(line, 'F').is_some() || word(line, 'V').is_some());
+        let states_motion = g_codes().any(|code| matches!(code, 0 | 10 | 20 | 30));
+        let mut traits = LineTraits {
+            states_e: states_e && matches!(line.record, GcodeRecord::Motion(_)),
+            reads_e: states_e && absolute_e && !is_plain_g92(line),
+            states_motion,
+            continues_motion: !owned
+                && !states_motion
+                && states_any(line, &['X', 'Y', 'Z', 'E', 'I', 'J', 'K'])
+                && g_codes().all(|code| {
+                    is_modal_setting(code) || matches!(code, 430 | 431 | 490 | 530..=593)
+                }),
+            ..LineTraits::default()
+        };
 
-        match &line.record {
+        let plain = match &line.record {
             GcodeRecord::Motion(motion) => {
-                let is_arc = matches!(
-                    motion.mode,
-                    MotionMode::ClockwiseArc | MotionMode::CounterClockwiseArc
-                );
-                let from_unknown =
-                    (0..3).any(|axis| relative && axis_words[axis] && !known.pos[axis]);
-                // An arc needs its start in the plane, and its start height if it climbs.
-                let arc_from_unknown =
-                    is_arc && !(known.pos[0] && known.pos[1] && (known.pos[2] || !axis_words[2]));
-                // `G91` makes `E` relative as well on Marlin 2 and Klipper, and not on others.
-                let absolute_e = line.state_after.extrusion_mode == ExtrusionMode::Absolute;
-                let unclear_e = states_e && absolute_e && (relative || !known.e);
-                traits.opaque =
-                    effect != Effect::None || from_unknown || arc_from_unknown || unclear_e;
-                traits.states_motion = line.words.iter().any(|word| {
-                    word.letter == 'G' && matches!(rounded_code(word.value), Some(0..=4))
-                });
-                traits.states_e = states_e;
-                if !relative {
-                    for (known, stated) in known.pos.iter_mut().zip(axis_words) {
-                        *known |= stated;
-                    }
-                }
-                if states_e && absolute_e {
-                    known.e = !relative;
-                }
-                known.feed |= states_feed;
+                let arc = is_arc(motion.mode);
+                let words: &[char] = if arc {
+                    &['N', 'G', 'X', 'Y', 'Z', 'E', 'F', 'I', 'J']
+                } else {
+                    &['N', 'G', 'X', 'Y', 'Z', 'E', 'F']
+                };
+                let modelled = assumed.units
+                    && assumed.feed
+                    && assumed.coordinates
+                    && (!arc || (assumed.plane && assumed.centres));
+                (modelled
+                    && only_words(line, words)
+                    && g_codes().all(|code| matches!(code, 0 | 10 | 20 | 30)))
+                .then_some(arc)
             }
-            GcodeRecord::State(StateCommand::SetPosition)
-                if states_e || axis_words.contains(&true) =>
-            {
-                effect = Effect::None;
+            _ => None,
+        };
+        if let Some(arc) = plain {
+            let from_unknown = (0..3).any(|axis| relative && axis_words[axis] && !known.pos[axis]);
+            // An arc needs its start in the plane, and its start height if it climbs.
+            let arc_from_unknown =
+                arc && !(known.pos[0] && known.pos[1] && (known.pos[2] || !axis_words[2]));
+            // `G91` makes `E` relative as well on some firmware, and not on others.
+            let unclear_e = states_e && absolute_e && (relative || !known.e);
+            // The emitter writes an extruding `G0` as `G1`, and `safe` merges it with plain travels.
+            let extruding_rapid = states_e && line.state_after.motion == Some(MotionMode::Rapid);
+            traits.plain = !(from_unknown || arc_from_unknown || unclear_e || extruding_rapid);
+            traits.moves = true;
+            traits.resets_feed = states_feed;
+            if !relative {
                 for (known, stated) in known.pos.iter_mut().zip(axis_words) {
                     *known |= stated;
                 }
-                known.e |= states_e;
-                traits.moves = axis_words;
-                traits.resets_e = states_e;
             }
-            GcodeRecord::Process(super::ProcessCommand::Flow(_)) => known.flow = true,
-            // Axis words that belong to no command this parser knows.
-            GcodeRecord::Comment if axis_words.contains(&true) => effect = Effect::Position,
-            _ => {}
-        }
-        if standalone_feedrate(line).is_some() {
-            known.feed = true;
-            traits.resets_feed = true;
-        }
-        if effect != Effect::None {
-            known.pos = [false; 3];
-            traits.moves = [true; 3];
-            if effect == Effect::Everything || states_feed {
-                known.feed = false;
+            if states_e && absolute_e {
+                known.e = !relative;
+            }
+            known.feed |= states_feed;
+        } else if is_plain_g92(line) {
+            // The axes it leaves out may still be measured from somewhere else than assumed.
+            let readable = assumed.units && assumed.coordinates;
+            for (known, stated) in known.pos.iter_mut().zip(axis_words) {
+                *known = if stated { readable } else { *known };
+            }
+            known.e = if states_e { readable } else { known.e };
+            traits.moves = axis_words.contains(&true);
+            traits.sets_e = states_e;
+        } else {
+            let effect = effect_of(line);
+            if effect.position {
+                known.pos = [false; 3];
+            }
+            traits.moves = effect.position;
+            known.e &= !effect.e;
+            if states_feed || effect.rest || g_codes().any(|code| (930..=950).contains(&code)) {
+                let lifted = matches!(line.record, GcodeRecord::Motion(_))
+                    || standalone_feedrate(line).is_some();
+                known.feed = states_feed && lifted && !effect.rest && assumed.feed && assumed.units;
                 traits.resets_feed = true;
             }
+            if effect.rest {
+                known.flow = false;
+            } else if matches!(line.record, GcodeRecord::Process(ProcessCommand::Flow(_))) {
+                known.flow = true;
+            }
         }
-        if effect == Effect::Everything {
-            known.e = false;
-            known.flow = false;
-            traits.resets_e = true;
+
+        let mut e_mode_is_later = before.e_mode_is_later;
+        for word in &line.words {
+            match (word.letter, tenths(word.value)) {
+                ('G', 900 | 910) => e_mode_is_later = false,
+                ('M', 820 | 830) => e_mode_is_later = true,
+                _ => {}
+            }
         }
         self.lines.push(traits);
         self.states.push(SourceState {
             modes: line.state_after,
+            assumed,
             known,
+            e_mode_is_later,
             e,
             feedrate,
             flow,
         });
     }
+
+    /// For the state before each line, whether a later line reads the extruder coordinate before one
+    /// states it anew.
+    fn extruder_is_read(&self) -> Vec<bool> {
+        let mut read = vec![false; self.states.len()];
+        for (index, line) in self.lines.iter().enumerate().rev() {
+            read[index] = line.reads_e || (read[index + 1] && !line.sets_e);
+        }
+        read
+    }
+
+    /// Whether the active motion command after `state` matters to the next copied line that moves.
+    fn motion_is_continued(&self, state: usize, rewritable: &[bool]) -> bool {
+        (state..self.lines.len())
+            .find(|index| {
+                let line = self.lines[*index];
+                rewritable[*index] || line.states_motion || line.continues_motion
+            })
+            .is_some_and(|index| !rewritable[index] && self.lines[index].continues_motion)
+    }
 }
 
-/// One motion span and the toolpath a rewrite of it may start from.
+fn is_arc(mode: MotionMode) -> bool {
+    matches!(
+        mode,
+        MotionMode::ClockwiseArc | MotionMode::CounterClockwiseArc
+    )
+}
+
+/// A run of consecutive lines that a rewrite may replace, and the toolpath to start from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GcodeRewriteSpan {
     pub span: GcodeMotionSpan,
     /// The span as the source itself establishes it. A coordinate that is unknown when the span
     /// starts is `None` until a move states it, and a feedrate is `0` until one is stated.
     pub toolpath: Toolpath,
-    /// The span cannot be expressed in absolute coordinates, so its source lines are kept. Its
-    /// toolpath is informative and must be handed back unchanged.
-    pub verbatim: bool,
 }
 
 impl ImportedGcode {
-    /// The motion spans, ready to be optimised and given to [`Self::emit_source_preserving_spans`].
+    /// Per source line, whether a rewrite may replace it.
+    fn rewritable_lines(&self) -> Vec<bool> {
+        let scales_flow = self.scales_flow();
+        let read = self.context.extruder_is_read();
+        self.context
+            .lines
+            .iter()
+            .enumerate()
+            .map(|(index, line)| {
+                let state = &self.context.states[index];
+                // Under a flow factor a span is written with the scaled amounts, which needs the
+                // factor, and shifts the extruder coordinate, which needs a known one to restore.
+                let unclear_flow = scales_flow && line.states_e && !state.known.flow;
+                let unclear_shift =
+                    line.states_e && !state.known.e && state.flow != 1.0 && read[index + 1];
+                line.plain && !unclear_flow && !unclear_shift
+            })
+            .collect()
+    }
+
+    /// The spans a rewrite may replace, ready to be optimised and given to
+    /// [`Self::emit_source_preserving_spans`]. Motion outside them is copied from the source.
     ///
     /// Use these rather than slices of [`Self::toolpath`]. The importer's running position ignores
     /// lines such as `G28`, so a slice can carry a start position that the machine is not at.
     pub fn rewrite_spans(&self) -> Vec<GcodeRewriteSpan> {
-        let scales_flow = self.scales_flow();
-        self.motion_spans()
-            .into_iter()
-            .map(|span| {
-                let lines = span.first_source_line - 1..span.last_source_line;
-                let verbatim = lines.clone().any(|line| {
-                    let traits = self.context.lines[line];
-                    traits.opaque
-                        || (scales_flow && traits.states_e && !self.context.states[line].known.flow)
-                });
-                let mut segments = self.toolpath.segments[span.segment_range()].to_vec();
-                if !verbatim {
-                    for (segment, line) in segments.iter_mut().zip(lines) {
-                        let states = &self.context.states;
-                        keep_established(segment, states[line].known, states[line + 1].known);
-                    }
+        let rewritable = self.rewritable_lines();
+        let mut spans = Vec::new();
+        for motion in self.motion_spans() {
+            let mut offset = 0;
+            while offset < motion.segment_count {
+                let first = motion.first_source_line + offset;
+                let run = rewritable[first - 1..motion.last_source_line]
+                    .iter()
+                    .take_while(|line| **line)
+                    .count();
+                if run == 0 {
+                    offset += 1;
+                    continue;
                 }
-                GcodeRewriteSpan {
-                    span,
-                    toolpath: Toolpath {
-                        version: self.toolpath.version,
-                        meta: self.toolpath.meta.clone(),
-                        segments,
-                    },
-                    verbatim,
-                }
+                spans.push(self.rewrite_span(GcodeMotionSpan {
+                    first_source_line: first,
+                    last_source_line: first + run - 1,
+                    first_segment: motion.first_segment + offset,
+                    segment_count: run,
+                }));
+                offset += run;
+            }
+        }
+        spans
+    }
+
+    fn rewrite_span(&self, span: GcodeMotionSpan) -> GcodeRewriteSpan {
+        let mut segments = self.toolpath.segments[span.segment_range()].to_vec();
+        for (segment, line) in segments.iter_mut().zip(span.first_source_line - 1..) {
+            let states = &self.context.states;
+            keep_established(segment, states[line].known, states[line + 1].known);
+        }
+        GcodeRewriteSpan {
+            span,
+            toolpath: self.with_segments(segments),
+        }
+    }
+
+    fn with_segments(&self, segments: Vec<Segment>) -> Toolpath {
+        Toolpath {
+            version: self.toolpath.version,
+            meta: self.toolpath.meta.clone(),
+            segments,
+        }
+    }
+
+    /// The whole toolpath with `spans`, one per [`Self::rewrite_spans`], in place of the lifted motion.
+    pub fn with_rewritten_spans(&self, spans: &[Toolpath]) -> Toolpath {
+        let mut segments = Vec::with_capacity(self.toolpath.segments.len());
+        let mut next = 0;
+        for (rewrite, given) in self.rewrite_spans().iter().zip(spans) {
+            let range = rewrite.span.segment_range();
+            segments.extend_from_slice(&self.toolpath.segments[next..range.start]);
+            segments.extend_from_slice(&given.segments);
+            next = range.end;
+        }
+        segments.extend_from_slice(&self.toolpath.segments[next..]);
+        self.with_segments(segments)
+    }
+
+    /// Replace every rewritable motion line with the matching segment of `toolpath`.
+    pub fn emit_source_preserving(
+        &self,
+        toolpath: &Toolpath,
+        params: &EmitParams,
+    ) -> Result<Vec<String>, GcodeImportError> {
+        let spans = self.rewrite_spans();
+        if toolpath.segments.len() < self.toolpath.segments.len() {
+            return Err(GcodeImportError::new(
+                0,
+                "replacement toolpath has fewer segments than the imported source map",
+            ));
+        }
+        let mut copied = vec![true; self.toolpath.segments.len()];
+        for rewrite in &spans {
+            copied[rewrite.span.segment_range()].fill(false);
+        }
+        for (index, _) in copied.iter().enumerate().filter(|(_, copied)| **copied) {
+            if toolpath.segments[index] != self.toolpath.segments[index] {
+                return Err(GcodeImportError::new(
+                    self.segment_source_lines[index],
+                    "this move can only be kept as written, not replaced: the line has other words, or \
+                     starts from a state the file does not establish",
+                ));
+            }
+        }
+        let toolpaths: Vec<Toolpath> = spans
+            .iter()
+            .map(|rewrite| {
+                self.with_segments(toolpath.segments[rewrite.span.segment_range()].to_vec())
             })
-            .collect()
+            .collect();
+        self.emit_source_preserving_spans(&toolpaths, params)
     }
 
     fn scales_flow(&self) -> bool {
@@ -298,19 +721,9 @@ impl ImportedGcode {
         rewrite: &'a GcodeRewriteSpan,
         given: &'a Toolpath,
     ) -> Result<&'a [Segment], GcodeImportError> {
-        let span = rewrite.span;
-        let lifted = &self.toolpath.segments[span.segment_range()];
-        if given.segments == lifted || given.segments == rewrite.toolpath.segments {
+        let lifted = &self.toolpath.segments[rewrite.span.segment_range()];
+        if given.segments == lifted {
             return Ok(&rewrite.toolpath.segments);
-        }
-        if rewrite.verbatim {
-            return Err(GcodeImportError::new(
-                span.first_source_line,
-                format!(
-                    "motion span {index} starts from a state the file does not establish, so it can \
-                     only be kept as written, not replaced"
-                ),
-            ));
         }
         // An altered span is only as good as the start it was computed from.
         if let (Some(first), Some(honest)) =
@@ -323,7 +736,7 @@ impl ImportedGcode {
             });
             if assumed {
                 return Err(GcodeImportError::new(
-                    span.first_source_line,
+                    rewrite.span.first_source_line,
                     format!(
                         "motion span {index} was altered on the assumption of a start position the \
                          file does not establish; start from ImportedGcode::rewrite_spans"
@@ -334,17 +747,17 @@ impl ImportedGcode {
         Ok(&given.segments)
     }
 
-    /// Emit each span so that it reads nothing from, and leaves nothing behind for, the copied lines
-    /// around it.
+    /// Write `span_toolpaths`, one per [`Self::rewrite_spans`], between the copied source lines, so
+    /// that each reads nothing from, and leaves nothing behind for, the lines around it.
     ///
     /// Only g-code flavors can be spliced: the others render a whole document per call. The
     /// spindle/laser power channel is refused for a related reason. The importer does not lift
     /// `S`/`M3`/`M5`, so the beam state the copied lines leave is unknown and a span cannot restore it.
-    pub(super) fn emit_normalized_span_lines(
+    pub fn emit_source_preserving_spans(
         &self,
         span_toolpaths: &[Toolpath],
         params: &EmitParams,
-    ) -> Result<Vec<Vec<String>>, GcodeImportError> {
+    ) -> Result<Vec<String>, GcodeImportError> {
         refuse_document_flavors(params.flavor)?;
         if let Some((index, level)) = span_toolpaths
             .iter()
@@ -367,7 +780,7 @@ impl ImportedGcode {
             return Err(GcodeImportError::new(
                 0,
                 format!(
-                    "cannot splice {} emitted motion spans into {} imported motion spans",
+                    "cannot splice {} motion spans into {} rewritable ones",
                     span_toolpaths.len(),
                     rewrites.len()
                 ),
@@ -382,30 +795,20 @@ impl ImportedGcode {
                 ..params.clone()
             },
             scales_flow: self.scales_flow(),
-            last_absolute_e: self
-                .context
-                .states
-                .iter()
-                .rposition(|state| state.modes.extrusion_mode == ExtrusionMode::Absolute),
+            extruder_is_read: self.context.extruder_is_read(),
+            rewritable: self.rewritable_lines(),
             modal: ModalState::default(),
-            motion: None,
             e_error: 0.0,
+            out: Vec::with_capacity(self.source_lines.len()),
         };
-        let mut next_line = 0;
-        let mut out = Vec::with_capacity(rewrites.len());
+        let mut next = 0;
         for (index, (rewrite, given)) in rewrites.iter().zip(span_toolpaths).enumerate() {
-            for line in &self.context.lines[next_line..rewrite.span.first_source_line - 1] {
-                writer.pass(*line);
-            }
-            next_line = rewrite.span.last_source_line;
-            let segments = self.replacement(index, rewrite, given)?;
-            out.push(if rewrite.verbatim {
-                writer.copy(rewrite.span)?
-            } else {
-                writer.write(rewrite.span, segments)?
-            });
+            writer.copy(next..rewrite.span.first_source_line - 1)?;
+            writer.write(rewrite.span, self.replacement(index, rewrite, given)?)?;
+            next = rewrite.span.last_source_line;
         }
-        Ok(out)
+        writer.copy(next..self.source_lines.len())?;
+        Ok(writer.out)
     }
 }
 
@@ -464,68 +867,41 @@ struct SpanWriter<'a> {
     imported: &'a ImportedGcode,
     params: EmitParams,
     scales_flow: bool,
-    last_absolute_e: Option<usize>,
+    extruder_is_read: Vec<bool>,
+    rewritable: Vec<bool>,
     modal: ModalState,
-    /// The motion command the controller was last left in by a written span.
-    motion: Option<MotionMode>,
-    /// Controller extruder coordinate minus the source's, at a span border.
+    /// Controller extruder coordinate minus the source's.
     e_error: f64,
+    out: Vec<String>,
 }
 
 impl SpanWriter<'_> {
-    /// Account for a copied line.
-    fn pass(&mut self, line: LineTraits) {
-        for (axis, moves) in line.moves.into_iter().enumerate() {
-            if moves {
-                self.modal.forget_axis(axis);
+    /// Copy source lines, and forget what they may have changed.
+    fn copy(&mut self, lines: std::ops::Range<usize>) -> Result<(), GcodeImportError> {
+        for index in lines {
+            let line = self.imported.context.lines[index];
+            if line.states_e && !self.params.flavor.has_extruder() {
+                return Err(GcodeImportError::new(
+                    index + 1,
+                    format!(
+                        "this extruding move can only be kept as written, and flavor {:?} has no \
+                         extruder axis",
+                        self.params.flavor
+                    ),
+                ));
             }
+            if line.moves {
+                (0..3).for_each(|axis| self.modal.forget_axis(axis));
+            }
+            if line.resets_feed {
+                self.modal.forget_speed();
+            }
+            if line.sets_e {
+                self.e_error = 0.0;
+            }
+            self.out.push(self.imported.source_lines[index].clone());
         }
-        if line.resets_feed {
-            self.modal.forget_speed();
-        }
-        if line.resets_e {
-            self.e_error = 0.0;
-        }
-    }
-
-    /// Keep a span as it was written.
-    fn copy(&mut self, span: GcodeMotionSpan) -> Result<Vec<String>, GcodeImportError> {
-        let range = span.first_source_line - 1..span.last_source_line;
-        let traits = &self.imported.context.lines[range.clone()];
-        if !self.params.flavor.has_extruder() && traits.iter().any(|line| line.states_e) {
-            return Err(GcodeImportError::new(
-                span.first_source_line,
-                format!(
-                    "this extruding move starts from a state the file does not establish, so it can \
-                     only be kept as written, and flavor {:?} has no extruder axis",
-                    self.params.flavor
-                ),
-            ));
-        }
-        let mut lines = Vec::new();
-        // `X10` on its own continues the source's motion command, not the last one written here.
-        let source_motion = self.imported.context.states[range.start].modes.motion;
-        if !traits[0].states_motion && self.motion.is_some() && self.motion != source_motion {
-            lines.push(match source_motion {
-                Some(MotionMode::Rapid) => "G0".to_string(),
-                Some(MotionMode::Linear) => "G1".to_string(),
-                _ => {
-                    return Err(GcodeImportError::new(
-                        span.first_source_line,
-                        "this move continues an arc from a state the file does not establish",
-                    ))
-                }
-            });
-        }
-        lines.extend(self.imported.source_lines[range].iter().cloned());
-        self.pass(LineTraits {
-            moves: [true; 3],
-            resets_e: true,
-            resets_feed: true,
-            ..LineTraits::default()
-        });
-        self.motion = None;
-        Ok(lines)
+        Ok(())
     }
 
     /// Write a span, and put the source's own state back after it.
@@ -533,7 +909,7 @@ impl SpanWriter<'_> {
         &mut self,
         span: GcodeMotionSpan,
         segments: &[Segment],
-    ) -> Result<Vec<String>, GcodeImportError> {
+    ) -> Result<(), GcodeImportError> {
         let states = &self.imported.context.states;
         let before = states[span.first_source_line - 1];
         let after = states[span.last_source_line];
@@ -550,36 +926,58 @@ impl SpanWriter<'_> {
         }
 
         let has_extruder = self.params.flavor.has_extruder();
-        let mut lines = modal_prologue(&self.params, self.scales_flow, self.modal.e_abs);
-        let body = emit_span(segments, &self.params, &mut self.modal).map_err(|error| {
+        let extrudes = segments
+            .iter()
+            .any(|segment| segment.filament != Length::ZERO);
+        // Absolute `E` words need a coordinate. Where the file establishes none, setting one would
+        // change what the copied lines after it mean.
+        let params = EmitParams {
+            relative_e: self.params.relative_e || !before.known.e,
+            ..self.params.clone()
+        };
+        let sets_flow = has_extruder && self.scales_flow && before.known.flow;
+        self.out.push("G21".to_string());
+        self.out.push("G90".to_string());
+        // `G21`/`G90` are universal; every other line here addresses a filament axis. CNC, laser and
+        // robot controllers have none, and an unknown M-code aborts the program on LinuxCNC/Fanuc.
+        if has_extruder {
+            self.out.push(extruder_mode(params.relative_e));
+            if !params.relative_e && extrudes {
+                self.out.push(format!("G92 E{}", format_number(before.e)));
+                self.e_error = 0.0;
+            }
+            if sets_flow {
+                self.out.push("M221 S100".to_string());
+            }
+        }
+        self.modal.e_abs = Length::mm(before.e + self.e_error);
+
+        let body = emit_span(segments, &params, &mut self.modal).map_err(|error| {
             GcodeImportError::new(0, format!("emit refused the rewrite: {error}"))
         })?;
-        for line in &body {
-            self.motion = match line.split(' ').next() {
+        let mut motion = None;
+        for line in body {
+            motion = match line.split(' ').next() {
                 Some("G0") => Some(MotionMode::Rapid),
                 Some("G1") => Some(MotionMode::Linear),
                 Some("G2") => Some(MotionMode::ClockwiseArc),
                 Some("G3") => Some(MotionMode::CounterClockwiseArc),
-                _ => self.motion,
+                _ => motion,
             };
-        }
-        if before.known.feed {
-            lines.extend(body);
-        } else {
-            // A zero speed here means the file has not stated one, so the controller's own stands.
-            lines.extend(body.iter().map(|line| {
-                line.split(' ')
-                    .filter(|word| *word != "F0")
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            }));
+            // A zero speed before the file states one leaves the controller's own standing.
+            self.out.push(if before.known.feed {
+                line
+            } else {
+                let words: Vec<&str> = line.split(' ').filter(|word| *word != "F0").collect();
+                words.join(" ")
+            });
         }
         if self.modal.speed == Some(Feedrate::ZERO) {
             self.modal.forget_speed();
         }
 
-        if has_extruder && after.known.e {
-            self.e_error = if self.params.relative_e {
+        if has_extruder {
+            self.e_error = if params.relative_e {
                 let written: f64 = segments
                     .iter()
                     .map(|segment| (segment.filament.value() * 1e6).round() / 1e6)
@@ -588,29 +986,40 @@ impl SpanWriter<'_> {
             } else {
                 self.modal.e_abs.value() - after.e
             };
-            // Only absolute `E` reads the coordinate.
-            let is_read = span.last_source_line < self.imported.source_lines.len()
-                && self.last_absolute_e >= Some(span.last_source_line);
-            if is_read && self.e_error.abs() > E_WORD_RESOLUTION_MM {
-                lines.push(format!("G92 E{}", format_number(after.e)));
+            if self.extruder_is_read[span.last_source_line]
+                && self.e_error.abs() > E_WORD_RESOLUTION_MM
+            {
+                if !after.known.e {
+                    return Err(GcodeImportError::new(
+                        span.first_source_line,
+                        "this span was altered to extrude a different amount, and a later line \
+                         depends on an extruder coordinate the file does not establish",
+                    ));
+                }
+                self.out.push(format!("G92 E{}", format_number(after.e)));
                 self.e_error = 0.0;
             }
         }
-        if has_extruder && self.scales_flow && after.flow != 1.0 {
-            lines.push(format!("M221 S{}", format_number(after.flow * 100.0)));
+        if sets_flow && after.flow != 1.0 {
+            self.out
+                .push(format!("M221 S{}", format_number(after.flow * 100.0)));
         }
         let relative = after.modes.distance_mode == DistanceMode::Relative;
-        if relative {
-            lines.push("G91".to_string());
-        }
-        // After `G91`, because some firmware lets that switch the extruder too.
         let relative_e = after.modes.extrusion_mode == ExtrusionMode::Relative;
-        if has_extruder && (relative || relative_e != self.params.relative_e) {
-            lines.push(if relative_e { "M83" } else { "M82" }.to_string());
+        let restores_e_mode = has_extruder && (relative || relative_e != params.relative_e);
+        // In the source's order, because some firmware lets `G91` switch the extruder too.
+        if restores_e_mode && !after.e_mode_is_later {
+            self.out.push(extruder_mode(relative_e));
+        }
+        if relative {
+            self.out.push("G91".to_string());
+        }
+        if restores_e_mode && after.e_mode_is_later {
+            self.out.push(extruder_mode(relative_e));
         }
         let inches = after.modes.units == UnitMode::Inches;
         if inches {
-            lines.push("G20".to_string());
+            self.out.push("G20".to_string());
         }
         if let (Some(written), Some(source), true) =
             (self.modal.speed, after.feedrate, after.known.feed)
@@ -618,39 +1027,41 @@ impl SpanWriter<'_> {
             // Whether a controller converts its feedrate on `G20` is not something to rely on.
             if inches || written != Feedrate(source) {
                 let feed = format_number(if inches { source / 25.4 } else { source });
-                lines.push(match (has_extruder, after.modes.motion) {
+                self.out.push(match (has_extruder, after.modes.motion) {
                     (false, _) => format!("F{feed}"),
                     (true, Some(MotionMode::Rapid)) => {
-                        self.motion = Some(MotionMode::Rapid);
+                        motion = Some(MotionMode::Rapid);
                         format!("G0 F{feed}")
                     }
                     (true, _) => {
-                        self.motion = Some(MotionMode::Linear);
+                        motion = Some(MotionMode::Linear);
                         format!("G1 F{feed}")
                     }
                 });
                 self.modal.forget_speed();
             }
         }
-        Ok(lines)
+        // `X10 M8` on its own continues the source's motion command, not the last one written here.
+        if motion != after.modes.motion
+            && self
+                .imported
+                .context
+                .motion_is_continued(span.last_source_line, &self.rewritable)
+        {
+            self.out.push(match after.modes.motion {
+                Some(MotionMode::Rapid) => "G0".to_string(),
+                Some(MotionMode::Linear) => "G1".to_string(),
+                _ => return Err(GcodeImportError::new(
+                    span.last_source_line,
+                    "a line after this one continues its arc without a command of its own, which \
+                         the rewritten program cannot restore",
+                )),
+            });
+        }
+        Ok(())
     }
 }
 
-/// The modes a written span runs in.
-///
-/// `G21`/`G90` are universal; every other line here addresses a filament axis. CNC, laser and robot
-/// controllers have none, and an unknown M-code aborts the program on LinuxCNC/Fanuc, so the extruder
-/// modes are gated on the predicate the emitter uses to decide whether to write `E` at all.
-fn modal_prologue(params: &EmitParams, reset_flow: bool, e_start: Length) -> Vec<String> {
-    let mut lines = vec!["G21".to_string(), "G90".to_string()];
-    if params.flavor.has_extruder() {
-        lines.push(if params.relative_e { "M83" } else { "M82" }.to_string());
-        if !params.relative_e {
-            lines.push(format!("G92 E{}", format_number(e_start.value())));
-        }
-        if reset_flow {
-            lines.push("M221 S100".to_string());
-        }
-    }
-    lines
+fn extruder_mode(relative: bool) -> String {
+    if relative { "M83" } else { "M82" }.to_string()
 }

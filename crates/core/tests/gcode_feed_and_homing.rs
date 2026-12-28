@@ -336,7 +336,9 @@ impl Machine {
             )
         });
         let to = self.machine_position();
-        if from == to && extruded == 0.0 && arc.is_none() && !cycle {
+        // `152.39999999999998` and `152.4` are one place.
+        let stays = from.iter().zip(to).all(|(a, b)| (a - b).abs() < 1e-9);
+        if stays && extruded.abs() < 1e-9 && arc.is_none() && !cycle {
             return;
         }
         events.push(Event {
@@ -485,13 +487,7 @@ fn rewrite_safe(source: &str, params: &EmitParams) -> Result<Vec<String>, String
     let spans: Vec<Toolpath> = imported
         .rewrite_spans()
         .into_iter()
-        .map(|span| {
-            if span.verbatim {
-                span.toolpath
-            } else {
-                apply_safe_gated(&span.toolpath, &Contracts::default()).toolpath
-            }
-        })
+        .map(|span| apply_safe_gated(&span.toolpath, &Contracts::default()).toolpath)
         .collect();
     imported
         .emit_source_preserving_spans(&spans, params)
@@ -703,6 +699,12 @@ fn the_slicer_corpus_survives_a_safe_rewrite() {
             Ok(moves) => assert!(moves > 5_000, "{}: only {moves} moves", path.display()),
             Err(difference) => panic!("{}: {difference}", path.display()),
         }
+        // Copying everything would pass the comparison too.
+        let imported = import_gcode_with_map(&source, &GcodeImportParams::default()).unwrap();
+        let spans = imported.rewrite_spans();
+        let rewritten: usize = spans.iter().map(|s| s.span.segment_count).sum();
+        let kept = imported.toolpath.segments.len() - rewritten;
+        assert!(kept <= 25, "{}: {kept} moves kept", path.display());
         files += 1;
     }
     assert_eq!(files, 7);
@@ -856,8 +858,13 @@ fn generated_programs_survive_a_safe_rewrite() {
                 0..=8 => format!("G1{axes}{e}{feed}"),
                 9..=11 => format!("G0{axes}{feed}"),
                 12..=14 => format!("{}{e}{feed}", axes.trim()),
-                15 => format!("G{} X{} Y0 I2 J1", 2 + random.below(2), random.below(9)),
-                16 => format!("G2 X{} Z1 I2 J0 K1", random.below(9)),
+                // from a stated start, because import refuses an arc whose radii disagree
+                15 => {
+                    let x = 2 + 2 * random.below(3);
+                    let code = 2 + random.below(2);
+                    format!("G90\nG0 X0 Y0\nG{code} X{x} Y0 I{} J0{e}", x / 2)
+                }
+                16 => format!("G18\nG2 X{} Z1 I2 J0 K1", random.below(9)),
                 17 => format!("G{}", 17 + random.below(3)),
                 18 => format!("G{}", 90 + random.below(2)),
                 19 => format!("G{}", 20 + random.below(2)),
@@ -875,10 +882,25 @@ fn generated_programs_survive_a_safe_rewrite() {
                 28 if extruding => format!("G92 E{}", random.below(5)),
                 29 if extruding => format!("M{}", 82 + random.below(2)),
                 30 if extruding => format!("M221 S{}", 80 + 10 * random.below(3)),
-                31 => ["T1", "M600", "M6 T2", "G150.1", "G68 R5"][random.below(5) as usize]
+                31 => [
+                    "T1",
+                    "M600",
+                    "M6 T2",
+                    "G150.1",
+                    "G68 R5",
+                    "M221 X0 Y0 Z0",
+                    "G41 D1 X5",
+                ][random.below(7) as usize]
                     .to_string(),
                 32 => format!("M106 S{}", random.below(200)),
-                _ => ["G4 P100", "F300", "M205 X8 Y8", "M900 K1"][random.below(4) as usize]
+                _ => [
+                    "G4 P100",
+                    "F300",
+                    "M205 X8 Y8",
+                    "M900 K1",
+                    "G0 X1 G1 Y2",
+                    "N5 G1 X3",
+                ][random.below(6) as usize]
                     .to_string(),
             });
         }
@@ -897,7 +919,7 @@ fn generated_programs_survive_a_safe_rewrite() {
                 refused += 1;
                 continue;
             };
-            if let Err(difference) = same_motion(&program, &rewritten) {
+            if let Err(difference) = same_motion(&lines(&source), &rewritten) {
                 panic!(
                     "program {case} relative_e={relative_e}: {difference}\n--- source\n{source}\n\
                      --- rewritten\n{}",
@@ -905,12 +927,12 @@ fn generated_programs_survive_a_safe_rewrite() {
                 );
             }
             compared += 1;
-            plain += usize::from(rewritten != program);
+            plain += usize::from(rewritten != lines(&source));
         }
     }
     // The comparison means nothing if everything is refused, or copied unchanged.
     assert!(
-        compared > 3000 && plain > 2500,
+        compared > 4500 && plain > 3500,
         "{compared} compared, {refused} refused, {plain} rewritten"
     );
 }

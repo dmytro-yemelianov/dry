@@ -20,6 +20,15 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
   the machine in between, so `G1 Z10` after `G28` disappeared. Rewritten spans also left `G21`, `G90` and
   the extruder mode in force, which changed the meaning of kept lines: `G92 X1` in an inch program
   became 1 mm. Check files rewritten by earlier versions, above all the first moves after homing.
+- **`rewrite-gcode` now rewrites only plain motion lines and copies everything else.** A move on a line
+  with another command was not seen, so in `Z-1 M8` followed by `G0 Z5` the retract was dropped and the
+  next rapid crossed at Z-1. Holes after `G81` became rapids, `G18`/`G19` arcs became XY arcs, `M3`,
+  `M8` and `S` words on a move were deleted, and `G93` moves lost their `F`. All of these are now kept
+  as written. Do not run CNC programs rewritten by earlier versions that contain any of them.
+- **`import-gcode` says what it leaves out.** Spindle and coolant words, canned cycles, offsets and arcs
+  outside `G17` are not part of the IR, and a program emitted from it lacks them. They are now listed on
+  stderr and by `review-gcode`. `Z5 M9` and `G90 X10` are imported as the moves they are, a hole after
+  `G81` is no longer imported as a rapid, and a `G18`/`G19` arc is no longer imported as an XY arc.
 - **ABB RAPID output is disabled.** The emitter wrote mm/min feedrates as mm/s `speeddata`, so
   programs ran 60 times too fast. It also gave moves without an orientation a tool-up pose and
   silently dropped splines and manual g-code. `dry emit --format robot-rapid`, profiles with
@@ -44,13 +53,15 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
 ### Added
 - **Dry IR segments have an optional `at_feed` marker**, set by g-code import on a travel commanded at a
   feedrate. Toolpaths without it are encoded byte for byte as before. With it, `DRY0` is written at
-  `enc_ver 4` and `DRY1` sets flag bit 23, so older readers refuse the file. Older JSON readers ignore it.
-- `ImportedGcode::rewrite_spans` in `dry-core` returns the spans a rewrite may start from. Spans whose
-  start the file does not establish are marked to be kept as written.
+  `enc_ver 4` and `DRY1` sets flag bit 23, so older readers refuse the file. Older `DRY2` and 3MF
+  readers see a feed move. Older JSON readers ignore the marker.
+- `ImportedGcode::rewrite_spans` in `dry-core` returns the spans a rewrite may replace, and
+  `with_rewritten_spans` the whole toolpath with them in place. `emit_source_preserving_spans` takes one
+  toolpath per rewrite span instead of one per motion span.
 
 ### Changed
-- `rewrite-gcode` copies moves that depend on an unknown position (such as a relative move at the start of
-  a file) instead of rewriting them, and reports how many.
+- `rewrite-gcode` copies motion lines it cannot state exactly, such as a relative move at the start of a
+  file, and reports how many. The savings `dry explain` predicts are computed over the same spans.
 - Plasma, laser and `reverse` refuse a marked move, because neither a traverse nor a cut is known to be
   right. Dexel stock simulation now removes material along it.
 

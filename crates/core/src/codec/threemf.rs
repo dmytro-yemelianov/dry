@@ -103,9 +103,12 @@ pub fn export_3mf_xml(toolpath: &Toolpath) -> Result<String, ThreeMfError> {
         };
         xml.push_str(&format!(
             "      <tp:segment id=\"{}\" type=\"{}\" travel=\"{}\"",
-            idx, kind_str, seg.travel
+            idx,
+            kind_str,
+            // A reader older than `at_feed` ignores it, and would take a marked travel for a rapid.
+            seg.is_rapid()
         ));
-        if seg.at_feed {
+        if seg.travel && seg.at_feed {
             xml.push_str(" at_feed=\"true\"");
         }
 
@@ -173,8 +176,8 @@ pub fn import_3mf_xml(xml: &str) -> Result<Toolpath, ThreeMfError> {
     for line in xml.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with("<tp:segment") {
-            let travel = trimmed.contains("travel=\"true\"");
             let at_feed = trimmed.contains("at_feed=\"true\"");
+            let travel = at_feed || trimmed.contains("travel=\"true\"");
             let x = parse_length_attr(trimmed, "x=")?;
             let y = parse_length_attr(trimmed, "y=")?;
             let z = parse_length_attr(trimmed, "z=")?;

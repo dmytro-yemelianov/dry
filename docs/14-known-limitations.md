@@ -72,22 +72,29 @@ Two outputs were unsafe and are switched off until they are properly fixed. Both
 
 ## Rewriting an existing program
 
-`rewrite-gcode` and `upload --rewrite` replace motion and copy every other line. They rely only on
-what the file itself establishes:
+`rewrite-gcode` and `upload --rewrite` replace plain motion and copy every other line. A line is
+rewritten only if all of its words are motion words Dry models (`G0`-`G3`, `X Y Z E F`, `I J` on an
+arc), it runs in a mode Dry models, and it starts from a state the file itself establishes. The CLI
+reports how many motion lines it kept.
 
-- **A line that may move the machine or its origin makes positions unknown.** That covers `G28` (with
-  or without axes: all three are forgotten), `G30`, `G53`-`G59`, `G43`/`G49`, `G92`, tool changes and
-  every command Dry does not know. The next move states its axes again instead of leaving them out.
-- **A move that needs an unknown position is copied, not rewritten.** Examples are a relative move
-  before any absolute one, and an arc straight after homing. The CLI reports how many spans it kept,
-  and those spans are not optimized.
+- **Copied, not rewritten:** a move with any other word on its line (`M8`, `S`, rotary words, `G90 X10`),
+  every line of a canned cycle, arcs outside `G17` or with absolute centres (`G90.1`), all motion under
+  `G93`/`G95` or `G70`/`G71`, dwells, `G0` with an `E` word, relative moves and arcs from an unknown
+  position, and all motion after a `G` code that is not on Dry's list.
+- **A copied line makes unknown what it may change.** `G28` (with or without axes), `G30`, `G53`-`G59`,
+  tool-length offsets, `G92`, and moves with other words on the line make every position unknown. Tool
+  changes and unknown commands also make the extruder coordinate, flow and feedrate unknown. The next
+  rewritten move states its axes again instead of leaving them out.
 - **Copied lines run in their own units and modes.** `G20`, `G91`, `M82`/`M83`, the extruder coordinate,
-  the flow factor and the feedrate are put back after each rewritten span.
-- **What a macro does inside itself stays unknown.** If a printer macro leaves the controller in other
-  units or another distance mode, the file does not say so and Dry cannot tell. Macros with named
-  parameters (`PRINT_START BED=60`) are still refused at import.
-- **Only the first command of a line with several is modelled** in most cases, so `M8` or `S` on a motion
-  line is lost when that line is rewritten. Rotary words are not kept either.
+  the flow factor, the feedrate and the motion command are put back after each rewritten span.
+- **Modes changed inside a macro or subprogram stay unknown.** After an unknown `M` or `T` command Dry
+  forgets positions but still assumes the units, distance mode and plane the file last stated. Macros
+  with named parameters (`PRINT_START BED=60`) are refused at import.
+- **`G90`/`G91` are read as not affecting `E`.** Marlin 2 lets them switch the extruder mode too. A file
+  that relies on that, stating `G90` after `M83` and then absolute `E` values, is misread.
+- **`--mode max` lifts CNC cuts.** Its z-hop pass raises every move that deposits nothing, which on a
+  mill is every cut, and the safety gate accepts the result. `--optimize --reorder-travel` changes such
+  moves too. Use `safe` for CNC programs.
 
 A `G1`/`G2`/`G3` without an `E` word is a non-depositing travel in the IR, for slicer files and mills
 alike. It carries `at_feed`, and no output turns it into a rapid. Two consequences remain:
@@ -96,7 +103,19 @@ alike. It carries `at_feed`, and no output turns it into a rapid. Two consequenc
   depositing moves only, so a clean report says nothing about CNC feeds.
 - **Some outputs refuse it.** Plasma and laser output need to know whether the beam is on, which import
   does not recover, and `reverse` has no design operation for it. A version of Dry older than the marker
-  refuses it in `DRY0` and `DRY1`, but ignores it in JSON, where it would output a rapid again.
+  refuses it in `DRY0` and `DRY1` and reads a feed move in `DRY2` and 3MF, but ignores the marker in
+  JSON, where it would output a rapid again.
+
+## Emitting an imported program
+
+`import-gcode` followed by `emit` is not a copy. **The IR has no place for some commands, and the emitted
+program lacks them**: spindle and coolant words, canned cycles and the holes that follow them, arcs
+outside `G17`, tool-length and work offsets, and every command Dry does not know. `import-gcode` lists
+the affected lines on stderr and `review-gcode` reports them as `unmodeled-gcode`. The library and SDK
+import functions return only the toolpath, without that list; in Rust, `import_gcode_with_map` has it.
+A left-out arc also leaves a gap that `verify` reports as `continuity`. Feedrates under `G93`/`G95` are
+read as mm/min, coordinates under `G70` as the units last stated, and `G4 P` always as milliseconds. To
+change a program and keep its other commands, use `rewrite-gcode`.
 
 ## Cross-target parity is not uniform
 

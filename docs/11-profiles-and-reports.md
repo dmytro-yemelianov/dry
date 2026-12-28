@@ -435,8 +435,8 @@ usage error (exit 2).
 `metrics_before`/`metrics_after` are whole-file `Metrics` (§3.2) simulated before and after the rewrite.
 Each entry of `spans` is the per-span ledger: its `span_index` (source order), whether the rewrite was
 `accepted`, the segment count before/after, and `new_error_rules` — the error rule ids the rewrite would
-have **introduced** (empty when accepted). `file`/`profile` are `null` when not supplied. A span kept as
-written because the file does not establish its start is listed as accepted, with equal segment counts.
+have **introduced** (empty when accepted). `file`/`profile` are `null` when not supplied. Motion
+lines that are copied rather than rewritten belong to no span; stderr says how many there are.
 
 When `--json` is set the `RewriteReport` goes to stdout and the rewritten G-code goes to the (required)
 `--out` file. Without `--json`, the rewritten G-code is emitted as before and a one-line accept/reject

@@ -1,9 +1,9 @@
-use super::rewrite::{standalone_feedrate, SourceContext};
+use super::rewrite::{dropped_word, standalone_feedrate, SourceContext};
 use super::{
     parse_gcode_lines_with_state, DistanceMode, ExtrusionMode, GcodeModalState, GcodeParseError,
     GcodeParser, GcodeRecord, MotionMode, ParsedGcodeLine, ProcessCommand, StateCommand, UnitMode,
 };
-use crate::emit::{EmitParams, Kinematics};
+use crate::emit::Kinematics;
 use crate::ir::{Meta, Segment, SegmentKind, Toolpath};
 use crate::units::{Angle, Area, Feedrate, Length, Volume};
 use std::f64::consts::{PI, TAU};
@@ -224,38 +224,6 @@ impl ImportedGcode {
         lines.extend(self.source_lines[source_idx..].iter().cloned());
         Ok(lines)
     }
-
-    pub fn emit_source_preserving(
-        &self,
-        toolpath: &Toolpath,
-        params: &EmitParams,
-    ) -> Result<Vec<String>, GcodeImportError> {
-        let mut span_toolpaths = Vec::new();
-        for span in self.motion_spans() {
-            let range = span.segment_range();
-            if range.end > toolpath.segments.len() {
-                return Err(GcodeImportError::new(
-                    span.last_source_line,
-                    "replacement toolpath has fewer segments than the imported source map",
-                ));
-            }
-            span_toolpaths.push(Toolpath {
-                version: toolpath.version,
-                meta: toolpath.meta.clone(),
-                segments: toolpath.segments[range].to_vec(),
-            });
-        }
-        self.emit_source_preserving_spans(&span_toolpaths, params)
-    }
-
-    pub fn emit_source_preserving_spans(
-        &self,
-        span_toolpaths: &[Toolpath],
-        params: &EmitParams,
-    ) -> Result<Vec<String>, GcodeImportError> {
-        let span_motion_lines = self.emit_normalized_span_lines(span_toolpaths, params)?;
-        self.splice_motion_spans(&span_motion_lines)
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -372,6 +340,28 @@ where
         source_lines.push(line.raw.clone());
         source_line_segments.push(None);
         match &line.record {
+            // An arc in another plane, or about an absolute centre, has no form in the IR. It is
+            // reported below; the gap it leaves is a `continuity` error, which a wrong arc would hide.
+            GcodeRecord::Motion(motion) if context.is_foreign_arc(&line) => {
+                let factor = unit_factor(motion.state.units);
+                if let Some(f) = motion.f {
+                    state.feedrate = Some(checked_feedrate(f, factor, motion.source_line)?);
+                }
+                let mode = motion.state.distance_mode;
+                for (axis, value) in [motion.x, motion.y, motion.z].into_iter().enumerate() {
+                    state.pos[axis] = apply_axis(state.pos[axis], value, mode, factor);
+                }
+                extrusion_delta(motion, &mut state, factor);
+                unmodeled_commands.push(unmodeled(
+                    &line,
+                    'G',
+                    if motion.mode == MotionMode::ClockwiseArc {
+                        2.0
+                    } else {
+                        3.0
+                    },
+                ));
+            }
             GcodeRecord::Motion(motion) => {
                 if let Some(segment) = lift_motion(
                     motion,
@@ -392,18 +382,18 @@ where
             GcodeRecord::State(StateCommand::SetPosition) => apply_g92(&line, &mut state)?,
             GcodeRecord::Process(command) => apply_process(*command, &mut state),
             GcodeRecord::Other { letter, value } => {
-                let value = if value.fract() == 0.0 {
-                    format!("{value:.0}")
-                } else {
-                    value.to_string()
-                };
-                unmodeled_commands.push(UnmodeledGcode {
-                    source_line: line.source_line,
-                    command: format!("{letter}{value}"),
-                    raw: line.raw.clone(),
-                });
+                unmodeled_commands.push(unmodeled(&line, *letter, *value));
             }
             _ => {}
+        }
+        if let Some(word) = dropped_word(&line) {
+            // An arc that was not lifted is on the list already.
+            if unmodeled_commands
+                .last()
+                .is_none_or(|last| last.source_line != line.source_line)
+            {
+                unmodeled_commands.push(unmodeled(&line, word.letter, word.value));
+            }
         }
         if let Some(f) = standalone_feedrate(&line) {
             let factor = unit_factor(line.state_after.units);
@@ -429,6 +419,19 @@ where
         unmodeled_commands,
         context,
     })
+}
+
+fn unmodeled(line: &ParsedGcodeLine, letter: char, value: f64) -> UnmodeledGcode {
+    let value = if value.fract() == 0.0 {
+        format!("{value:.0}")
+    } else {
+        value.to_string()
+    };
+    UnmodeledGcode {
+        source_line: line.source_line,
+        command: format!("{letter}{value}"),
+        raw: line.raw.clone(),
+    }
 }
 
 fn validate_params(params: &GcodeImportParams) -> Result<(), GcodeImportError> {
@@ -643,11 +646,9 @@ fn lift_motion(
             // emitter writes them for GRBL, but lifting them is a parser change this slice does
             // not make, so a g-code round trip drops the channel rather than guessing at it.
             //
-            // Whoever does lift them must look at `emit_normalized_span_lines` first: like the
-            // `CncFrame` preamble, the GRBL power words are *program*-scoped — the `M3` fires once
-            // and the closing `M5` once — so a span emitted on its own carries a prologue and an
-            // epilogue the same span inside the whole-program stream does not, and the span line
-            // accounting there would refuse the rewrite.
+            // Whoever does lift them must look at `emit_source_preserving_spans` first: the GRBL power
+            // words are *program*-scoped (the `M3` fires once and the closing `M5` once), so a span
+            // emitted on its own would switch the beam on and off around itself.
             power: None,
             at_feed: false,
             dwell_s,
@@ -905,6 +906,7 @@ fn arc_geometry(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::emit::EmitParams;
     use crate::ir::SegmentKind;
     use crate::{simulate, verify, Contracts};
 
@@ -1247,8 +1249,8 @@ mod tests {
         assert_eq!(lines[4], "G92 E0");
         assert_eq!(lines[5], "G1 F1200 X10 E1");
         assert_eq!(lines[6], "G92 E0");
-        assert_eq!(lines[10], "G92 E1");
-        assert_eq!(lines[11], "G1 X20 E2");
+        assert_eq!(lines[10], "G92 E0");
+        assert_eq!(lines[11], "G1 X20 E1");
     }
 
     /// A `robot-krl` profile reaching the source-preserving rewrite is refused, not spliced.

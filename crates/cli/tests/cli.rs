@@ -2428,12 +2428,78 @@ fn rewrite_gcode_states_an_axis_again_after_homing() {
 }
 
 #[test]
+fn rewrite_gcode_sees_moves_beside_other_commands() {
+    let profile = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/examples/profiles/mill-3axis-rs274.json"
+    );
+    let mill = ["--profile", profile, "--mode", "safe"];
+    for (source, kept) in [
+        // Dropping the retract sent the rapid across at Z-1.
+        (
+            "G0 X0 Y0 Z5\nG1 X1 F100\nZ-1 M8\nG0 Z5\nG0 X50\n",
+            vec!["Z-1 M8", "G0 Z5", "G0 X50"],
+        ),
+        (
+            "G0 X0 Y0 Z5 M3 S1000\nG1 Z-1 F100 M8\n",
+            vec!["G0 X0 Y0 Z5 M3 S1000", "G1 Z-1 F100 M8"],
+        ),
+        (
+            "G0 X0 Y0 Z5\nG81 X10 Y10 Z-5 R2 F100\nX20\nX30\nG80\nG0 Z5\n",
+            vec!["G81 X10 Y10 Z-5 R2 F100", "X20", "X30", "G80", "G0 Z5"],
+        ),
+    ] {
+        let (lines, _) = rewrite_lines("beside", source, &mill);
+        let mut rest = lines.iter();
+        for line in kept {
+            assert!(rest.any(|written| written == line), "{line}: {lines:?}");
+        }
+    }
+}
+
+/// The IR has no place for these, so an emitted program would lack them. Import has to say so.
+#[test]
+fn import_gcode_names_what_the_ir_does_not_carry() {
+    let input = std::env::temp_dir().join(format!("dry-cli-dropped-{}.nc", std::process::id()));
+    std::fs::write(
+        &input,
+        "G0 X0 Y0 Z5\nG1 Z-1 F100 M8\nZ5 M9\nG81 X9 Z-5 R2\nX20\nG80\nG18\nG2 X30 Z5 I5 K0\n",
+    )
+    .unwrap();
+    let out = Command::new(bin())
+        .args(["import-gcode", input.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&input);
+    assert!(out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    for command in [
+        "line 2: M8",
+        "line 3: M9",
+        "line 4: G81",
+        "line 5: X20",
+        "line 8: G2",
+    ] {
+        assert!(stderr.contains(command), "{command}: {stderr}");
+    }
+    let toolpath: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    // `Z5 M9` is a move; the hole at X20 and the XZ arc are not lines, and are not turned into any.
+    let ends: Vec<_> = toolpath["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|segment| segment["end"][2].as_f64().unwrap())
+        .collect();
+    assert_eq!(ends, [5.0, -1.0, 5.0]);
+}
+
+#[test]
 fn rewrite_gcode_keeps_a_relative_move_from_an_unknown_position() {
     let source = "G91\nM83\nG1 X10 E1 F1200\n";
     let (lines, stderr) = rewrite_lines("relative-unknown", source, &[]);
     assert_eq!(lines, ["G91", "M83", "G1 X10 E1 F1200"]);
     assert!(
-        stderr.contains("1 of 1 motion spans kept as written"),
+        stderr.contains("1 of 1 motion lines kept as written"),
         "{stderr}"
     );
 }
@@ -2532,8 +2598,8 @@ fn rewrite_gcode_absolute_e_realigns_after_preserved_g92() {
         .lines()
         .map(str::to_owned)
         .collect();
-    assert!(lines.iter().any(|line| line == "G92 E1"), "{lines:?}");
-    assert!(lines.iter().any(|line| line == "G1 X20 E2"), "{lines:?}");
+    let reset = lines.iter().rposition(|line| line == "G92 E0").unwrap();
+    assert_eq!(lines[reset + 1..], ["G1 X20 E1"], "{lines:?}");
 }
 
 #[test]

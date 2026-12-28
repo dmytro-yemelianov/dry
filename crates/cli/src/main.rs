@@ -7,13 +7,13 @@ mod printer_registry;
 use clap::{Parser, Subcommand, ValueEnum};
 use dry_core::{
     apply_gated, emit_irbcam_to_writer, emit_otp_to_writer, emit_step_nc, emit_stream_to_writer,
-    import_apt_reader_with_limits, import_apt_reader_with_map, import_gcode_reader,
-    import_gcode_reader_with_map, import_klipper, optimize_aggressive_pipeline, optimize_pipeline,
-    parse_bounds_csv, parse_speed_range_csv, resolve_checked, simulate, simulate_stream,
+    import_apt_reader_with_limits, import_apt_reader_with_map, import_gcode_reader_with_map,
+    import_klipper, optimize_aggressive_pipeline, optimize_pipeline, parse_bounds_csv,
+    parse_speed_range_csv, resolve_checked, simulate, simulate_stream,
     trace_summary_with_analytics, trace_summary_with_sources, try_pocket_design, try_tpms_ops,
     verify, verify_stream, AngleUnit, AptFrame, AptImportLimits, AptImportParams, AptUnits,
     BatchFileResult, Contracts, CutMode, Design, DwellPolicy, EmitParams, ExtrusionCarry,
-    FirmwareFlavor, GatedResult, GcodeImportParams, IrbcamEmitStats, IrbcamFrame, IrbcamLayout,
+    FirmwareFlavor, GcodeImportParams, ImportedGcode, IrbcamEmitStats, IrbcamFrame, IrbcamLayout,
     Kinematics, KrlFrame, OptimizeMode, OtpEmitStats, PocketOptions, PocketShape, Profile,
     RapidEncoding, ReviewBatch, RewriteReport, RewriteSpanResult, Toolpath, TpmsOptions,
     TraceAnalyticsOptions, UnknownMajorWordPolicy, REFERENCE_FIVE_AXIS_MACHINE,
@@ -1362,6 +1362,29 @@ fn require(value: Option<f64>, flag: &str) -> f64 {
     value.unwrap_or_else(|| die(format!("{flag} is required for the selected --shape")))
 }
 
+/// Say on stderr what the Dry IR will not carry. A program emitted from it lacks these commands, and
+/// unlike `rewrite-gcode` nothing puts them back.
+fn warn_unmodeled(imported: &ImportedGcode) {
+    let missing = &imported.unmodeled_commands;
+    if missing.is_empty() {
+        return;
+    }
+    eprintln!(
+        "warning: {} source line(s) have commands or moves that the Dry IR does not carry, and a \
+         program emitted from it will lack them:",
+        missing.len()
+    );
+    for command in missing.iter().take(10) {
+        eprintln!(
+            "  line {}: {} in {:?}",
+            command.source_line, command.command, command.raw
+        );
+    }
+    if missing.len() > 10 {
+        eprintln!("  ... and {} more (see review-gcode)", missing.len() - 10);
+    }
+}
+
 /// The wire label for an [`OptimizeMode`], used for the `RewriteReport.mode` string and stderr summary.
 fn optimize_mode_label(mode: OptimizeMode) -> &'static str {
     match mode {
@@ -2339,9 +2362,10 @@ fn run(cli: Cli) -> ExitCode {
                 line_width,
                 layer_height,
             );
-            let tp = import_gcode_reader(input, &params)
+            let imported = import_gcode_reader_with_map(input, &params)
                 .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
-            let json = tp.to_json();
+            warn_unmodeled(&imported);
+            let json = imported.toolpath.to_json();
             match out {
                 Some(path) => fs::write(&path, json + "\n")
                     .unwrap_or_else(|e| die(format!("cannot write {path}: {e}"))),
@@ -3091,12 +3115,14 @@ fn run(cli: Cli) -> ExitCode {
             };
 
             let spans = imported.rewrite_spans();
-            let kept = spans.iter().filter(|span| span.verbatim).count();
-            if kept > 0 {
+            let motion_lines = imported.toolpath.segments.len();
+            let rewritten: usize = spans.iter().map(|span| span.span.segment_count).sum();
+            if rewritten < motion_lines {
                 eprintln!(
-                    "rewrite-gcode: {kept} of {} motion spans kept as written, because they start \
-                     from a position or extruder state the file does not establish",
-                    spans.len()
+                    "rewrite-gcode: {} of {motion_lines} motion lines kept as written: they carry \
+                     other words, run in a mode Dry does not rewrite, or start from a state the file \
+                     does not establish",
+                    motion_lines - rewritten
                 );
             }
 
@@ -3117,23 +3143,12 @@ fn run(cli: Cli) -> ExitCode {
                     );
                 }
                 let mut span_toolpaths = Vec::new();
-                let mut before_segs = Vec::new();
-                let mut after_segs = Vec::new();
+                let mut source_toolpaths = Vec::new();
                 let mut span_results = Vec::new();
                 for (index, span) in spans.into_iter().enumerate() {
                     let span_toolpath = span.toolpath;
                     let segment_count_before = span_toolpath.segments.len();
-                    let result = if span.verbatim {
-                        GatedResult {
-                            toolpath: span_toolpath.clone(),
-                            accepted: true,
-                            new_error_rules: Vec::new(),
-                        }
-                    } else {
-                        apply_gated(&span_toolpath, &contracts, mode, kinematics)
-                    };
-                    before_segs.extend(span_toolpath.segments.iter().cloned());
-                    after_segs.extend(result.toolpath.segments.iter().cloned());
+                    let result = apply_gated(&span_toolpath, &contracts, mode, kinematics);
                     span_results.push(RewriteSpanResult {
                         span_index: index,
                         accepted: result.accepted,
@@ -3141,6 +3156,7 @@ fn run(cli: Cli) -> ExitCode {
                         segment_count_after: result.toolpath.segments.len(),
                         new_error_rules: result.new_error_rules,
                     });
+                    source_toolpaths.push(span_toolpath);
                     span_toolpaths.push(result.toolpath);
                 }
                 let rewritten_lines = imported
@@ -3148,16 +3164,8 @@ fn run(cli: Cli) -> ExitCode {
                     .unwrap_or_else(|e| die(format!("cannot rewrite {file}: {e}")));
                 let rewritten = rewritten_lines.join("\n");
 
-                let before_tp = Toolpath {
-                    version: imported.toolpath.version,
-                    meta: imported.toolpath.meta.clone(),
-                    segments: before_segs,
-                };
-                let after_tp = Toolpath {
-                    version: imported.toolpath.version,
-                    meta: imported.toolpath.meta.clone(),
-                    segments: after_segs,
-                };
+                let before_tp = imported.with_rewritten_spans(&source_toolpaths);
+                let after_tp = imported.with_rewritten_spans(&span_toolpaths);
                 let mut report = RewriteReport::build(
                     Some(file.clone()),
                     profile_label(profile.as_ref()),
@@ -3199,7 +3207,7 @@ fn run(cli: Cli) -> ExitCode {
                     .into_iter()
                     .map(|span| {
                         let span_toolpath = span.toolpath;
-                        if optimize && !span.verbatim {
+                        if optimize {
                             if reorder_travel {
                                 optimize_aggressive_pipeline(&span_toolpath)
                             } else {
@@ -4243,11 +4251,7 @@ fn run_upload(args: UploadArgs, license: &LicenseResolution) -> std::process::Ex
         let kinematics = profile.as_ref().and_then(|p| p.machine.kinematics.as_ref());
         let mut span_toolpaths = Vec::new();
         for span in imported.rewrite_spans() {
-            span_toolpaths.push(if span.verbatim {
-                span.toolpath
-            } else {
-                apply_gated(&span.toolpath, &contracts, mode, kinematics).toolpath
-            });
+            span_toolpaths.push(apply_gated(&span.toolpath, &contracts, mode, kinematics).toolpath);
         }
         let lines = imported
             .emit_source_preserving_spans(&span_toolpaths, &emit_params)

@@ -1,7 +1,9 @@
 //! `Segment::at_feed`: carried by every codec and pass, or refused, never dropped.
 
 use dry_core::codec::{decode, encode, encode_chunked};
-use dry_core::emit::{emit_plasma_waterjet, CuttingParams};
+use dry_core::emit::{
+    emit_grbl_laser, emit_plasma_waterjet, CuttingParams, LaserError, LaserParams,
+};
 use dry_core::{
     apply_gated, decode_dry2, encode_dry2, export_3mf_xml, import_3mf_xml, import_gcode, reverse,
     Contracts, DexelGrid, GcodeImportParams, OptimizeMode, Toolpath,
@@ -66,6 +68,15 @@ fn lossy_and_xml_forms_keep_the_marker() {
     );
 }
 
+/// A reader that ignores `at_feed` must see a feed move, not a rapid.
+#[test]
+fn an_older_3mf_reader_does_not_see_a_rapid() {
+    let xml = export_3mf_xml(&mill()).unwrap();
+    let old = import_3mf_xml(&xml.replace(" at_feed=\"true\"", "")).unwrap();
+    let travel: Vec<bool> = old.segments.iter().map(|s| s.travel).collect();
+    assert_eq!(travel, [true, false, false, true]);
+}
+
 #[test]
 fn no_optimisation_mode_turns_a_marked_move_into_a_rapid() {
     let source = "G1 X0 Y0 Z1 F6000\nM83\nG1 X10 E1 F1200\nG1 X50 F6000\nG1 X60 E1 F1200\n\
@@ -94,6 +105,15 @@ fn outputs_that_cannot_state_it_refuse() {
     let params = CuttingParams::default();
     assert!(emit_plasma_waterjet(&mill(), &params).is_err());
     assert!(emit_plasma_waterjet(&unmarked(), &params).is_ok());
+    let mut laser = mill();
+    laser
+        .segments
+        .iter_mut()
+        .for_each(|s| s.power = Some(100.0));
+    assert_eq!(
+        emit_grbl_laser(&laser, &LaserParams::default()),
+        Err(LaserError::UnknownBeam { segment: 1 })
+    );
     assert!(reverse(&mill()).is_err());
     assert!(reverse(&unmarked()).is_ok());
 }
