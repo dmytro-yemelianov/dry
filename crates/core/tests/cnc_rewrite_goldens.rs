@@ -49,7 +49,7 @@ fn cnc_rewrites_match_their_goldens() {
         })
         .collect();
     sources.sort();
-    assert!(sources.len() >= 15, "programs are missing: {sources:?}");
+    assert!(sources.len() >= 16, "programs are missing: {sources:?}");
 
     let mut changed = 0;
     for path in sources {

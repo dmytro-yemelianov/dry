@@ -26,6 +26,19 @@ FEED_TOLERANCE = 0.01  # mm/min
 FEED_TOLERANCE_PER_REV = 0.0001  # mm/rev
 MM = {"CANON_UNITS_MM": 1.0, "CANON_UNITS_INCHES": 25.4, "CANON_UNITS_CM": 10.0}
 IGNORED = {"COMMENT", "MESSAGE", "ON_RESET"}
+# Operations whose numbers do not depend on the unit, compared as printed. One that is not handled
+# below and not listed here is an error: probing, threading and splines carry lengths, and compared
+# as text a wrong unit would pass.
+PLAIN = set("""
+    SET_FEED_REFERENCE SET_FEED_MODE SELECT_PLANE SET_XY_ROTATION SET_SPINDLE_MODE SET_SPINDLE_SPEED
+    START_SPINDLE_CLOCKWISE START_SPINDLE_COUNTERCLOCKWISE STOP_SPINDLE_TURNING ORIENT_SPINDLE
+    FLOOD_ON FLOOD_OFF MIST_ON MIST_OFF SELECT_TOOL START_CHANGE CHANGE_TOOL CHANGE_TOOL_NUMBER DWELL
+    ENABLE_FEED_OVERRIDE DISABLE_FEED_OVERRIDE ENABLE_SPEED_OVERRIDE DISABLE_SPEED_OVERRIDE
+    ENABLE_ADAPTIVE_FEED DISABLE_ADAPTIVE_FEED ENABLE_FEED_HOLD DISABLE_FEED_HOLD
+    PALLET_SHUTTLE PROGRAM_STOP OPTIONAL_PROGRAM_STOP PROGRAM_END
+""".split())
+SCALED = {"SET_MOTION_CONTROL_MODE", "SET_NAIVECAM_TOLERANCE", "SET_G5X_OFFSET", "SET_G92_OFFSET",
+          "USE_TOOL_LENGTH_OFFSET"}
 OP = re.compile(r"^\s*\d+ N\S*\s+([A-Z][A-Z0-9_]*)\((.*)\)\s*$")
 
 
@@ -103,6 +116,10 @@ def operations(text):
                   "CANON_PLANE_YZ": [along, first, second]}[state["SELECT_PLANE"]] + rotary
             line = None
             continue
+        if name not in PLAIN | SCALED:
+            raise ValueError(f"cannot compare {name}")
+        if name == "SET_SPINDLE_MODE" and any(numbers[1:]):
+            raise ValueError("cannot compare a constant surface speed")
         if name == "SET_FEED_MODE":
             per_rev = numbers[-1] != 0  # G95; rs274 prints the same for G93 as for G94
         if name in ("SET_MOTION_CONTROL_MODE", "SET_NAIVECAM_TOLERANCE"):
@@ -112,9 +129,13 @@ def operations(text):
             new = [n * (unit if i < 3 else 1) for i, n in enumerate(numbers[first:])]
             old = offsets.get(name, [0.0] * len(new))
             offsets[name] = new
+            if float(state.get("SET_XY_ROTATION", "0")):
+                at = None  # the shift is along the turned axes; not worth computing
             if at is not None:  # the same place has other coordinates now
                 at = [a + o - n for a, o, n in zip(at, old, new)]
             args = (*numbers[:first], *(round(n, 3) for n in new))
+        if name == "USE_TOOL_LENGTH_OFFSET":  # X Y Z, A B C, U V W
+            args = tuple(round(n * (1 if 3 <= i < 6 else unit), 3) for i, n in enumerate(numbers))
         if name.startswith(("SET_", "SELECT_PLANE", "USE_")):
             if state.get(name) == args:
                 continue

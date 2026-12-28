@@ -114,6 +114,23 @@ class MotionDiff(unittest.TestCase):
         blend = "SET_MOTION_CONTROL_MODE(CANON_CONTINUOUS, 0.050000)"
         self.assertIsNotNone(self.check([MM, blend, rapid(0)], before=[INCH, blend, rapid(0)]))
 
+    def test_a_tool_length_is_scaled_by_the_unit(self):
+        offset = "USE_TOOL_LENGTH_OFFSET(0.0000 0.0000 1.0000, 0.0000 0.0000 0.0000, 0.0000 0.0000 0.0000)"
+        before = [INCH, rapid(0, 0, 5), offset, rapid(0, 0, 5)]
+        self.assertIsNotNone(self.check([INCH, rapid(0, 0, 5), MM, offset, INCH, rapid(0, 0, 5)], before=before))
+
+    def test_a_shift_along_turned_axes_keeps_the_next_move(self):
+        def shift(x):
+            return f"SET_G5X_OFFSET(1, {x:.4f}, 0.0000, 0.0000, 0.0000, 0.0000, 0.0000)"
+        before = [MM, shift(0), "SET_XY_ROTATION(90.0000)", rapid(0), F100, shift(5), feed(-5), feed(0, 7)]
+        self.assertIsNotNone(self.check([op for op in before if op != feed(-5)], before=before))
+
+    def test_operations_it_cannot_compare_are_an_error(self):
+        for op in ("STRAIGHT_PROBE(0.0000, 0.0000, 0.5000, 0.0000, 0.0000, 0.0000)",
+                   "START_SPEED_FEED_SYNC(0, 0.0500, 0)", "SOMETHING_NEW()", "SET_SPINDLE_MODE(0 100.0000)"):
+            with self.subTest(op), self.assertRaises(ValueError):
+                MODULE.operations(canon(MM, rapid(0), op))
+
     def test_numbered_lines_and_the_default_plane(self):
         text = canon(MM, rapid(0), F100, ARC, feed(40), feed(50))
         self.assertIsNone(MODULE.difference(text, text.replace("N.....", "N10   ")))
