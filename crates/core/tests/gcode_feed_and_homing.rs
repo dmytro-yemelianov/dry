@@ -815,7 +815,7 @@ fn the_slicer_corpus_survives_a_safe_rewrite() {
         let spans = imported.rewrite_spans();
         let rewritten: usize = spans.iter().map(|s| s.span.segment_count).sum();
         let kept = imported.toolpath.segments.len() - rewritten;
-        assert!(kept <= 25, "{}: {kept} moves kept", path.display());
+        assert!(kept <= 26, "{}: {kept} moves kept", path.display());
         files += 1;
     }
     assert_eq!(files, 7);
@@ -1370,6 +1370,20 @@ fn jump_targets_and_subprograms_are_copied() {
     assert_survives(source);
     let out = rewrite_safe(source, &EmitParams::default()).unwrap();
     assert!(out.contains(&"G1 X9 E2".to_string()), "{out:?}");
+}
+
+/// A jump may go to an earlier line, so what the next lines of the text need is not enough.
+#[test]
+fn a_jump_finds_the_motion_command_and_extruder_the_source_left() {
+    assert_survives("G20 G90\nG0 X0 Y0 Z5 F900\nG0 X1\nM97 P8\nM30\nN8 X5\nM99\n");
+    assert_survives(
+        "M97 P20\nM30\nN10 X5\nM99\nN20 G20 G90\nG17\nG0 X0 Y0 Z5 F900\nG0 X1\nM97 P10\nM99\n",
+    );
+    let source = "M97 P20\nN10 G1 X20 E2\nM30\nN20 G21 G90\nM82\nG92 E0\nG1 X0 Y0 Z1 F600\n\
+                  G1 X10 E1\nM97 P10\n";
+    let out = rewrite(source, &EmitParams::default(), OptimizeMode::Max).unwrap();
+    let jump = out.iter().position(|line| line == "M97 P10").unwrap();
+    assert!(out[..jump].contains(&"G92 E1".to_string()), "{out:?}");
 }
 
 #[test]

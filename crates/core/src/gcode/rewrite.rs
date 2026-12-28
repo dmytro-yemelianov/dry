@@ -656,6 +656,8 @@ impl SourceContext {
             assumed = self.flow.entered;
             known = Known::NOTHING;
         }
+        // Wherever control goes, bare axis words there continue the motion command.
+        traits.continues_motion |= transfers_control(line);
         if target || transfers_control(line) {
             traits.moves = true;
             traits.resets_feed = true;
@@ -684,6 +686,10 @@ impl SourceContext {
     /// For the state before each line, whether a later line reads the extruder coordinate before one
     /// states it anew.
     fn extruder_is_read(&self) -> Vec<bool> {
+        if self.flow.jumps {
+            // Any line may be the next one.
+            return vec![self.lines.iter().any(|line| line.reads_e); self.states.len()];
+        }
         let mut read = vec![false; self.states.len()];
         for (index, line) in self.lines.iter().enumerate().rev() {
             read[index] = line.reads_e || (read[index + 1] && !line.sets_e);
@@ -979,11 +985,10 @@ impl ImportedGcode {
     }
 }
 
-/// Two ends closer than this are written as the same words.
+/// Emitted coordinates have six decimals; ends no further apart than the last one are the same.
 const END_TOLERANCE_MM: f64 = 1e-6;
 
-/// Where a machine at `start` is after `segments`. A segment that does not know an axis does not write
-/// it, but its successors no longer say where the axis is.
+/// Where a machine at `start` is after `segments`, as far as they say.
 fn end_of(start: [Option<Length>; 3], segments: &[Segment]) -> [Option<Length>; 3] {
     segments.last().map_or(start, |last| last.end)
 }
