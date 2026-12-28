@@ -9,8 +9,8 @@
 //! somewhere else and fails.
 
 use dry_core::{
-    apply_safe_gated, emit_stream, import_gcode, import_gcode_with_map, Contracts, EmitParams,
-    FirmwareFlavor, GcodeImportParams, Toolpath,
+    apply_gated, emit_stream, import_gcode, import_gcode_with_map, Contracts, EmitParams,
+    FirmwareFlavor, GcodeImportParams, OptimizeMode, Toolpath,
 };
 use std::path::PathBuf;
 
@@ -65,6 +65,22 @@ struct Condition {
     coolant: i32,
     /// 93, 94 or 95.
     feed_mode: i32,
+    /// `G41`/`G42` is on.
+    compensated: bool,
+    /// The controller stopped: LinuxCNC refuses `G20`/`G21` under cutter compensation.
+    alarm: bool,
+}
+
+/// What a copied line finds: the machine as it is when the line runs.
+#[derive(Debug, Clone, PartialEq)]
+struct Mark {
+    line: String,
+    at: [f64; 3],
+    feed: Option<f64>,
+    flow: f64,
+    modes: (bool, bool, bool),
+    /// Moves made before this line.
+    events: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -103,6 +119,16 @@ struct Machine {
     condition: Condition,
     /// How many unknowable lines have run, which seeds the next arbitrary place.
     upheavals: u32,
+    marks: Vec<Mark>,
+}
+
+/// Which line runs after this one.
+enum Next {
+    Line,
+    /// Call the block after label `N` or `O`.
+    Call(char, i64),
+    Return,
+    End,
 }
 
 impl Machine {
@@ -126,8 +152,11 @@ impl Machine {
                 spindle: (5, 0.0),
                 coolant: 9,
                 feed_mode: 94,
+                compensated: false,
+                alarm: false,
             },
             upheavals: 0,
+            marks: Vec::new(),
         }
     }
 
@@ -169,12 +198,76 @@ impl Machine {
         out
     }
 
-    fn run(mut self, program: &[String]) -> Vec<Event> {
+    fn run(self, program: &[String]) -> Vec<Event> {
+        self.trace(program).0
+    }
+
+    /// Runs the program, following calls and jumps. Every line with a comment leaves a mark.
+    fn trace(mut self, program: &[String]) -> (Vec<Event>, Vec<Mark>) {
         let mut events = Vec::new();
-        for (index, line) in program.iter().enumerate() {
-            self.step(index + 1, line, &mut events);
+        let mut returns = Vec::new();
+        let mut index = 0;
+        // A program that loops for ever loops the same way before and after.
+        for _ in 0..10 * program.len() {
+            let Some(line) = program.get(index) else {
+                break;
+            };
+            if line.contains(';') {
+                self.mark(line, events.len());
+            }
+            let next = if self.controller.cnc {
+                Self::control(line)
+            } else {
+                Next::Line
+            };
+            index += 1;
+            match next {
+                Next::Line => self.step(index, line, &mut events),
+                Next::End => break,
+                Next::Return => match returns.pop() {
+                    Some(line) => index = line,
+                    None => break,
+                },
+                Next::Call(letter, label) => {
+                    let target = program.iter().position(|line| {
+                        Self::words(line).first() == Some(&(letter, Some(label as f64)))
+                    });
+                    match target {
+                        Some(target) => {
+                            returns.push(index);
+                            index = target;
+                        }
+                        None => self.upheaval(),
+                    }
+                }
+            }
         }
-        events
+        self.mark("end", events.len());
+        (events, self.marks)
+    }
+
+    fn mark(&mut self, line: &str, events: usize) {
+        self.marks.push(Mark {
+            line: line.to_string(),
+            at: self.machine_position(),
+            feed: self.feed,
+            flow: self.flow,
+            modes: (self.inches, self.relative, self.relative_e),
+            events,
+        });
+    }
+
+    fn control(line: &str) -> Next {
+        let words = Self::words(line);
+        let value = |letter: char| words.iter().find(|(l, _)| *l == letter).and_then(|w| w.1);
+        let label = value('P').unwrap_or(-1.0) as i64;
+        match words.iter().find(|(l, _)| *l == 'M').and_then(|w| w.1) {
+            Some(97.0) => Next::Call('N', label),
+            Some(98.0) => Next::Call('O', label),
+            Some(99.0) => Next::Return,
+            Some(30.0) => Next::End,
+            _ => Next::Line,
+        }
     }
 
     fn step(&mut self, number: usize, line: &str, events: &mut Vec<Event>) {
@@ -197,6 +290,12 @@ impl Machine {
         let mut machine_frame = false;
         let mut origin = false;
         let mut firmware = false;
+        if matches!(
+            words.iter().find(|w| w.0 != 'N'),
+            Some(('M', Some(117.0 | 118.0)))
+        ) {
+            return; // the rest is a message
+        }
         for &(letter, code) in &words {
             // Tenths, so that `G38.2` and `G91.1` are codes of their own.
             let tenths = code.map_or(-1, |code| (code * 10.0).round() as i32);
@@ -207,7 +306,13 @@ impl Machine {
                 }
                 ('G', 40) => dwell = true,
                 ('G', 170 | 180 | 190) => self.plane = tenths / 10,
-                ('G', 200 | 210) => self.inches = tenths == 200,
+                ('G', 200 | 210) => {
+                    self.inches = tenths == 200;
+                    self.condition.alarm |= self.controller.cnc && self.condition.compensated;
+                }
+                ('G', 400..=420) if self.controller.cnc => {
+                    self.condition.compensated = tenths > 400;
+                }
                 ('G', 700 | 710) if self.controller.cnc => self.inches = tenths == 700,
                 ('G', 900 | 910) => self.relative = tenths == 910,
                 ('G', 901 | 911) => self.absolute_centres = tenths == 901,
@@ -230,13 +335,15 @@ impl Machine {
                 }
                 ('M', 70 | 80 | 90) => self.condition.coolant = tenths / 10,
                 ('M', 820 | 830) => self.relative_e = tenths == 830,
-                ('M', 2210) if value('S').is_some() => self.flow = value('S').unwrap() / 100.0,
+                ('M', 2210) if value('S').is_some() && value('T').is_none() => {
+                    self.flow = value('S').unwrap() / 100.0;
+                    firmware = true;
+                }
                 // Settings and messages whose parameters are their own.
-                (
-                    'M',
-                    1040 | 1060 | 1070 | 1090 | 1400 | 1900 | 730 | 2200 | 4000 | 1050 | 1150,
-                ) => {}
-                ('M', 1170 | 1180 | 2010 | 2030 | 2040 | 2050 | 9000) => firmware = true,
+                ('M', 1400 | 1900 | 730 | 2200 | 4000 | 1050 | 1150) => {}
+                ('M', 1040 | 1060 | 1070 | 1090 | 2010 | 2030 | 2040 | 2050 | 9000) => {
+                    firmware = true;
+                }
                 ('T', _) if firmware => {}
                 ('G' | 'M' | 'T', _) => {
                     self.upheaval();
@@ -475,6 +582,10 @@ fn lines(source: &str) -> Vec<String> {
 
 /// `rewrite-gcode --mode safe`.
 fn rewrite_safe(source: &str, params: &EmitParams) -> Result<Vec<String>, String> {
+    rewrite(source, params, OptimizeMode::Safe)
+}
+
+fn rewrite(source: &str, params: &EmitParams, mode: OptimizeMode) -> Result<Vec<String>, String> {
     let imported = import_gcode_with_map(
         source,
         &GcodeImportParams {
@@ -487,7 +598,7 @@ fn rewrite_safe(source: &str, params: &EmitParams) -> Result<Vec<String>, String
     let spans: Vec<Toolpath> = imported
         .rewrite_spans()
         .into_iter()
-        .map(|span| apply_safe_gated(&span.toolpath, &Contracts::default()).toolpath)
+        .map(|span| apply_gated(&span.toolpath, &Contracts::default(), mode, None).toolpath)
         .collect();
     imported
         .emit_source_preserving_spans(&spans, params)
@@ -854,7 +965,7 @@ fn generated_programs_survive_a_safe_rewrite() {
             } else {
                 String::new()
             };
-            program.push(match random.below(34) {
+            program.push(match random.below(35) {
                 0..=8 => format!("G1{axes}{e}{feed}"),
                 9..=11 => format!("G0{axes}{feed}"),
                 12..=14 => format!("{}{e}{feed}", axes.trim()),
@@ -890,9 +1001,21 @@ fn generated_programs_survive_a_safe_rewrite() {
                     "G68 R5",
                     "M221 X0 Y0 Z0",
                     "G41 D1 X5",
-                ][random.below(7) as usize]
+                    "G42 D1",
+                ][random.below(8) as usize]
                     .to_string(),
-                32 => format!("M106 S{}", random.below(200)),
+                32 => [
+                    "M106 S9",
+                    "M106 P0 S1 X0.8",
+                    "M107 X1",
+                    "M109 S200 B230",
+                    "M117 G91",
+                    "M118 G20 X5",
+                ][random.below(6) as usize]
+                    .to_string(),
+                33 if !extruding => {
+                    ["M98 P7", "M97 P8", "M98 P9"][random.below(3) as usize].to_string()
+                }
                 _ => [
                     "G4 P100",
                     "F300",
@@ -903,6 +1026,12 @@ fn generated_programs_survive_a_safe_rewrite() {
                 ][random.below(6) as usize]
                     .to_string(),
             });
+        }
+        if !extruding && random.below(2) == 0 {
+            let body =
+                |random: &mut Random| format!("G1{} F100\nG0{}", random.axes(), random.axes());
+            program.push(format!("M30\nO7\n{}\nM99", body(&mut random)));
+            program.push(format!("N8 {}\nG91\nM99", body(&mut random)));
         }
         let source = program.join("\n");
         let flavor = if extruding {
@@ -935,4 +1064,366 @@ fn generated_programs_survive_a_safe_rewrite() {
         compared > 4500 && plain > 3500,
         "{compared} compared, {refused} refused, {plain} rewritten"
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Second review: reordering, control flow, and words that belong to a printer command.
+// ---------------------------------------------------------------------------------------------
+
+/// Everything `max` may not change about a printer program. Copied lines carry a comment and are the
+/// checkpoints; between two of them the runs may be reordered, coasted and hopped over.
+fn same_print(source: &[String], rewritten: &[String]) -> Result<usize, String> {
+    let mut deposits = 0;
+    for controller in CONTROLLERS.into_iter().filter(|c| !c.cnc) {
+        deposits = same_print_on(controller, source, rewritten)
+            .map_err(|difference| format!("{controller:?}: {difference}"))?;
+    }
+    Ok(deposits)
+}
+
+fn same_print_on(
+    controller: Controller,
+    source: &[String],
+    rewritten: &[String],
+) -> Result<usize, String> {
+    let (before, want) = Machine::new(controller).trace(source);
+    let (after, got) = Machine::new(controller).trace(rewritten);
+    if want.len() != got.len() {
+        return Err(format!("{} copied lines became {}", want.len(), got.len()));
+    }
+    let (mut from, mut from_got, mut deposits) = (0, 0, 0);
+    for (want, got) in want.iter().zip(&got) {
+        let feeds = match (want.feed, got.feed) {
+            (Some(a), Some(b)) => (a - b).abs() <= 1e-3,
+            (a, b) => a == b,
+        };
+        if want.line != got.line
+            || !close(want.at, got.at)
+            || !feeds
+            || (want.flow, want.modes) != (got.flow, got.modes)
+        {
+            return Err(format!(
+                "a copied line finds another machine\n{want:?}\n{got:?}"
+            ));
+        }
+        let source = &before[from..want.events];
+        let written = &after[from_got..got.events];
+        (from, from_got) = (want.events, got.events);
+
+        // Coasting stops the flow over the last 0.3 mm of a run, or half of a shorter one.
+        let (mut total, mut coasted) = (0.0, 0.0);
+        for run in source.split(|event| event.extruded == 0.0) {
+            let length = |event: &Event| distance(event.from, event.to);
+            let mut rest = (0.5 * run.iter().map(length).sum::<f64>()).min(0.3);
+            for event in run.iter().rev() {
+                total += event.extruded;
+                let share = (rest / length(event)).min(1.0);
+                coasted += event.extruded * share;
+                rest -= length(event) * share;
+            }
+        }
+        let extruded: f64 = written.iter().map(|event| event.extruded).sum();
+        let slack = 1e-5 * (1 + written.len()) as f64;
+        if extruded > total + slack || extruded < total - coasted - slack {
+            return Err(format!(
+                "extrudes {extruded} instead of {total} (coasting may take {coasted}) before {want:?}"
+            ));
+        }
+
+        let highest = source
+            .iter()
+            .map(|e| e.from[2].max(e.to[2]))
+            .fold(f64::MIN, f64::max);
+        let printed = |e: &&Event| e.extruded != 0.0;
+        let heights: Vec<f64> = source.iter().filter(printed).map(|e| e.to[2]).collect();
+        let rises = heights.windows(2).all(|pair| pair[0] <= pair[1]);
+        let mut height = f64::MIN;
+        for event in written {
+            if event.rapid && !source.iter().any(|e| e.rapid) {
+                return Err(format!("a rapid the source does not have: {event:?}"));
+            }
+            if event.from[2].max(event.to[2]) > highest + 0.4 + POSITION_TOLERANCE_MM {
+                return Err(format!("moves higher than a hop: {event:?}"));
+            }
+            if event.extruded == 0.0 {
+                continue;
+            }
+            deposits += 1;
+            let middle = std::array::from_fn(|k| (event.from[k] + event.to[k]) / 2.0);
+            for point in [event.from, middle, event.to] {
+                if !source.iter().any(|e| {
+                    e.extruded != 0.0
+                        && distance_to_chord(point, e.from, e.to) < POSITION_TOLERANCE_MM
+                }) {
+                    return Err(format!("deposits where the source does not: {event:?}"));
+                }
+            }
+            if rises && event.to[2] < height - POSITION_TOLERANCE_MM {
+                return Err(format!("prints below a layer already printed: {event:?}"));
+            }
+            height = height.max(event.to[2]);
+        }
+    }
+    Ok(deposits)
+}
+
+fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt()
+}
+
+fn assert_same_print(source: &str) -> (usize, bool) {
+    let mut result = (0, false);
+    for mode in [OptimizeMode::Balanced, OptimizeMode::Max] {
+        for relative_e in [true, false] {
+            let params = EmitParams {
+                relative_e,
+                ..EmitParams::default()
+            };
+            let rewritten = rewrite(source, &params, mode).expect("rewrite");
+            match same_print(&lines(source), &rewritten) {
+                Ok(deposits) => result = (deposits, reorders(source, &rewritten)),
+                Err(difference) => panic!(
+                    "{mode:?} relative_e={relative_e}: {difference}\n--- source\n{source}\n\
+                     --- rewritten\n{}",
+                    rewritten.join("\n")
+                ),
+            }
+        }
+    }
+    result
+}
+
+/// Whether the deposits come in another order than in the source.
+fn reorders(source: &str, rewritten: &[String]) -> bool {
+    let controller = CONTROLLERS[4];
+    let source: Vec<Event> = Machine::new(controller).run(&lines(source));
+    let mut last = 0;
+    Machine::new(controller)
+        .run(rewritten)
+        .iter()
+        .filter(|event| event.extruded != 0.0)
+        .filter_map(|event| {
+            source.iter().position(|e| {
+                e.extruded != 0.0
+                    && [event.from, event.to]
+                        .iter()
+                        .all(|p| distance_to_chord(*p, e.from, e.to) < POSITION_TOLERANCE_MM)
+            })
+        })
+        .any(|index| {
+            let earlier = index < last;
+            last = index;
+            earlier
+        })
+}
+
+#[test]
+fn a_reordered_span_ends_where_the_source_does() {
+    let islands = "M83\nG1 X0 Y0 Z1 F6000\nG1 X10 E1\nG0 X50\nG1 X60 E1\nG0 X12\nG1 X20 E1\n\
+                   M106 S50 ; copied\nG1 Y10 E1\n";
+    assert_same_print(islands);
+    // With a fourth island there is something left to reorder.
+    let (_, reordered) = assert_same_print(
+        "M83\nG1 X0 Y0 Z1 F6000\nG1 X10 E1\nG0 X50\nG1 X60 E1\nG0 X12\nG1 X20 E1\nG0 X70\n\
+         G1 X80 E1\nM106 S50 ; copied\nG1 Y10 E1\n",
+    );
+    assert!(reordered);
+}
+
+#[test]
+fn a_higher_layer_is_not_printed_before_a_lower_one() {
+    assert_same_print(
+        "M83\nG1 X0 Y0 Z1 F6000\nG1 X10 E1\nG0 X50 Z1\nG1 X60 E1\nG0 X12 Z1.2\nG1 X20 E1\n\
+         G0 X70 Z1.2\nG1 X80 E1\n",
+    );
+}
+
+#[test]
+fn a_replacement_that_ends_elsewhere_is_refused() {
+    let source = "M83\nG1 X0 Y0 Z1 F600\nG1 X10 E1\nM106 S9\nG1 Y10 E1\n";
+    let imported = import_gcode_with_map(source, &GcodeImportParams::default()).unwrap();
+    let whole: Vec<Toolpath> = imported
+        .rewrite_spans()
+        .into_iter()
+        .map(|s| s.toolpath)
+        .collect();
+    let refuses = |change: &dyn Fn(&mut Toolpath)| {
+        let mut spans = whole.clone();
+        change(&mut spans[0]);
+        let error = imported
+            .emit_source_preserving_spans(&spans, &EmitParams::default())
+            .unwrap_err();
+        assert!(error.to_string().contains("ends"), "{error}");
+    };
+    refuses(&|span| span.segments[1].end[0] = Some(dry_core::Length::mm(9.0)));
+    refuses(&|span| span.segments[1].end[2] = None);
+    refuses(&|span| span.segments.truncate(1));
+}
+
+/// Printer programs through `max`: islands on one or two layers with copied lines in between. They hold
+/// no retractions, because `coasting` drops the one at the end of a run (`docs/14`).
+#[test]
+fn generated_prints_survive_every_mode() {
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut below = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) % n
+    };
+    let (mut deposits, mut reordered) = (0, 0);
+    for case in 0..600 {
+        let absolute = case % 2 == 0;
+        let mut e = 0;
+        let mut z = 1;
+        let mut program = vec![if absolute { "M82" } else { "M83" }.to_string()];
+        if below(4) > 0 {
+            program.push(format!("G1 X{} Y{} Z1 F6000", below(60), below(60)));
+        }
+        for number in 0..6 + below(20) {
+            let feed = ["", " F1200", " F6000"][below(3) as usize];
+            match below(12) {
+                0..=2 => {
+                    for _ in 0..1 + below(3) {
+                        e = if absolute {
+                            e + 1 + below(3)
+                        } else {
+                            1 + below(3)
+                        };
+                        program.push(format!("G1 X{} Y{} E{e}{feed}", below(60), below(60)));
+                    }
+                }
+                3..=8 => {
+                    let command = ["G0", "G1"][below(2) as usize];
+                    let rise = if below(6) == 0 {
+                        z += 1;
+                        format!(" Z{z}")
+                    } else {
+                        String::new()
+                    };
+                    program.push(format!(
+                        "{command} X{} Y{}{rise}{feed}",
+                        below(60),
+                        below(60)
+                    ));
+                    e = if absolute { e + 1 } else { 1 };
+                    program.push(format!("G1 X{} Y{} E{e}", below(60), below(60)));
+                }
+                9 => program.push(format!("M106 S{} ; {number}", below(255))),
+                10 if absolute => {
+                    e = 0;
+                    program.push(format!("G92 E0 ; {number}"));
+                }
+                10 => program.push(format!("M221 S{} ; {number}", 80 + 10 * below(3))),
+                _ => program.push(
+                    [
+                        "G28 ; home",
+                        "G92 X5 ; origin",
+                        "G91 ; mode\nG1 X3 F900\nG90 ; mode",
+                    ][below(3) as usize]
+                        .to_string(),
+                ),
+            }
+        }
+        let (count, order) = assert_same_print(&program.join("\n"));
+        deposits += count;
+        reordered += usize::from(order);
+    }
+    assert!(
+        deposits > 4000 && reordered > 100,
+        "{deposits} deposits, {reordered} programs reordered"
+    );
+}
+
+#[test]
+fn jump_targets_and_subprograms_are_copied() {
+    for source in [
+        "G21 G90 G17 G94\nG0 X0 Y0 Z5\nM97 P100\nM30\nN100 G1 X5 F100\nM99\n",
+        "G90\nG0 X0 Y0 Z5\nG91\nM98 P100\nM98 P100\nG90\nG0 Z5\nM30\nO100\nG1 X5 F100\nM99\n",
+        // the subprogram leaves its own modes behind
+        "G21 G90\nG0 X0 Y0 Z5\nM98 P100\nG1 X5 F100\nG1 X6\nM30\nO100\nG91\nG20\nM99\n",
+        "G21 G90\nG0 X0 Y0 Z5\nG93\nM98 P100\nM30\nO100\nG21 G90 G17\nG1 X5 F4\nG1 X6 F4\nM99\n",
+    ] {
+        assert_survives(source);
+        let out = rewrite_safe(source, &params(FirmwareFlavor::Rs274)).unwrap();
+        for line in source.lines().filter(|l| l.starts_with(['N', 'O'])) {
+            assert!(out.iter().any(|written| written == line), "{line}: {out:?}");
+        }
+    }
+    // A program number at the top is no reason to copy the whole file.
+    let out = rewrite_safe(
+        "O1234\nG21 G90 G17\nN10 G0 X0 Y0 Z5\nN20 G1 X5 F100\nN30 G1 X9\nM30\n",
+        &params(FirmwareFlavor::Haas),
+    )
+    .unwrap();
+    assert!(out.contains(&"G1 F100 X9".to_string()), "{out:?}");
+    // After a call, a program that restates its modes is rewritten again.
+    let source =
+        "G21 G90\nM83\nM98 P\"start.g\"\nG21 G90\nM83\nG1 X0 Y0 Z1 F600\nG1 X5 E1\nG1 X9 E1\n";
+    assert_survives(source);
+    let out = rewrite_safe(source, &EmitParams::default()).unwrap();
+    assert!(out.contains(&"G1 X9 E2".to_string()), "{out:?}");
+}
+
+#[test]
+fn words_of_printer_commands_and_messages_are_not_motion_or_modes() {
+    for source in [
+        "M83\nG1 X1 Y1 Z1 F600\nM106 P0 S1 X0.8\nG1 X2 E1\nM107 X1\nG1 X3 E1\nM221 S90 X5\nG1 X4 E1\n",
+        "M83\nG1 X1 Y1 Z1 F600\nM106 S1 B0.5\nM109 S200 B230\nG1 X4 E1\n",
+        "M83\nG1 X1 Y1 Z1 F600\nM221 S90 T1\nG1 X4 E1\nG1 X5 E1\n",
+    ] {
+        let rewritten = rewrite_safe(source, &EmitParams::default()).expect("import");
+        for controller in CONTROLLERS.into_iter().filter(|c| !c.cnc) {
+            same_motion_on(controller, &lines(source), &rewritten).unwrap();
+        }
+    }
+    for text in [
+        "M117 G91",
+        "M118 E1 G20 X5",
+        "M23 G91",
+        "M28 G20",
+        "M30 G91",
+        "M16 G91",
+        "M810 G91",
+    ] {
+        let source = format!("G90\nG1 X0 Y0 Z5 F100\n{text}\nG1 X5\nG1 X6\n");
+        let toolpath = import_gcode(&source, &GcodeImportParams::default()).expect(text);
+        let x: Vec<f64> = toolpath
+            .segments
+            .iter()
+            .map(|s| s.end[0].unwrap().value())
+            .collect();
+        assert_eq!(x, [0.0, 5.0, 6.0], "{text}");
+        let out = rewrite_safe(&source, &EmitParams::default()).unwrap();
+        assert!(
+            !out.contains(&"G91".to_string()) && !out.contains(&"G20".to_string()),
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
+fn motion_under_cutter_compensation_is_copied() {
+    let source = "G21 G90\nG0 X0 Y0 Z5\nG41 D1\nG1 X5 F100\nG1 X6 Y6\nG40\nG0 X0 Y0 Z5\nG0 X1\n";
+    assert_survives(source);
+}
+
+#[test]
+fn an_arc_continued_by_a_copied_line_is_copied_with_it() {
+    let source = "G20 G90\nG0 X0 Y0 Z5\nG1 X1 F100\nG2 X3 Y0 I1 J0\nX5 Y0 I1 J0 M8\nG0 Z9\n";
+    assert_survives(source);
+    let out = rewrite_safe(source, &params(FirmwareFlavor::Rs274)).unwrap();
+    assert!(out.contains(&"G1 F2540 X25.4".to_string()), "{out:?}");
+}
+
+#[test]
+fn a_dwell_without_a_modelled_time_is_reported() {
+    let imported =
+        import_gcode_with_map("G1 X1\nG4 X2\nG1 X3\n", &GcodeImportParams::default()).unwrap();
+    let reported: Vec<_> = imported
+        .unmodeled_commands
+        .iter()
+        .map(|c| (c.source_line, c.command.as_str()))
+        .collect();
+    assert_eq!(reported, [(2, "G4")]);
 }
