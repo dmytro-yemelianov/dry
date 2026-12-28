@@ -495,6 +495,16 @@ fn close(a: [f64; 3], b: [f64; 3]) -> bool {
         .all(|(a, b)| (a - b).abs() <= POSITION_TOLERANCE_MM)
 }
 
+/// Whether a move of `length` that extrudes `filament` lays down (or takes back) `rate` per millimetre.
+/// Programs state `E` in steps of 1e-5 mm and positions in steps of 1e-3 mm, and a rewrite rounds once
+/// more.
+fn same_bead(filament: f64, length: f64, rate: f64) -> bool {
+    // Converting inches leaves residues of 1e-14 mm.
+    let signs = |v: f64| (v > 1e-9, v < -1e-9);
+    signs(filament) == signs(rate)
+        && (filament - rate * length).abs() <= 2.1e-5 + 2.1e-3 * rate.abs()
+}
+
 /// Compare two programs move by move. One rewritten move may cover several collinear source moves,
 /// because `safe` merges them; every source endpoint must then lie on it.
 fn same_motion(source: &[String], rewritten: &[String]) -> Result<usize, String> {
@@ -517,6 +527,7 @@ fn same_motion_on(
     for got in &after {
         let mut extruded = 0.0;
         let mut covered = 0;
+        let rate = got.extruded / distance(got.from, got.to);
         loop {
             let want = next
                 .next()
@@ -549,6 +560,10 @@ fn same_motion_on(
             }
             if distance_to_chord(want.to, got.from, got.to) > POSITION_TOLERANCE_MM {
                 return Err(format!("endpoint off the rewritten move\n{}", describe()));
+            }
+            // Not only the total: each source move keeps the filament it had.
+            if rate.is_finite() && !same_bead(want.extruded, distance(want.from, want.to), rate) {
+                return Err(format!("different filament per millimetre\n{}", describe()));
             }
             extruded += want.extruded;
             covered += 1;
@@ -971,7 +986,16 @@ fn generated_programs_survive_a_safe_rewrite() {
             } else {
                 String::new()
             };
-            program.push(match random.below(35) {
+            program.push(match random.below(37) {
+                // straight on, with the filament per millimetre of the move before or another one
+                35..=36 if extruding => {
+                    let mut run = "G90\nM83\nG1 X20 Y0 Z1".to_string();
+                    for x in 0..2 + random.below(3) {
+                        let e = ["0.2", "0.2", "0.05", "0", "-0.2"][random.below(5) as usize];
+                        run += &format!("\nG1 X{} E{e}", 22 + 2 * x);
+                    }
+                    run
+                }
                 0..=8 => format!("G1{axes}{e}{feed}"),
                 9..=11 => format!("G0{axes}{feed}"),
                 12..=14 => format!("{}{e}{feed}", axes.trim()),
@@ -1180,6 +1204,18 @@ fn same_print_on(
                     return Err(format!("deposits where the source does not: {event:?}"));
                 }
             }
+            // As thick as some bead of the source at that place. A mix of two beads is neither.
+            let length = distance(event.from, event.to);
+            if length > 0.0
+                && !source.iter().any(|e| {
+                    let of_source = distance(e.from, e.to);
+                    of_source > 0.0
+                        && distance_to_chord(middle, e.from, e.to) < POSITION_TOLERANCE_MM
+                        && same_bead(event.extruded, length, e.extruded / of_source)
+                })
+            {
+                return Err(format!("another filament per millimetre: {event:?}"));
+            }
             if rises && event.to[2] < height - POSITION_TOLERANCE_MM {
                 return Err(format!("prints below a layer already printed: {event:?}"));
             }
@@ -1213,7 +1249,11 @@ fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
 
 fn assert_same_print(source: &str) -> (usize, bool) {
     let mut result = (0, false);
-    for mode in [OptimizeMode::Balanced, OptimizeMode::Max] {
+    for mode in [
+        OptimizeMode::Safe,
+        OptimizeMode::Balanced,
+        OptimizeMode::Max,
+    ] {
         for relative_e in [true, false] {
             let params = EmitParams {
                 relative_e,
@@ -1292,6 +1332,34 @@ fn a_retraction_before_a_travel_survives_coasting_and_reordering() {
 }
 
 #[test]
+fn a_bead_is_not_mixed_with_the_wipe_or_the_thinner_bead_after_it() {
+    let wipe =
+        "M83\nG1 X0 Y0 Z1 F600\nG1 X10 E1\nG1 X12 E-0.4\nG1 E-0.4\nG0 X50\nG1 E0.8\nG1 X60 E1\n";
+    let thinner = "M83\nG1 X0 Y0 Z0.2 F1800\nG1 X10 E1\nG1 X20 E0.2\nG1 X20 Y10 E1\n";
+    let dry = "M83\nG1 X0 Y0 Z1 F600\nG1 X10 E1\nG1 X12 E0\nG1 X14 E0.2\nG1 X16 E-0.4\nG1 X18 E0\n";
+    for (source, kept) in [
+        (wipe, &["G1 X12 E-0.4", "G1 E-0.4", "G1 E0.8"][..]),
+        (thinner, &["G1 X20 E0.2"]),
+        (
+            dry,
+            &["G1 X12 E0", "G1 X14 E0.2", "G1 X16 E-0.4", "G1 X18 E0"],
+        ),
+    ] {
+        assert_survives(source);
+        assert_same_print(source);
+        for mode in [OptimizeMode::Safe, OptimizeMode::Balanced] {
+            let out = rewrite(source, &EmitParams::default(), mode).unwrap();
+            for line in ["G1 X10 E1"].iter().chain(kept) {
+                assert!(
+                    out.iter().any(|l| l.ends_with(&line[3..])),
+                    "{mode:?} {line}: {out:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_higher_layer_is_not_printed_before_a_lower_one() {
     assert_same_print(
         "M83\nG1 X0 Y0 Z1 F6000\nG1 X10 E1\nG0 X50 Z1\nG1 X60 E1\nG0 X12 Z1.2\nG1 X20 E1\n\
@@ -1349,7 +1417,7 @@ fn generated_prints_survive_every_mode() {
         format!("X{x} Y{}", below(60))
     };
     let (mut deposits, mut reordered) = (0, 0);
-    for case in 0..600 {
+    for case in 0..1000 {
         let absolute = case % 2 == 0;
         // Retract before no travel, before every one, or before some.
         let habit = below(3);
@@ -1361,7 +1429,36 @@ fn generated_prints_survive_every_mode() {
         }
         for number in 0..6 + below(20) {
             let feed = ["", " F1200", " F6000"][below(3) as usize];
-            match below(12) {
+            match below(14) {
+                // A bead that goes on straight as the same bead, a thinner one or a dry move, and then
+                // perhaps a wipe, which is primed again before anything else is printed.
+                12..=13 => {
+                    let start = point(&mut below);
+                    let mut at = 60;
+                    program.push(format!("G1 {start}{feed}\nG1 X{at}"));
+                    let beads = 1 + below(3);
+                    let wipes = below(3);
+                    let mut wiped = 0.0;
+                    for number in 0..beads + wipes {
+                        let length = 1 + below(4);
+                        at += length;
+                        let rate = if number < beads {
+                            [0.1, 0.1, 0.02, 0.0][below(4) as usize]
+                        } else {
+                            [-0.1, -0.05][below(2) as usize]
+                        };
+                        let filament = rate * length as f64;
+                        if filament < 0.0 {
+                            wiped -= filament;
+                        }
+                        e = if absolute { e } else { 0.0 } + filament;
+                        program.push(format!("G1 X{at} E{e:.5}"));
+                    }
+                    if wipes > 0 {
+                        e = if absolute { e } else { 0.0 } + wiped;
+                        program.push(format!("G0 {}\nG1 E{e:.5}", point(&mut below)));
+                    }
+                }
                 0..=2 => {
                     for _ in 0..1 + below(3) {
                         e = if absolute { e } else { 0.0 } + (1 + below(3)) as f64;
@@ -1440,10 +1537,10 @@ fn jump_targets_and_subprograms_are_copied() {
     assert!(out.contains(&"G1 F100 X9".to_string()), "{out:?}");
     // After a call, a program that restates its modes is rewritten again.
     let source =
-        "G21 G90\nM83\nM98 P\"start.g\"\nG21 G90\nM83\nG1 X0 Y0 Z1 F600\nG1 X5 E1\nG1 X9 E1\n";
+        "G21 G90\nM83\nM98 P\"start.g\"\nG21 G90\nM83\nG1 X0 Y0 Z1 F600\nG1 X5 E1\nG1 X10 E1\n";
     assert_survives(source);
     let out = rewrite_safe(source, &EmitParams::default()).unwrap();
-    assert!(out.contains(&"G1 X9 E2".to_string()), "{out:?}");
+    assert!(out.contains(&"G1 X10 E2".to_string()), "{out:?}");
 }
 
 /// A jump may go to an earlier line, so what the next lines of the text need is not enough.

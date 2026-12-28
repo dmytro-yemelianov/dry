@@ -5,9 +5,9 @@
 //! from the arc that replaces it, so it turned a square into a circle. See its own documentation.
 //!
 //! `merge_collinear` is the first: it coalesces consecutive collinear moves that share *all* process
-//! state (feedrate, bead, channels, orientation, travel/extrude) into one longer move — dropping the
-//! redundant intermediate point. Length, volume and filament are summed, so `simulate` is unchanged
-//! except for the (now lower) segment count.
+//! state (feedrate, bead, channels, orientation, travel/extrude) and the same filament per millimetre
+//! into one longer move — dropping the redundant intermediate point. Length, volume and filament are
+//! summed, so `simulate` is unchanged except for the (now lower) segment count.
 
 mod adaptive_speed;
 mod arc;

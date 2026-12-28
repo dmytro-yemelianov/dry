@@ -109,7 +109,7 @@ pub(super) fn same_run_state(a: &Segment, b: &Segment) -> bool {
 }
 
 /// True when `b` continues `a` in the same straight line, with identical process state — so the pair
-/// can become a single move.
+/// can become a single move if it is also one [`Bead`].
 fn mergeable(a: &Segment, b: &Segment) -> bool {
     if !same_run_state(a, b) {
         return false;
@@ -125,12 +125,64 @@ fn mergeable(a: &Segment, b: &Segment) -> bool {
     cross_mag(d1, d2) <= 1e-9 * m1 * m2 && dot(d1, d2) > 0.0
 }
 
-/// Coalesce consecutive collinear, same-state moves. Pure: returns a new toolpath.
+/// Programs state `E` to five decimals at best, so the difference of two coordinates is off by up to
+/// one unit of the last.
+const FILAMENT_ROUNDING_MM: f64 = 1e-5;
+/// The same for an axis coordinate, which programs state to three decimals.
+const LENGTH_ROUNDING_MM: f64 = 1e-3;
+
+/// The filament per millimetre a run of moves can have laid down, given how the numbers in a program are
+/// rounded. A merge spreads the filament of the run evenly, so it is allowed only while the average is
+/// possible for every move in the run: comparing neighbours alone would let small steps add up.
+#[derive(Clone, Copy)]
+struct Bead {
+    /// `(extrudes, takes back)`. Never mixed, however small the amounts: a wipe is not a thin bead, and
+    /// neither is a move that states `E0`.
+    sign: (bool, bool),
+    least: f64,
+    most: f64,
+}
+
+impl Bead {
+    fn of(s: &Segment) -> Self {
+        let (filament, length) = (s.filament.value(), s.length.value());
+        let amount = filament.abs();
+        Bead {
+            sign: (filament > 0.0, filament < 0.0),
+            least: (amount - FILAMENT_ROUNDING_MM) / (length + LENGTH_ROUNDING_MM),
+            most: if length > LENGTH_ROUNDING_MM {
+                (amount + FILAMENT_ROUNDING_MM) / (length - LENGTH_ROUNDING_MM)
+            } else {
+                f64::INFINITY
+            },
+        }
+    }
+
+    /// The bead of `a`, which this describes, and `b` as one move, if that is still the same bead.
+    fn joined(self, a: &Segment, b: &Segment) -> Option<Self> {
+        let next = Bead::of(b);
+        let joined = Bead {
+            sign: self.sign,
+            least: self.least.max(next.least),
+            most: self.most.min(next.most),
+        };
+        let average =
+            (a.filament.value() + b.filament.value()).abs() / (a.length.value() + b.length.value());
+        (self.sign == next.sign && joined.least <= average && average <= joined.most)
+            .then_some(joined)
+    }
+}
+
+/// Coalesce consecutive collinear, same-state moves of one bead. Pure: returns a new toolpath.
 pub fn merge_collinear(tp: &Toolpath) -> Toolpath {
     let mut out: Vec<Segment> = Vec::with_capacity(tp.segments.len());
+    // Of the last segment in `out`.
+    let mut bead: Option<Bead> = None;
     for seg in &tp.segments {
-        if let Some(last) = out.last_mut() {
-            if mergeable(last, seg) {
+        if let (Some(last), Some(run)) = (out.last_mut(), bead) {
+            let joined = run.joined(last, seg).filter(|_| mergeable(last, seg));
+            if joined.is_some() {
+                bead = joined;
                 last.end = seg.end;
                 last.length = last.length + seg.length;
                 last.volume = last.volume + seg.volume;
@@ -138,6 +190,7 @@ pub fn merge_collinear(tp: &Toolpath) -> Toolpath {
                 continue;
             }
         }
+        bead = Some(Bead::of(seg));
         out.push(seg.clone());
     }
     Toolpath {

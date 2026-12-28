@@ -36,6 +36,12 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
   over-extruded after it. Coasting now acts on the last bead before the retraction. Reordering keeps each
   prime behind its own retraction. Do not print files that earlier versions wrote with either option if
   the slicer retracts with `E` words.
+- **Merging no longer changes a bead.** `optimize`, every `rewrite-gcode` mode, `--optimize` and
+  `upload --rewrite` joined straight moves whatever they extruded. A bead followed by a wipe in the same
+  direction (`G1 X10 E1`, `G1 X12 E-0.4`) became one thin bead that was 2 mm too long, and the prime after
+  the travel then pushed out more than had been retracted. A bead and a thinner one after it were averaged.
+  Moves are now joined only if each keeps its filament per millimetre, apart from rounding. Do not print
+  files that earlier versions wrote if the slicer wipes while retracting.
 - **`rewrite-gcode` handles programs with jumps and subprograms.** It deleted the line numbers that `M97`
   jumps to, and wrote a subprogram called under `G91` in absolute coordinates. Labelled lines are now
   copied, and modes and position are unknown after a call or label until the file states them again.

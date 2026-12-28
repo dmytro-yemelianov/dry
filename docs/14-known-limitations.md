@@ -113,8 +113,10 @@ reports how many motion lines it kept.
   under `M221 S90` a rewrite retracts 0.8 mm for `E-0.8` and primes 0.72 mm for `E0.8`. Firmware may well
   scale both; this has not been tested on a machine. Compare the primes in a rewritten file that uses
   `M221` and retracts with `E` words.
-- **Merging spreads filament evenly.** Two collinear moves with different amounts of `E` per millimetre
-  become one move with the same total, in every mode.
+- **Merging allows for rounding.** Moves in one straight line become one only if each keeps its `E` per
+  millimetre, to within 0.00001 mm of `E` and 0.001 mm of length, the steps in which programs are
+  written. A move that extrudes, one that takes filament back and one without extrusion are never merged
+  with each other. `E` stated to fewer than five decimals can leave straight moves unmerged.
 - **A `T` word on a heater, fan or flow command is read as a tool change.** After `M104 S200 T1` the IR names
   tool 1 and does not have the temperature. The line itself is copied.
 

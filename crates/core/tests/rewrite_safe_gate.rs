@@ -130,13 +130,13 @@ fn arc_fit_would_still_break_these_bounds() {
 
 #[test]
 fn pre_existing_error_does_not_block() {
-    // A collinear run whose final sub-move ends outside the build volume (x = 80 > 50): the input
+    // A collinear run whose final sub-move ends outside the build volume (x = 60 > 50): the input
     // already has a `bounds` error. `merge_collinear` collapses the run into one move that is *still*
     // out of bounds — the same rule, so no NEW error rule appears and the rewrite is accepted.
     let input = tp(vec![
         line([0.0, 1.0, 0.2], [20.0, 1.0, 0.2]),
         line([20.0, 1.0, 0.2], [40.0, 1.0, 0.2]),
-        line([40.0, 1.0, 0.2], [80.0, 1.0, 0.2]),
+        line([40.0, 1.0, 0.2], [60.0, 1.0, 0.2]),
     ]);
     let contracts = Contracts {
         bounds: Some([[0.0, 50.0], [0.0, 50.0], [0.0, 200.0]]),
