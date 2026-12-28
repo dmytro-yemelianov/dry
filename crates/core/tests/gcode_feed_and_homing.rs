@@ -1269,7 +1269,7 @@ fn same_print_on(
     Ok(deposits)
 }
 
-/// Filament retracted in total, the most that was still retracted when a bead began, and the most that
+/// Filament retracted in total, the most retracted since the last bead when the next one began, and the most that
 /// was pushed out in place beyond what had been retracted.
 fn filament_state(events: &[Event]) -> (f64, f64, f64) {
     let (mut pulled, mut starved, mut primed) = (0.0, 0.0_f64, 0.0_f64);
@@ -1279,6 +1279,9 @@ fn filament_state(events: &[Event]) -> (f64, f64, f64) {
             pulled -= event.extruded;
         } else if event.extruded > 0.0 && distance(event.from, event.to) > 0.0 {
             starved = starved.max(missing);
+            // How much of it the bead makes up for depends on where the bead was coasted.
+            missing = 0.0;
+            continue;
         } else {
             primed = primed.max(event.extruded - missing);
         }
