@@ -279,7 +279,58 @@ class Weakening(unittest.TestCase):
         msg.write_text("work\n\nTest-change: keeps_one: gone in C\n")
         self.assertEqual(run().returncode, 0)
 
-    def test_since_file_skips_commits_authored_before_its_date(self):
+    def fork(self, ours, theirs):
+        """main and `side` part at the base; each callable makes one side's commit."""
+        self.git("checkout", "-q", "-b", "side")
+        theirs()
+        self.git("checkout", "-q", "main")
+        ours()
+
+    def test_clean_merge_of_two_named_changes_to_one_test_passes(self):
+        base = "#[test]\nfn t() {\n    assert_eq!(a(), 1);\n    x();\n    y();\n    z();\n    assert_eq!(b(), 1);\n}\n"
+        self.change(base, "Test-change: keeps_one: replaced\nTest-change: keeps_two: replaced")
+        self.base = self.rev()
+        self.fork(lambda: self.change(base.replace("a(), 1", "a(), 2"), "Test-change: t: a moved"),
+                  lambda: self.change(base.replace("b(), 1", "b(), 2"), "Test-change: t: b moved"))
+        self.git("merge", "-q", "--no-ff", "-m", "merge side", "side")
+        self.assertEqual(self.check(), (0, ""))
+
+    def test_merge_that_drops_the_other_sides_test_is_found(self):
+        self.fork(lambda: (self.write("notes.md", "x\n"), self.commit("notes")),
+                  lambda: (self.write(B, "#[test]\nfn fresh() {\n    assert!(true);\n}\n"), self.commit("fresh")))
+        self.git("merge", "-q", "-s", "ours", "-m", "merge side", "side")
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("fresh: test is gone", out)
+
+    def test_merge_that_deletes_a_test_one_side_moved_is_found(self):
+        two = BASE[BASE.index("#[test]\nfn keeps_two"):]
+        def move():
+            self.write(A, BASE.replace(two, ""))
+            self.write(B, two)
+            self.commit("move")
+        self.fork(lambda: (self.write("notes.md", "x\n"), self.commit("notes")), move)
+        self.git("merge", "-q", "--no-ff", "--no-commit", "side")
+        self.write(B, "fn left() {}\n")
+        self.commit("merge side")
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("keeps_two: test is gone", out)
+
+    def test_staged_merge_follows_the_same_rule(self):
+        self.fork(lambda: (self.write("notes.md", "x\n"), self.commit("notes")),
+                  lambda: self.change(BASE.replace("    assert!(x > 0);\n", "")))
+        self.git("merge", "-q", "--no-ff", "--no-commit", "side")
+        msg = self.repo / "msg"
+        msg.write_text("merge side\n")
+        run = lambda: subprocess.run(["python3", str(SCRIPT), "--staged", "--message-file", str(msg)],
+                                     cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(run().returncode, 0)
+        self.write(A, "fn nothing() {}\n")
+        self.git("add", "-A")
+        self.assertEqual(run().returncode, 1)
+
+    def test_since_file_skips_commits_made_before_its_date(self):
         self.change(BASE.replace("    assert!(x > 0);\n", ""))
         since = self.repo / "since"
         for date, code in (("2100-01-01T00:00:00+00:00", 0), ("2000-01-01T00:00:00+00:00", 1)):

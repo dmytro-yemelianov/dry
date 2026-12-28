@@ -72,6 +72,10 @@ class Plan(unittest.TestCase):
             check_all.plan(workflow(core=[{**step, "shell": "python"}]))
         with self.assertRaisesRegex(RuntimeError, "defaults"):
             check_all.plan({**workflow(core=[step]), "defaults": {}})
+        with self.assertRaisesRegex(RuntimeError, "OS uses an expression"):
+            check_all.plan(workflow(core=[{**step, "env": {"OS": "${{ matrix.os }}"}}]))
+        jobs, _ = check_all.plan({**workflow(core=[step]), "env": {"TOP": "1"}})
+        self.assertEqual(jobs["core"][0]["env"], {"TOP": "1"})
         _, skipped = check_all.plan(workflow(core=[{"name": "scan", "uses": "x/scanner@v1"}]))
         self.assertEqual(skipped, [("core: scan", "is a GitHub action")])
 

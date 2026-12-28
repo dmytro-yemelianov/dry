@@ -85,8 +85,12 @@ def plan(workflow):
                 continue
             if "${{" in step["run"]:
                 raise RuntimeError(f"{job}: {name}: the command uses a workflow expression; pass it through env")
+            env = {**(workflow.get("env") or {}), **(spec.get("env") or {}), **(step.get("env") or {})}
+            for key, value in env.items():
+                if re.search(r"\$\{\{(?!\s*github\.)", str(value)):
+                    raise RuntimeError(f"{job}: {name}: {key} uses an expression a local run cannot give")
             steps.append({"name": name, "cmd": step["run"], "dir": step.get("working-directory", "."),
-                          "env": {**(spec.get("env") or {}), **(step.get("env") or {})},
+                          "env": env,
                           "go_on": bool(step.get("continue-on-error"))})
         jobs[job] = steps
     known = {j for lane in LANES for j in lane}

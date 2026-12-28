@@ -19,18 +19,18 @@ For each commit in base..head (head defaults to HEAD), in `*.rs` files, it finds
 Each must be named in a trailer of the commit that made it, one per test:
     Test-change: <test name>: <reason>
 Exit 1 and `<commit> <file>:<line> <test>: <what>` for each one not named; 0 otherwise.
-A merge commit is reported only for what it weakens against every parent, that is in the merge
-itself: what one side brings in is judged in that side's own commits. With --since-file, commits
-authored before its date are not checked. Exit 2 on a fault of the script. Standard library and
-`git` only.
+A merge commit is reported for what the merge itself weakens, such as a test lost in a conflict:
+what a side changed before the merge is judged in that side's own commits. With --since-file,
+commits made before its date are not checked; a rebase or an amend renews that date. Exit 2 on a
+fault of the script. Standard library and `git` only.
 
-Not seen: a `#![cfg(..)]` on a file, a `#[cfg(..)]` on a module, an early `return` in a test, and a
-test that a merge drops by taking one side of a conflict.
+Not seen: a `#![cfg(..)]` on a file, a `#[cfg(..)]` on a module, an early `return` in a test.
 """
 import argparse
 import re
 import subprocess
 import sys
+from collections import Counter
 from datetime import datetime
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -351,32 +351,43 @@ def parents(rev):
     return git("rev-list", "--parents", "-n", "1", rev).split()[1:]
 
 
+def merge_findings(sides, new_rev, names, label, staged=False):
+    """What a merge of `sides` weakens itself: a change against one side is excused when another
+    side made the same change since the two parted; that side's own commits answer for it."""
+    out = []
+    for side in sides:
+        excused = Counter()
+        for other in sides:
+            if other != side:
+                fork = git("merge-base", side, other, check=False).strip() or EMPTY_TREE
+                excused.update((t, w) for *_, t, w in check_diff(fork, other, set(), ""))
+        for finding in check_diff(side, new_rev, names, label, staged):
+            key = finding[3:]
+            if excused[key]:
+                excused[key] -= 1
+            else:
+                out.append(finding)
+    return list(dict.fromkeys(out))
+
+
 def check_range(base, head, since=0):
     bad = []
     for c in git("rev-list", "--reverse", f"{base}..{head}").split():
-        if int(git("show", "-s", "--format=%at", c)) < since:
+        if int(git("show", "-s", "--format=%ct", c)) < since:
             continue
         names = trailers(git("show", "-s", "--format=%B", c))
-        first, *others = parents(c) or [EMPTY_TREE]
-        found = check_diff(first, c, names, c[:12])
-        for other in others:
-            seen = {(p, t) for _, p, _, t, _ in check_diff(other, c, names, "")}
-            found = [f for f in found if (f[1], f[3]) in seen]
-        bad += found
+        bad += merge_findings(parents(c) or [EMPTY_TREE], c, names, c[:12])
     return bad
 
 
 def check_staged(message_file):
-    head = git("rev-parse", "-q", "--verify", "HEAD", check=False).strip() or EMPTY_TREE
-    msg = open(message_file, errors="replace").read()
-    mh = git("rev-parse", "--git-path", "MERGE_HEAD").strip()
+    sides = [git("rev-parse", "-q", "--verify", "HEAD", check=False).strip() or EMPTY_TREE]
     try:
-        side = open(mh).read().strip()
+        sides += open(git("rev-parse", "--git-path", "MERGE_HEAD").strip()).read().split()
     except OSError:
-        side = ""
-    if side and head != EMPTY_TREE:
-        msg += git("log", "--format=%B", f"{head}..{side}", check=False)
-    return check_diff(head, None, trailers(msg), "staged", staged=True)
+        pass  # not a merge
+    names = trailers(open(message_file, errors="replace").read())
+    return merge_findings(sides, None, names, "staged", staged=True)
 
 
 def since_time(path):
@@ -392,7 +403,7 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--base")
     ap.add_argument("--head", default="HEAD")
-    ap.add_argument("--since-file", help="a file with one ISO date: commits authored before it are not checked")
+    ap.add_argument("--since-file", help="a file with one ISO date: commits made before it are not checked")
     ap.add_argument("--staged", action="store_true")
     ap.add_argument("--message-file")
     a = ap.parse_args(argv)
