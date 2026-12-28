@@ -21,7 +21,27 @@ Roadmap deliverables and issue remediations map directly to **Semantic Versionin
 | **`v0.9.1`** | **Release hygiene** | Verifier state-machine corrections, legal notices, SBOM and provenance consolidation, lockstep release metadata, and repaired coverage infrastructure. | **Released** |
 | **`v0.10.0`** | **DryMachina publication baseline** | Prospective BUSL-1.1 adoption with the DryMachina brand, registry-ready Rust packages, synchronized legal/SBOM metadata, and a Lean build gate that covers every proof fixture. Compiler, IR, and report schemas remain unchanged. | **Released** |
 | **`v0.11.0`** | **Post-audit remediation** | Engine-delegated compatibility across bindings, fail-closed cloud ingress, executable standalone/release and CLI smoke-test gates, capability-manifest completeness, honest proof-strength metadata, direction-sensitive RAPID `MoveC` geometry with structural drift coverage, and an enforced 85% workspace line-coverage floor. | **Released** |
-| **`v1.0.0`** | **Major LTS Release** | Formal verification completion across all kernel passes (Lean 4), long-term stable Dry IR v1 normative standard freeze, and public API stabilization. | **Target** |
+| **`v0.12.0`** | **Feature release** | OpenToolpath (`.otp`) output, APT-CL import and review in the CLI, further Lean theorems, and image promotion by verified digest. Released 2026-09-09; the last release before the 2026-12-28 review. | **Released** |
+| **`v0.13.0`** | **Safety train** | Unsafe outputs disabled, imported cuts and moves after homing preserved, `rewrite-gcode` limited to lines it fully understands, and a LinuxCNC comparison of CNC programs before and after a rewrite. | **In progress** |
+| **Next** | **Core re-verification** | Every path listed as Supported has an independent check of its output; everything else is Experimental or disabled. See below. | **Next milestone** |
+| **`v1.0.0`** | **Major LTS Release** | Every Supported path has an independent reference check in CI, no known defect in it changes machine motion without an error, Dry IR v1 is frozen, and the public API is stable. Lean proofs support this but do not replace it. | **Target** |
+
+### Core re-verification (decided 2026-12-28)
+
+A review of `main` found output that could move a machine wrongly while every test, proof and coverage
+gate was green. When 12 CNC programs were run through LinuxCNC before and after `rewrite-gcode`, none
+moved as its source did: ten differed and two were rejected. "Completed" and "Released" in the
+table above therefore mean merged and shipped, not independently verified.
+
+- **Supported scope:** verification, import and `rewrite-gcode` for 3-axis FFF and for RS-274. RS-274
+  stays Experimental in the [support matrix](16-support-matrix.md) until this milestone is done.
+- **Independent check:** a program we did not write (LinuxCNC `rs274`) for RS-274; for FFF, a separate
+  motion interpreter and the slicer corpus.
+- **Frozen, not removed:** robots, 5-axis, lathe, TPMS, Studio and the hosted service. They receive
+  security fixes, and are marked Experimental or disabled where their output is known to be wrong (#386).
+- **Paused:** the hosted beta milestone and automatic staging deploys (#380).
+- **Exit gate:** the "Core re-verification" GitHub milestone has no open issues, and each row marked
+  Supported in the support matrix names the check that covers it.
 
 > **Version status (2026-09-06).** GitHub releases v0.9.0, v0.9.1,
 > [v0.10.0](https://github.com/dmytro-yemelianov/dry/releases/tag/v0.10.0), and
