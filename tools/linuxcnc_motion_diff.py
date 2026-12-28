@@ -23,32 +23,46 @@ ROOT = Path(__file__).resolve().parent.parent
 PAIRS = ROOT / "conformance/cnc-rewrite"
 TOLERANCE = 0.002  # mm: rs274 prints four decimals and the rewriter rounds to three or four
 FEED_TOLERANCE = 0.01  # mm/min
+FEED_TOLERANCE_PER_REV = 0.0001  # mm/rev
 MM = {"CANON_UNITS_MM": 1.0, "CANON_UNITS_INCHES": 25.4, "CANON_UNITS_CM": 10.0}
 IGNORED = {"COMMENT", "MESSAGE", "ON_RESET"}
-OP = re.compile(r"^\s*\d+ N\S* ([A-Z][A-Z0-9_]*)\((.*)\)\s*$")
+OP = re.compile(r"^\s*\d+ N\S*\s+([A-Z][A-Z0-9_]*)\((.*)\)\s*$")
 
 
 def close(a, b, tolerance=TOLERANCE):
     return len(a) == len(b) and all(abs(x - y) <= tolerance for x, y in zip(a, b))
 
 
-def on_segment(a, b, c):
-    """Whether b lies on the straight way from a to c, so that a-b-c and a-c are one path."""
-    ac = [z - x for x, z in zip(a, c)]
-    ab = [y - x for x, y in zip(a, b)]
-    length = sum(d * d for d in ac)
+def one_line(points):
+    """Whether the points lie on the straight way from the first to the last, in that order."""
+    start, end = points[0], points[-1]
+    way = [z - x for x, z in zip(start, end)]
+    length = sum(d * d for d in way)
     if length == 0:
         return False
-    t = sum(p * q for p, q in zip(ab, ac)) / length
-    return 0 <= t <= 1 and close(ab, [t * d for d in ac])
+    before = 0.0
+    for point in points[1:-1]:
+        step = [y - x for x, y in zip(start, point)]
+        t = sum(p * q for p, q in zip(step, way)) / length
+        if not (before <= t <= 1 and close(step, [t * d for d in way])):
+            return False
+        before = t
+    return True
+
+
+def same_feed(a, b, per_rev):
+    if a is None or b is None:
+        return a is b
+    return abs(a - b) <= (FEED_TOLERANCE_PER_REV if per_rev else FEED_TOLERANCE)
 
 
 def operations(text):
-    """The canonical output as comparable events: ("G0"|"G1"|"ARC", feed, numbers) or (name, args)."""
-    events, state = [], {}
-    unit, feed, inverse, at = 1.0, None, False, None
+    """The canonical output as comparable events: a move ("G0"|"G1"|"ARC", (feed, per_rev), numbers)
+    or another operation (name, args)."""
+    events, state = [], {"SELECT_PLANE": "CANON_PLANE_XY"}  # rs274 does not print the default plane
+    unit, feed, per_rev, at = 1.0, None, False, None
     offsets = {}
-    line = None  # the points of the straight move being joined: its start and its end
+    line = None  # every point of the straight move being joined
     for raw in text.splitlines():
         if not raw.strip():
             continue
@@ -63,32 +77,36 @@ def operations(text):
             continue  # a unit only scales the numbers that follow
         numbers = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", args)]
         if name == "SET_FEED_RATE":
-            feed = numbers[0] * (1 if inverse else unit)
+            feed = numbers[0] * unit  # for G93, rs274 has worked out the feed of each move
             continue  # reported with the moves that use it
         if name in ("STRAIGHT_FEED", "STRAIGHT_TRAVERSE"):
             to = [n * unit for n in numbers[:3]] + numbers[3:]
-            kind, rate = ("G1", feed) if name == "STRAIGHT_FEED" else ("G0", None)
+            kind, rate = ("G1", (feed, per_rev)) if name == "STRAIGHT_FEED" else ("G0", (None, False))
             if at is not None and close(at, to):
                 continue
             last = events[-1] if events else None
-            if line and last[:2] == (kind, rate) and not inverse and on_segment(line[0], line[1], to):
-                events[-1], line = (kind, rate, to), (line[0], to)
+            if (line and last[0] == kind and last[1][1] == rate[1] and same_feed(last[1][0], rate[0], per_rev)
+                    and one_line([*line, to])):
+                events[-1] = (kind, last[1], to)
+                line.append(to)
             else:
                 events.append((kind, rate, to))
-                line = (at, to) if at is not None else None
+                line = [at, to] if at is not None else None
             at = to
             continue
         if name == "ARC_FEED":
             # first end, second end, first centre, second centre, turns, end along the axis, rotary
             scaled = [n * unit for n in numbers[:4]] + numbers[4:5] + [numbers[5] * unit] + numbers[6:]
-            events.append(("ARC", feed, scaled, state.get("SELECT_PLANE")))
+            events.append(("ARC", (feed, per_rev), scaled, state.get("SELECT_PLANE")))
             first, second, along, rotary = scaled[0], scaled[1], scaled[5], scaled[6:]
             at = {"CANON_PLANE_XY": [first, second, along], "CANON_PLANE_XZ": [second, along, first],
                   "CANON_PLANE_YZ": [along, first, second]}[state["SELECT_PLANE"]] + rotary
             line = None
             continue
         if name == "SET_FEED_MODE":
-            inverse = numbers[-1] != 0
+            per_rev = numbers[-1] != 0  # G95; rs274 prints the same for G93 as for G94
+        if name in ("SET_MOTION_CONTROL_MODE", "SET_NAIVECAM_TOLERANCE"):
+            args = (args.split(",")[0] if "CANON" in args else "", *(round(n * unit, 4) for n in numbers))
         if name in ("SET_G5X_OFFSET", "SET_G92_OFFSET"):
             first = 1 if name == "SET_G5X_OFFSET" else 0
             new = [n * (unit if i < 3 else 1) for i, n in enumerate(numbers[first:])]
@@ -103,7 +121,7 @@ def operations(text):
             state[name] = args
             if name == "SELECT_PLANE":
                 continue  # reported with the arcs that use it
-            if name == "SET_XY_ROTATION":
+            if name in ("SET_XY_ROTATION", "USE_TOOL_LENGTH_OFFSET"):
                 at = None  # as for an offset, but not worth computing
         events.append((name, args))
         line = None
@@ -115,9 +133,8 @@ def same(a, b):
         return False
     if a[0] not in ("G0", "G1", "ARC"):
         return a == b
-    feeds = (a[1] is None and b[1] is None) or (
-        a[1] is not None and b[1] is not None and abs(a[1] - b[1]) <= FEED_TOLERANCE)
-    return feeds and close(a[2], b[2]) and a[3:] == b[3:]
+    (feed_a, per_rev), (feed_b, per_rev_b) = a[1], b[1]
+    return per_rev == per_rev_b and same_feed(feed_a, feed_b, per_rev) and close(a[2], b[2]) and a[3:] == b[3:]
 
 
 def difference(before, after):

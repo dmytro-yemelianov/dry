@@ -84,9 +84,39 @@ class MotionDiff(unittest.TestCase):
               "ARC_FEED(0.0000, 40.0000, 0.0000, 35.0000, -1, 0.0000, 0.0000, 0.0000, 0.0000)", feed(45), feed(50)]
         self.assertIsNone(self.check([op for op in xz if op != feed(45)], before=xz))
 
-    def test_inverse_time_moves_are_not_joined(self):
-        before = [MM, rapid(0), "SET_FEED_MODE(0, 1)", "SET_FEED_RATE(5.0000)", feed(10), feed(20)]
-        self.assertIsNotNone(self.check([op for op in before if op != feed(10)], before=before))
+    def test_a_tool_length_offset_changes_what_a_coordinate_means(self):
+        offset = "USE_TOOL_LENGTH_OFFSET(0.0000 0.0000 -9.0000, 0.0000 0.0000 0.0000, 0.0000 0.0000 0.0000)"
+        before = [MM, rapid(0, 0, 5), offset, rapid(0, 0, 5), F100, feed(10, 0, 5)]
+        self.assertIsNotNone(self.check([MM, rapid(0, 0, 5), offset, F100, feed(10, 0, 5)], before=before))
+
+    def test_a_gentle_curve_is_not_its_chord(self):
+        curve = [feed(0.2 * i, (0.2 * i) ** 2 / 2000) for i in range(1, 101)]
+        self.assertIsNotNone(self.check([MM, rapid(0), F100, curve[-1]], before=[MM, rapid(0), F100, *curve]))
+
+    def test_feed_per_revolution_is_scaled_by_the_unit(self):
+        inch = [INCH, "SET_FEED_MODE(0, 1)", rapid(0), "SET_FEED_RATE(0.0100)", feed(1)]
+        mm = [MM, "SET_FEED_MODE(0, 1)", rapid(0), "SET_FEED_RATE(0.0100)", feed(25.4)]
+        self.assertIsNotNone(self.check(mm, before=inch))
+        mm[3] = "SET_FEED_RATE(0.2540)"
+        self.assertIsNone(self.check(mm, before=inch))
+
+    def test_a_joined_inverse_time_move_has_another_feed(self):
+        # G93 with F2 over 10 mm and 20 mm, as rs274 prints it; joined, it would be 60.
+        before = [MM, rapid(0), "SET_FEED_RATE(20.0000)", feed(10), "SET_FEED_RATE(40.0000)", feed(30)]
+        self.assertIsNotNone(self.check([MM, rapid(0), "SET_FEED_RATE(60.0000)", feed(30)], before=before))
+
+    def test_rounded_feeds_are_joined_without_drift(self):
+        steps = [op for i in range(1, 6) for op in (f"SET_FEED_RATE({100 + i * 0.008:.4f})", feed(10 * i))]
+        self.assertIsNone(self.check([MM, rapid(0), F100, feed(20)], before=[MM, rapid(0), *steps[:2], feed(20)]))
+        self.assertIsNotNone(self.check([MM, rapid(0), F100, feed(50)], before=[MM, rapid(0), *steps]))
+
+    def test_the_blending_tolerance_is_scaled_by_the_unit(self):
+        blend = "SET_MOTION_CONTROL_MODE(CANON_CONTINUOUS, 0.050000)"
+        self.assertIsNotNone(self.check([MM, blend, rapid(0)], before=[INCH, blend, rapid(0)]))
+
+    def test_numbered_lines_and_the_default_plane(self):
+        text = canon(MM, rapid(0), F100, ARC, feed(40), feed(50))
+        self.assertIsNone(MODULE.difference(text, text.replace("N.....", "N10   ")))
 
     def test_empty_or_unreadable_output_is_not_a_pass(self):
         self.assertIsNotNone(self.check([MM], before=[MM]))

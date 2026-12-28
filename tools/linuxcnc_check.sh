@@ -101,8 +101,8 @@ for f in "${abs[@]}"; do
   # file into the working directory, so run it somewhere disposable.
   if err="$(cd "$WORK" && rs274 -g -t "$TBL" "$f" "$canon" 2>&1)"; then
     # canon lines look like: "   17 N..... STRAIGHT_TRAVERSE(0.0000, ...)"
-    ops="$(grep -cE '^[[:space:]]*[0-9]+ N[^ ]* [A-Z_]+\(' "$canon" 2>/dev/null || true)"
-    motion="$(grep -cE '^[[:space:]]*[0-9]+ N[^ ]* (STRAIGHT_FEED|STRAIGHT_TRAVERSE|ARC_FEED)\(' "$canon" 2>/dev/null || true)"
+    ops="$(grep -cE '^[[:space:]]*[0-9]+ N[^ ]* +[A-Z_]+\(' "$canon" 2>/dev/null || true)"
+    motion="$(grep -cE '^[[:space:]]*[0-9]+ N[^ ]* +(STRAIGHT_FEED|STRAIGHT_TRAVERSE|ARC_FEED)\(' "$canon" 2>/dev/null || true)"
     # A clean exit with no canonical output means nothing was actually interpreted.
     if [ "${ops:-0}" -eq 0 ]; then
       echo "REJECTED: $name interpreted without emitting any canonical operation" >&2
