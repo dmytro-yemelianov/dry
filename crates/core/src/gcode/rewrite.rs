@@ -600,9 +600,10 @@ impl SourceContext {
             _ => None,
         };
         if let Some(arc) = plain {
-            // A bead has a length and points along it to split at, which an unknown start does not give.
-            let from_unknown =
-                (relative || states_e) && (0..3).any(|axis| axis_words[axis] && !known.pos[axis]);
+            let states_axis =
+                |is_known: bool| (0..3).any(|axis| axis_words[axis] && known.pos[axis] == is_known);
+            // A bead whose start is known in part would be split at a point that is not on its path.
+            let from_unknown = states_axis(false) && (relative || (states_e && states_axis(true)));
             // An arc needs its start in the plane, and its start height if it climbs.
             let arc_from_unknown =
                 arc && !(known.pos[0] && known.pos[1] && (known.pos[2] || !axis_words[2]));

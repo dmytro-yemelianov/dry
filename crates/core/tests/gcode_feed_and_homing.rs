@@ -815,7 +815,7 @@ fn the_slicer_corpus_survives_a_safe_rewrite() {
         let spans = imported.rewrite_spans();
         let rewritten: usize = spans.iter().map(|s| s.span.segment_count).sum();
         let kept = imported.toolpath.segments.len() - rewritten;
-        assert!(kept <= 26, "{}: {kept} moves kept", path.display());
+        assert!(kept <= 25, "{}: {kept} moves kept", path.display());
         files += 1;
     }
     assert_eq!(files, 7);
@@ -1236,10 +1236,12 @@ fn a_higher_layer_is_not_printed_before_a_lower_one() {
 
 /// The point 0.3 mm before the end of a bead is not known when its start is not.
 #[test]
-fn a_bead_from_an_unknown_start_is_not_split() {
-    assert_same_print(
-        "M83\nG1 X10 Y10 Z1 F6000\nG92 X5 ; origin\nG28 ; home\nG1 X54 Y45 E1\nG0 X12 Y38\nG1 X42 Y9 E1\n",
-    );
+fn a_bead_from_a_partly_unknown_start_is_not_split() {
+    for origin in ["G28 ; home", "G28 ; home\nG92 X5 ; origin"] {
+        assert_same_print(&format!(
+            "M83\nG1 X10 Y10 Z1 F6000\n{origin}\nG1 X54 Y45 E1\nG0 X12 Y38\nG1 X42 Y9 E1\n"
+        ));
+    }
 }
 
 #[test]

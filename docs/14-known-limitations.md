@@ -79,8 +79,8 @@ reports how many motion lines it kept.
 
 - **Copied, not rewritten:** a move with any other word on its line (`M8`, `S`, rotary words, `G90 X10`),
   every line of a canned cycle, arcs outside `G17` or with absolute centres (`G90.1`), all motion under
-  `G93`/`G95` or `G70`/`G71`, dwells, `G0` with an `E` word, relative moves, arcs and beads from an unknown
-  position, motion under cutter compensation (`G41`/`G42`), and all motion after a `G` code that is not on
+  `G93`/`G95` or `G70`/`G71`, dwells, `G0` with an `E` word, relative moves and arcs from an unknown
+  position, beads from a partly unknown one, motion under cutter compensation (`G41`/`G42`), and all motion after a `G` code that is not on
   Dry's list.
 - **Subprograms and jumps are not followed.** After `M96`-`M99`, `M198`, `M47` or a Siemens `L` call, and at
   every `N` or `O` label of a file that has one, position, units, distance mode, extruder mode, plane and
