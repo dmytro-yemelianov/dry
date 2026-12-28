@@ -91,6 +91,14 @@ def check_deploy(root: Path) -> None:
     require_pinned_actions(text, where=where)
     deploy = job_block(text, "deploy", where=where)
 
+    # A manual run names its environment. If the ref decided first, choosing staging
+    # on a release tag would deploy to production.
+    for number, line in enumerate(text.splitlines(), 1):
+        if "'production'" in line and not re.search(
+            r"inputs\.environment \|\| github\.ref_type == 'tag' && 'production' \|\| 'staging'", line
+        ):
+            raise PolicyError(f"{where}:{number} does not let inputs.environment choose the target")
+
     require(deploy, "tools/promote_runner_image.py resolve", where=f"{where} deploy")
     require(deploy, "tools/promote_runner_image.py finalize", where=f"{where} deploy")
     for permission in ("packages: read", "attestations: read"):

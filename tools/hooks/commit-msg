@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Refuses a commit that weakens a Rust test without a `Test-change: <test>: <reason>` line in its
+# message (tools/check_test_weakening.py). CI runs the same check, so `--no-verify` only delays it.
+# A fault of the check itself only warns. A hook of the same name in .git/hooks runs afterwards.
+root=$(git rev-parse --show-toplevel) || exit 0
+if git -C "$root" diff --cached --name-only | grep -q '\.rs$' && [ -f "$root/tools/check_test_weakening.py" ]; then
+  out=$(cd "$root" && python3 tools/check_test_weakening.py --staged --message-file "$1" 2>&1)
+  case $? in
+    0) ;;
+    1) printf 'commit-msg: a test is weakened without saying so:\n%s\n' "$out" >&2; exit 1 ;;
+    *) printf 'commit-msg: warning: the check itself failed: %s\n' "$out" >&2 ;;
+  esac
+fi
+old="$(git rev-parse --path-format=absolute --git-common-dir)/hooks/commit-msg"
+if [ -x "$old" ]; then exec "$old" "$@"; fi
