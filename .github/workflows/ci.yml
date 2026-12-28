@@ -70,26 +70,21 @@ jobs:
       # `crates/core/tests/wasm_native_math.rs` builds the wasm binding and compares it with native
       # output; that test shells out to `web/build.sh`, which requires wasm-bindgen and Node.
       # Setup for `test` only; if it fails, `test` reports and the other gates still run.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/wasm-bindgen-test-runner
+            ~/.cargo/bin/wasm2es6js
+          key: ${{ runner.os }}-${{ runner.arch }}-wasm-bindgen-0.2.123
       - name: install wasm-bindgen CLI
         id: wasm_bindgen
         continue-on-error: true
-        run: cargo install wasm-bindgen-cli --version 0.2.123 --locked
+        run: tools/ci_install.sh wasm-bindgen-cli 0.2.123 wasm-bindgen
       - name: test
         id: test
         continue-on-error: true
         run: cargo test --workspace --all-features --locked
-      - name: kill bounded feature source mutations
-        id: mutations
-        continue-on-error: true
-        run: python3 tools/check_feature_mutations.py
-      - name: kill bounded channel source mutations
-        id: channel_mutations
-        continue-on-error: true
-        run: python3 tools/check_resolve_channels_mutations.py
-      - name: kill bounded orientation source mutations
-        id: orientation_mutations
-        continue-on-error: true
-        run: python3 tools/check_resolve_orientation_mutations.py
       - name: validate formal proof claims registry
         id: proof_claims
         continue-on-error: true
@@ -146,9 +141,6 @@ jobs:
             clippy-wasm=${{ steps.clippy_wasm.outcome }}
             wasm-bindgen-install=${{ steps.wasm_bindgen.outcome }}
             test=${{ steps.test.outcome }}
-            feature-mutations=${{ steps.mutations.outcome }}
-            channel-mutations=${{ steps.channel_mutations.outcome }}
-            orientation-mutations=${{ steps.orientation_mutations.outcome }}
             proof-claims=${{ steps.proof_claims.outcome }}
             license-headers=${{ steps.license_headers.outcome }}
             capability-parity=${{ steps.capability_parity.outcome }}
@@ -290,8 +282,15 @@ jobs:
         continue-on-error: true
         run: node web/security-regression.mjs
       # pin must match the wasm-bindgen crate version (=0.2.123) — the .wasm and JS glue must agree.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/wasm-bindgen-test-runner
+            ~/.cargo/bin/wasm2es6js
+          key: ${{ runner.os }}-${{ runner.arch }}-wasm-bindgen-0.2.123
       - name: install wasm-bindgen CLI
-        run: cargo install wasm-bindgen-cli --version 0.2.123 --locked
+        run: tools/ci_install.sh wasm-bindgen-cli 0.2.123 wasm-bindgen
       - name: build the node-target engine
         id: node_engine
         continue-on-error: true
@@ -340,8 +339,15 @@ jobs:
         with:
           node-version: "22.23.1"
       # pin must match the wasm-bindgen crate version (=0.2.123) — the .wasm and JS glue must agree.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/wasm-bindgen-test-runner
+            ~/.cargo/bin/wasm2es6js
+          key: ${{ runner.os }}-${{ runner.arch }}-wasm-bindgen-0.2.123
       - name: install wasm-bindgen CLI
-        run: cargo install wasm-bindgen-cli --version 0.2.123 --locked
+        run: tools/ci_install.sh wasm-bindgen-cli 0.2.123 wasm-bindgen
       - name: install + build (wasm engine -> SDK)
         working-directory: sdk/ts
         run: |
@@ -365,8 +371,15 @@ jobs:
         with:
           node-version: "22.23.1"
       # pin must match the wasm-bindgen crate version (=0.2.123) — the .wasm and JS glue must agree.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/wasm-bindgen-test-runner
+            ~/.cargo/bin/wasm2es6js
+          key: ${{ runner.os }}-${{ runner.arch }}-wasm-bindgen-0.2.123
       - name: install wasm-bindgen CLI
-        run: cargo install wasm-bindgen-cli --version 0.2.123 --locked
+        run: tools/ci_install.sh wasm-bindgen-cli 0.2.123 wasm-bindgen
       - name: build the Node SDK oracle
         working-directory: sdk/ts
         run: |
@@ -519,6 +532,7 @@ jobs:
           use-mathlib-cache: true
       - name: check executable Lean proof fixtures
         run: python tools/check_proof_fixtures.py
+      # The only place CI runs these; `core` used to repeat them.
       - name: check scoped Rust refinement mutations
         run: |
           python tools/check_resolve_orientation_mutations.py
@@ -729,9 +743,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         with:
           toolchain: "1.88.0"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-audit-0.22.1
       - name: Rust advisory database
         run: |
-          cargo install cargo-audit --version 0.22.1 --locked
+          tools/ci_install.sh cargo-audit 0.22.1 cargo audit
           cargo audit
           for root in py crates/wasm crates/cloud containers/verify-runner; do
             echo "== $root"
