@@ -18,6 +18,55 @@ use std::path::PathBuf;
 // The independent interpreter.
 // ---------------------------------------------------------------------------------------------
 
+/// How a controller reads what the dialects disagree about. A rewrite must hold on all of them.
+#[derive(Debug, Clone, Copy)]
+struct Controller {
+    /// RS-274: axis words move whatever else is on the line, and `G70` is inches. Otherwise a printer:
+    /// the axis words of `G90 X10` belong to a command that ignores them.
+    cnc: bool,
+    /// Whether homing, tool changes and unknown commands move the machine and touch `E` and `F`.
+    disturbs: bool,
+    /// Whether a `G92` without words zeroes every axis.
+    bare_g92_zeroes: bool,
+}
+
+const CONTROLLERS: [Controller; 5] = [
+    Controller {
+        cnc: true,
+        disturbs: true,
+        bare_g92_zeroes: false,
+    },
+    Controller {
+        cnc: true,
+        disturbs: false,
+        bare_g92_zeroes: false,
+    },
+    Controller {
+        cnc: false,
+        disturbs: true,
+        bare_g92_zeroes: true,
+    },
+    Controller {
+        cnc: false,
+        disturbs: false,
+        bare_g92_zeroes: true,
+    },
+    Controller {
+        cnc: false,
+        disturbs: false,
+        bare_g92_zeroes: false,
+    },
+];
+
+/// The modal condition a move runs in, all of which must survive a rewrite.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Condition {
+    spindle: (i32, f64),
+    coolant: i32,
+    /// 93, 94 or 95.
+    feed_mode: i32,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Event {
     line: usize,
@@ -25,13 +74,17 @@ struct Event {
     from: [f64; 3],
     to: [f64; 3],
     rapid: bool,
-    /// `Some((clockwise, i, j))` for an arc.
-    arc: Option<(bool, f64, f64)>,
+    /// `(clockwise, plane, centre offsets, absolute centre)` for an arc.
+    arc: Option<(bool, i32, [f64; 3], bool)>,
+    /// `(code, depth, retract)` for one hole of a canned cycle.
+    cycle: Option<(i32, f64, f64)>,
     extruded: f64,
     feed: Option<f64>,
+    condition: Condition,
 }
 
 struct Machine {
+    controller: Controller,
     /// Position in the active work frame; `offset` maps it to machine coordinates.
     pos: [f64; 3],
     offset: [f64; 3],
@@ -41,14 +94,21 @@ struct Machine {
     inches: bool,
     relative: bool,
     relative_e: bool,
-    motion: u8,
+    /// 0 to 3, a cycle's code, or -1 after `G80`.
+    motion: i32,
+    plane: i32,
+    absolute_centres: bool,
+    depth: f64,
+    retract: f64,
+    condition: Condition,
     /// How many unknowable lines have run, which seeds the next arbitrary place.
     upheavals: u32,
 }
 
 impl Machine {
-    fn new() -> Self {
+    fn new(controller: Controller) -> Self {
         Machine {
+            controller,
             pos: [1.0, 2.0, 3.0],
             offset: [0.0; 3],
             e: 0.0,
@@ -58,14 +118,34 @@ impl Machine {
             relative: false,
             relative_e: false,
             motion: 1,
+            plane: 17,
+            absolute_centres: false,
+            depth: 0.0,
+            retract: 0.0,
+            condition: Condition {
+                spindle: (5, 0.0),
+                coolant: 9,
+                feed_mode: 94,
+            },
             upheavals: 0,
         }
     }
 
     fn arbitrary_position(&mut self) {
-        self.upheavals += 1;
-        let k = f64::from(self.upheavals);
-        self.pos = [11.0 + k * 0.37, 23.0 + k * 0.53, 31.0 + k * 0.71];
+        if self.controller.disturbs {
+            self.upheavals += 1;
+            let k = f64::from(self.upheavals);
+            self.pos = [11.0 + k * 0.37, 23.0 + k * 0.53, 31.0 + k * 0.71];
+        }
+    }
+
+    fn upheaval(&mut self) {
+        self.arbitrary_position();
+        if self.controller.disturbs {
+            let k = f64::from(self.upheavals);
+            self.feed = Some(777.0 + k);
+            self.e = 1000.0 + k;
+        }
     }
 
     fn words(line: &str) -> Vec<(char, Option<f64>)> {
@@ -89,7 +169,7 @@ impl Machine {
         out
     }
 
-    fn run(&mut self, program: &[String]) -> Vec<Event> {
+    fn run(mut self, program: &[String]) -> Vec<Event> {
         let mut events = Vec::new();
         for (index, line) in program.iter().enumerate() {
             self.step(index + 1, line, &mut events);
@@ -106,102 +186,121 @@ impl Machine {
                 .find(|(l, _)| *l == letter)
                 .and_then(|(_, v)| *v)
         };
-        let has = |letter: char, code: f64| words.contains(&(letter, Some(code)));
-        let Some(&(first, first_value)) = words.iter().find(|(l, _)| *l != 'N') else {
+        let Some(&(first, _)) = words.iter().find(|(l, _)| *l != 'N') else {
             return;
         };
-        let code = first_value.unwrap_or(f64::NAN);
 
-        // Firmware macros and everything else this machine does not define: anything may have changed,
-        // except the modes the program itself declares.
-        const QUIET_M: [f64; 27] = [
-            3.0, 4.0, 5.0, 7.0, 8.0, 9.0, 73.0, 82.0, 83.0, 104.0, 106.0, 107.0, 109.0, 117.0,
-            118.0, 140.0, 190.0, 201.0, 203.0, 204.0, 205.0, 220.0, 221.0, 400.0, 900.0, 105.0,
-            115.0,
-        ];
-        let known = match first {
-            'G' => [
-                0.0, 1.0, 2.0, 3.0, 4.0, 17.0, 20.0, 21.0, 28.0, 53.0, 54.0, 90.0, 91.0, 92.0,
-            ]
-            .contains(&code),
-            'M' => QUIET_M.contains(&code) && !(code == 221.0 && value('S').is_none()),
-            'F' | 'S' | 'X' | 'Y' | 'Z' | 'E' | 'I' | 'J' => true,
-            _ => false,
-        };
-        if !known {
-            self.arbitrary_position();
-            let k = f64::from(self.upheavals);
-            self.feed = Some(777.0 + k);
-            self.e = 1000.0 + k;
+        let mut motion_word = false;
+        let mut dwell = false;
+        let mut homing = false;
+        let mut frame_change = false;
+        let mut machine_frame = false;
+        let mut origin = false;
+        let mut firmware = false;
+        for &(letter, code) in &words {
+            // Tenths, so that `G38.2` and `G91.1` are codes of their own.
+            let tenths = code.map_or(-1, |code| (code * 10.0).round() as i32);
+            match (letter, tenths) {
+                ('G', 0 | 10 | 20 | 30) => {
+                    self.motion = tenths / 10;
+                    motion_word = true;
+                }
+                ('G', 40) => dwell = true,
+                ('G', 170 | 180 | 190) => self.plane = tenths / 10,
+                ('G', 200 | 210) => self.inches = tenths == 200,
+                ('G', 700 | 710) if self.controller.cnc => self.inches = tenths == 700,
+                ('G', 900 | 910) => self.relative = tenths == 910,
+                ('G', 901 | 911) => self.absolute_centres = tenths == 901,
+                ('G', 930 | 940 | 950) => {
+                    self.condition.feed_mode = tenths / 10;
+                    self.feed = None;
+                }
+                ('G', 400 | 610 | 640) => {}
+                ('G', 730 | 810..=890) if self.controller.cnc => {
+                    self.motion = tenths / 10;
+                    motion_word = true;
+                }
+                ('G', 800) => self.motion = -1,
+                ('G', 280) => homing = true,
+                ('G', 530) => machine_frame = true,
+                ('G', 540 | 550) => frame_change = true,
+                ('G', 920) => origin = true,
+                ('M', 30 | 40 | 50) => {
+                    self.condition.spindle = (tenths / 10, value('S').unwrap_or(0.0))
+                }
+                ('M', 70 | 80 | 90) => self.condition.coolant = tenths / 10,
+                ('M', 820 | 830) => self.relative_e = tenths == 830,
+                ('M', 2210) if value('S').is_some() => self.flow = value('S').unwrap() / 100.0,
+                // Settings and messages whose parameters are their own.
+                (
+                    'M',
+                    1040 | 1060 | 1070 | 1090 | 1400 | 1900 | 730 | 2200 | 4000 | 1050 | 1150,
+                ) => {}
+                ('M', 1170 | 1180 | 2010 | 2030 | 2040 | 2050 | 9000) => firmware = true,
+                ('T', _) if firmware => {}
+                ('G' | 'M' | 'T', _) => {
+                    self.upheaval();
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if firmware {
             return;
-        }
-
-        if has('G', 20.0) {
-            self.inches = true;
-        }
-        if has('G', 21.0) {
-            self.inches = false;
-        }
-        if has('G', 90.0) {
-            self.relative = false;
-        }
-        if has('G', 91.0) {
-            self.relative = true;
-        }
-        if has('M', 82.0) {
-            self.relative_e = false;
-        }
-        if has('M', 83.0) {
-            self.relative_e = true;
-        }
-        if has('M', 221.0) {
-            self.flow = value('S').unwrap() / 100.0;
         }
         let scale = if self.inches { 25.4 } else { 1.0 };
         if let Some(feed) = value('F') {
             self.feed = Some(feed * scale);
+        } else if self.condition.feed_mode == 93 {
+            self.feed = None;
         }
-        if has('G', 54.0) {
+        if frame_change {
             // A work offset nobody in the file states.
             self.offset = [100.0, 200.0, 300.0];
             self.arbitrary_position();
             return;
         }
-        if has('G', 28.0) {
+        if homing {
             self.arbitrary_position();
             return;
         }
-        if has('G', 92.0) {
-            for (axis, letter) in ['X', 'Y', 'Z'].into_iter().enumerate() {
-                if let Some(v) = value(letter) {
+        let axes = ['X', 'Y', 'Z'];
+        if origin {
+            let bare = !axes.iter().any(|l| value(*l).is_some()) && value('E').is_none();
+            let zero = (bare && self.controller.bare_g92_zeroes).then_some(0.0);
+            for (axis, letter) in axes.into_iter().enumerate() {
+                if let Some(v) = value(letter).or(zero) {
                     self.offset[axis] += self.pos[axis] - v * scale;
                     self.pos[axis] = v * scale;
                 }
             }
-            if let Some(v) = value('E') {
+            if let Some(v) = value('E').or(zero) {
                 self.e = v * scale;
             }
             return;
         }
-        for motion in 0..4u8 {
-            if has('G', f64::from(motion)) {
-                self.motion = motion;
-            }
-        }
-        if has('G', 4.0) || first == 'M' {
+        if dwell || self.motion < 0 {
             return;
         }
-        let moves = ['X', 'Y', 'Z', 'E', 'I', 'J']
+        let modal = !matches!(first, 'G' | 'M' | 'T');
+        if !(motion_word || modal || self.controller.cnc) {
+            return;
+        }
+        if !['X', 'Y', 'Z', 'E', 'I', 'J', 'K']
             .into_iter()
-            .any(|letter| value(letter).is_some());
-        if !moves {
+            .any(|letter| value(letter).is_some())
+        {
             return;
         }
         let from = self.machine_position();
-        let machine_frame = has('G', 53.0);
-        for (axis, letter) in ['X', 'Y', 'Z'].into_iter().enumerate() {
+        let cycle = self.motion > 3;
+        for (axis, letter) in axes.into_iter().enumerate() {
             if let Some(v) = value(letter) {
                 let v = v * scale;
+                if cycle && axis == 2 {
+                    self.depth = v;
+                    continue;
+                }
                 self.pos[axis] = if machine_frame {
                     v - self.offset[axis]
                 } else if self.relative {
@@ -210,6 +309,9 @@ impl Machine {
                     v
                 };
             }
+        }
+        if let (true, Some(r)) = (cycle, value('R')) {
+            self.retract = r * scale;
         }
         let mut extruded = 0.0;
         if let Some(v) = value('E') {
@@ -225,15 +327,16 @@ impl Machine {
                 extruded *= self.flow;
             }
         }
-        let arc = (self.motion >= 2).then(|| {
+        let arc = matches!(self.motion, 2 | 3).then(|| {
             (
                 self.motion == 2,
-                value('I').unwrap_or(0.0) * scale,
-                value('J').unwrap_or(0.0) * scale,
+                self.plane,
+                ['I', 'J', 'K'].map(|l| value(l).unwrap_or(0.0) * scale),
+                self.absolute_centres,
             )
         });
         let to = self.machine_position();
-        if from == to && extruded == 0.0 && arc.is_none() {
+        if from == to && extruded == 0.0 && arc.is_none() && !cycle {
             return;
         }
         events.push(Event {
@@ -242,8 +345,10 @@ impl Machine {
             to,
             rapid: self.motion == 0,
             arc,
+            cycle: cycle.then_some((self.motion, self.depth, self.retract)),
             extruded,
             feed: self.feed,
+            condition: self.condition,
         });
     }
 
@@ -278,8 +383,21 @@ fn close(a: [f64; 3], b: [f64; 3]) -> bool {
 /// Compare two programs move by move. One rewritten move may cover several collinear source moves,
 /// because `safe` merges them; every source endpoint must then lie on it.
 fn same_motion(source: &[String], rewritten: &[String]) -> Result<usize, String> {
-    let before = Machine::new().run(source);
-    let after = Machine::new().run(rewritten);
+    let mut moves = 0;
+    for controller in CONTROLLERS {
+        moves = same_motion_on(controller, source, rewritten)
+            .map_err(|difference| format!("{controller:?}: {difference}"))?;
+    }
+    Ok(moves)
+}
+
+fn same_motion_on(
+    controller: Controller,
+    source: &[String],
+    rewritten: &[String],
+) -> Result<usize, String> {
+    let before = Machine::new(controller).run(source);
+    let after = Machine::new(controller).run(rewritten);
     let mut next = before.iter();
     for got in &after {
         let mut extruded = 0.0;
@@ -304,10 +422,14 @@ fn same_motion(source: &[String], rewritten: &[String]) -> Result<usize, String>
                 (None, None) => {}
                 _ => return Err(format!("different feedrate\n{}", describe())),
             }
+            if want.condition != got.condition || want.cycle != got.cycle {
+                return Err(format!("different condition or cycle\n{}", describe()));
+            }
             match (want.arc, got.arc) {
                 (None, None) => {}
-                (Some((cw, i, j)), Some((cw2, i2, j2)))
-                    if cw == cw2 && close([i, j, 0.0], [i2, j2, 0.0]) => {}
+                (Some((cw, plane, centre, absolute)), Some((cw2, plane2, centre2, absolute2)))
+                    if (cw, plane, absolute) == (cw2, plane2, absolute2)
+                        && close(centre, centre2) => {}
                 _ => return Err(format!("different arc\n{}", describe())),
             }
             if distance_to_chord(want.to, got.from, got.to) > POSITION_TOLERANCE_MM {
@@ -320,7 +442,7 @@ fn same_motion(source: &[String], rewritten: &[String]) -> Result<usize, String>
             {
                 break;
             }
-            if want.arc.is_some() {
+            if want.arc.is_some() || want.cycle.is_some() {
                 return Err(format!(
                     "different arc endpoint or extrusion\n{}",
                     describe()
@@ -596,4 +718,199 @@ fn the_cnc_golden_survives_a_safe_rewrite() {
     ] {
         assert_same_motion(&source, flavor);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Review findings: constructs outside plain motion lines.
+// ---------------------------------------------------------------------------------------------
+
+fn assert_survives(source: &str) {
+    for flavor in [FirmwareFlavor::Marlin, FirmwareFlavor::Rs274] {
+        if flavor == FirmwareFlavor::Rs274 && source.contains('E') {
+            continue;
+        }
+        for relative_e in [true, false] {
+            let params = EmitParams {
+                relative_e,
+                ..params(flavor)
+            };
+            let rewritten = rewrite_safe(source, &params).expect("rewrite");
+            if let Err(difference) = same_motion(&lines(source), &rewritten) {
+                panic!(
+                    "{flavor:?} relative_e={relative_e}: {difference}\n--- source\n{source}\n\
+                     --- rewritten\n{}",
+                    rewritten.join("\n")
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn axis_words_beside_another_command_are_seen() {
+    for source in [
+        "G0 X0 Y0 Z5\nG1 X1 F100\nZ-1 M8\nG0 Z5\nG0 X50\n",
+        "G1 X0 Y0 Z-1 F100\nZ5 M9\nG0 X50\nG1 Z-1\n",
+        "G0 X0 Y0 Z5\nG90 X10\nG1 X0 F100\n",
+        "G0 X0 Y0 Z5\nG17 X10\nG1 X0 F100\n",
+        "G0 X0 Y0 Z5\nG94 X50\nG1 X0 F100\n",
+        "G0 X0 Y0 Z5\nG20 X2\nX3\nG21\nG1 X0 F100\n",
+        "G0 X0 Y0 Z5\nG91 X50\nX5\nG90\nX5\n",
+        "G0 X0 Y0 Z5\nG43 H1 Z15\nG0 Z5\n",
+        "G1 X0 Y0 Z5 F100\nM8 X9\nG1 X0\nT1 M6 X9\nG1 X0\n",
+        "M82\nG1 X0 Y0 Z1 E1 F600\nG90 E5\nG1 X9 E6\n",
+    ] {
+        assert_survives(source);
+    }
+}
+
+#[test]
+fn an_unknown_extruder_coordinate_is_not_restated() {
+    for source in [
+        "M82\nG1 X0 Y0 Z1 E10 F600\nT1\nG1 X10 E20\nG1 X20 E30\nT0\nG1 X0\nM106 S1\nG1 X10 E31\n",
+        "M82\nG91\nG1 X1 E30 F600\nG90\nG1 X0 Y0 Z1\nM106 S9\nG1 X10 E31\n",
+        "M82\nG1 X0 Y0 Z1 E10 F600\nT1\nM83\nG1 X5 E1\nM82\nG1 X9 E12\n",
+        "M221 S90\nM83\nG1 X0 Y0 Z1 E1 F600\nT1\nG1 X5 E1\nM82\nG1 X9 E3\n",
+        "M221 S90\nM82\nG1 X0 Y0 Z1 E10 F600\nT1\nG1 X9 E12\nG92 E0\nM221 S80\nG1 X1 E1\n",
+        // a `G92` without words may zero the extruder
+        "M82\nG1 X0 Y0 Z1 E5 F600\nG92\nG1 X10 Y0 Z1 E1\n",
+    ] {
+        assert_survives(source);
+    }
+}
+
+#[test]
+fn cycles_planes_and_feed_modes_are_left_alone() {
+    for source in [
+        "G0 X0 Y0 Z5\nG81 X10 Y10 Z-5 R2 F100\nX20\nX30\nG80\nG0 Z5\nG0 X0\n",
+        "G0 X0 Y0 Z5\nG73 X10 Y10 Z-5 R2 F100\nY20\nG0 Z5\nX5\n",
+        "G90\nG18\nG0 X0 Y0 Z0\nG2 X10 Z0 I5 K1 F100\nG1 X0\nG17\nG2 X10 Y0 I5 J0\n",
+        "G19\nG0 X0 Y0 Z0\nG3 Y10 Z0 I0 J5 K0 F100\nG17\nG1 X5\n",
+        "G93\nG1 X0 Y0 Z1 F5\nG1 X1 F5\nG1 X2 F5\nG94\nG1 X3 F100\nG1 X4\n",
+        "G0 X0 Y0 Z0\nG90.1\nG2 X10 Y0 I5 J0 F100\nG91.1\nG2 X20 Y0 I5 J0\n",
+        "G70\nG0 X1 Y1 Z1\nG1 X2 F10\nG21\nG1 X2 F10\n",
+    ] {
+        assert_survives(source);
+    }
+}
+
+#[test]
+fn spindle_and_coolant_words_on_a_move_survive() {
+    let source = "G0 X0 Y0 Z5 M3 S1000\nG1 Z-1 F100 M8\nG1 X50\nG0 Z5 M9\nM5\nG0 X0\n";
+    assert_survives(source);
+    let out = rewrite_safe(source, &params(FirmwareFlavor::Rs274)).unwrap();
+    assert!(out.contains(&"G0 X0 Y0 Z5 M3 S1000".to_string()), "{out:?}");
+}
+
+/// Deterministic programs mixing plain motion with everything the rewriter has to stay out of.
+#[test]
+fn generated_programs_survive_a_safe_rewrite() {
+    struct Random(u64);
+    impl Random {
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 11) % n
+        }
+        fn axes(&mut self) -> String {
+            let mut out = String::new();
+            let mask = 1 + self.below(7);
+            for (bit, letter) in ["X", "Y", "Z"].iter().enumerate() {
+                if mask & (1 << bit) != 0 {
+                    out += &format!(" {letter}{}", self.below(12) as i64 - 3);
+                }
+            }
+            out
+        }
+    }
+    let mut random = Random(0x9e37_79b9_7f4a_7c15);
+    let (mut compared, mut refused, mut plain) = (0, 0, 0);
+    for case in 0..2500 {
+        let extruding = case % 2 == 0;
+        let mut program = vec![
+            ["G21 G90", "G20", "G91", "G21"][random.below(4) as usize].to_string(),
+            if extruding && random.below(2) == 0 {
+                "M83"
+            } else {
+                "M82"
+            }
+            .to_string(),
+        ];
+        if !extruding {
+            program.pop();
+        }
+        for _ in 0..4 + random.below(14) {
+            let axes = random.axes();
+            let feed = if random.below(3) == 0 {
+                format!(" F{}", 100 * (1 + random.below(9)))
+            } else {
+                String::new()
+            };
+            let e = if extruding && random.below(2) == 0 {
+                format!(" E{}", random.below(6))
+            } else {
+                String::new()
+            };
+            program.push(match random.below(34) {
+                0..=8 => format!("G1{axes}{e}{feed}"),
+                9..=11 => format!("G0{axes}{feed}"),
+                12..=14 => format!("{}{e}{feed}", axes.trim()),
+                15 => format!("G{} X{} Y0 I2 J1", 2 + random.below(2), random.below(9)),
+                16 => format!("G2 X{} Z1 I2 J0 K1", random.below(9)),
+                17 => format!("G{}", 17 + random.below(3)),
+                18 => format!("G{}", 90 + random.below(2)),
+                19 => format!("G{}", 20 + random.below(2)),
+                20 => format!(
+                    "G{}{axes}",
+                    [17, 20, 21, 40, 54, 90, 91, 94][random.below(8) as usize]
+                ),
+                21 => format!("{} M{}", axes.trim(), 7 + random.below(3)),
+                22 => format!("G1{axes}{feed} M3 S{}", 100 * random.below(5)),
+                23 => format!("G81{axes} R2{feed}"),
+                24 => "G80".to_string(),
+                25 => format!("G{}", [93, 94, 94, 70][random.below(4) as usize]),
+                26 => ["G28", "G28 X", "G92", "G53 G0 Z0"][random.below(4) as usize].to_string(),
+                27 => format!("G92{axes}"),
+                28 if extruding => format!("G92 E{}", random.below(5)),
+                29 if extruding => format!("M{}", 82 + random.below(2)),
+                30 if extruding => format!("M221 S{}", 80 + 10 * random.below(3)),
+                31 => ["T1", "M600", "M6 T2", "G150.1", "G68 R5"][random.below(5) as usize]
+                    .to_string(),
+                32 => format!("M106 S{}", random.below(200)),
+                _ => ["G4 P100", "F300", "M205 X8 Y8", "M900 K1"][random.below(4) as usize]
+                    .to_string(),
+            });
+        }
+        let source = program.join("\n");
+        let flavor = if extruding {
+            FirmwareFlavor::Marlin
+        } else {
+            FirmwareFlavor::Rs274
+        };
+        for relative_e in [true, false] {
+            let params = EmitParams {
+                relative_e,
+                ..params(flavor)
+            };
+            let Ok(rewritten) = rewrite_safe(&source, &params) else {
+                refused += 1;
+                continue;
+            };
+            if let Err(difference) = same_motion(&program, &rewritten) {
+                panic!(
+                    "program {case} relative_e={relative_e}: {difference}\n--- source\n{source}\n\
+                     --- rewritten\n{}",
+                    rewritten.join("\n")
+                );
+            }
+            compared += 1;
+            plain += usize::from(rewritten != program);
+        }
+    }
+    // The comparison means nothing if everything is refused, or copied unchanged.
+    assert!(
+        compared > 3000 && plain > 2500,
+        "{compared} compared, {refused} refused, {plain} rewritten"
+    );
 }
