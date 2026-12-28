@@ -35,7 +35,8 @@ sha2 = "0.10"
 # Benchmark harness (dev-only). default-features off to skip the heavy plotting/rayon stack — the CI
 # `bench` job only needs the benches to compile and run (docs/13-performance-and-scale.md).
 criterion = { version = "0.5", default-features = false }
-zip = { version = "0.6", default-features = false, features = ["deflate"] }
+# 9.0.x is the last line that supports the workspace MSRV (1.88).
+zip = { version = "~9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [[bench]]
 name = "engine_codec"

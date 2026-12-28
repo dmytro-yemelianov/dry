@@ -9,6 +9,12 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
 
 ## [Unreleased]
 
+### Security
+- **Dependencies with known advisories are updated in every build root.** This includes
+  `ed25519-dalek` 2 to 3 (licence verification), `zip` 0.6 to 9.0.5 (tests only), rustls, quinn,
+  serde_json, vite, undici and ws. `cargo audit` reports no vulnerabilities in any lockfile, and the
+  npm audit gates pass.
+
 ## [0.12.0] - 2026-09-09
 
 ### Added

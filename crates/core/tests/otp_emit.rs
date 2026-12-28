@@ -80,7 +80,7 @@ fn test_otp_basic_package_emission() {
     let mut archive = zip::ZipArchive::new(cursor).expect("valid zip");
 
     let entries: Vec<String> = (0..archive.len())
-        .map(|i| archive.by_index(i).unwrap().name().to_string())
+        .map(|i| archive.by_index(i).unwrap().name().unwrap().to_string())
         .collect();
 
     assert!(entries.contains(&"mimetype".to_string()));
