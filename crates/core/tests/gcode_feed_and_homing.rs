@@ -290,6 +290,7 @@ impl Machine {
         let mut machine_frame = false;
         let mut origin = false;
         let mut firmware = false;
+        let mut unknown = false;
         if matches!(
             words.iter().find(|w| w.0 != 'N'),
             Some(('M', Some(117.0 | 118.0)))
@@ -345,6 +346,8 @@ impl Machine {
                     firmware = true;
                 }
                 ('T', _) if firmware => {}
+                // A mill still obeys the modes on such a line; a printer may take them for text.
+                ('G' | 'M' | 'T', _) if self.controller.cnc => unknown = true,
                 ('G' | 'M' | 'T', _) => {
                     self.upheaval();
                     return;
@@ -352,7 +355,10 @@ impl Machine {
                 _ => {}
             }
         }
-        if firmware {
+        if unknown {
+            self.upheaval();
+        }
+        if firmware || unknown {
             return;
         }
         let scale = if self.inches { 25.4 } else { 1.0 };
@@ -1002,7 +1008,13 @@ fn generated_programs_survive_a_safe_rewrite() {
                     "M221 X0 Y0 Z0",
                     "G41 D1 X5",
                     "G42 D1",
-                ][random.below(8) as usize]
+                    "M38 G91",
+                    "M38 G20",
+                    "M36 G93",
+                    "M38 G41 D1",
+                    "M23 G18",
+                    "G28 X G91",
+                ][random.below(14) as usize]
                     .to_string(),
                 32 => [
                     "M106 S9",
@@ -1423,6 +1435,59 @@ fn words_of_printer_commands_and_messages_are_not_motion_or_modes() {
             "{out:?}"
         );
     }
+}
+
+/// On a printer the rest of these lines is a file name. On a mill it is a mode change, and nothing in
+/// the file says which it is.
+#[test]
+fn modes_hidden_in_the_text_of_a_command_are_unknown() {
+    for hidden in [
+        "M38 G91",
+        "M38 G20",
+        "M36 G93",
+        "M38 G41 D1",
+        "M23 G18",
+        "M16 G90 G91",
+        "M20 G91.1 G91",
+        "M28 G91",
+        "M32 G20",
+        "N5 M38 G91",
+        "G28 X G91",
+        "M1002 G91 judge_flag",
+    ] {
+        let source =
+            format!("G21 G90 G17\nG0 X0 Y0 Z5\n{hidden}\nG1 X5 F100\nG1 X9\nG2 X13 Y0 I2 J0\n");
+        assert_survives(&source);
+        let out = rewrite_safe(&source, &params(FirmwareFlavor::Rs274)).unwrap();
+        assert!(
+            out.ends_with(&lines("G1 X5 F100\nG1 X9\nG2 X13 Y0 I2 J0")),
+            "{hidden}: {out:?}"
+        );
+    }
+    // Nothing is hidden here, and nothing after it needs copying.
+    for harmless in [
+        "M38",
+        "N5 M38",
+        "M117 G91",
+        "M118 G20",
+        "G28 X Y",
+        "M1002 judge_flag g39_x",
+    ] {
+        let source = format!("G21 G90 G17\nG0 X0 Y0 Z5\n{harmless}\nG1 X5 F100\nG1 X9\n");
+        let out = rewrite_safe(&source, &params(FirmwareFlavor::Rs274)).unwrap();
+        assert!(
+            out.contains(&"G1 F100 X5".to_string()),
+            "{harmless}: {out:?}"
+        );
+    }
+    // Once the file states its modes again it is rewritten again.
+    let source = "G21 G90 G17\nG0 X0 Y0 Z5\nM38 G91\nG21 G90 G17 G94 G40\nG1 X5 F100\nG1 X9\n";
+    assert_survives(source);
+    let out = rewrite_safe(source, &params(FirmwareFlavor::Rs274)).unwrap();
+    assert!(
+        out.contains(&"G1 X9".to_string()) && out.contains(&"G1 F100 X5".to_string()),
+        "{out:?}"
+    );
 }
 
 #[test]

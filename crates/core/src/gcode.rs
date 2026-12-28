@@ -315,13 +315,15 @@ fn parse_line(
 /// The command of a line whose remainder is a message, a file name or a stored macro. `M117 G91` shows
 /// "G91"; it does not switch to relative moves.
 fn free_text_command(code: &str) -> Option<GcodeWord> {
-    leading_command(code).filter(|command| {
-        command.letter == 'M'
-            && matches!(
-                rounded_code(command.value),
-                Some(16 | 20 | 23 | 28 | 30 | 32 | 36 | 38 | 117 | 118 | 550 | 810..=819 | 928)
-            )
-    })
+    leading_command(code).filter(takes_free_text)
+}
+
+fn takes_free_text(command: &GcodeWord) -> bool {
+    command.letter == 'M'
+        && matches!(
+            rounded_code(command.value),
+            Some(16 | 20 | 23 | 28 | 30 | 32 | 36 | 38 | 117 | 118 | 550 | 810..=819 | 928)
+        )
 }
 
 fn split_comment(raw: &str) -> (&str, Option<String>) {

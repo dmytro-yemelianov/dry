@@ -99,6 +99,33 @@ impl Assumed {
     };
 
     fn apply(&mut self, line: &ParsedGcodeLine) {
+        self.apply_words(line);
+        if let Some(text) = hidden_text(line) {
+            // The modes may have been changed, and to what depends on who reads the line.
+            *self = Assumed {
+                units: false,
+                distance: false,
+                extrusion: false,
+                motion: false,
+                plane: false,
+                feed: false,
+                centres: false,
+                path: false,
+                coordinates: self.coordinates,
+            };
+            // Nothing states plain coordinates again, so these are given up only for a reason.
+            match hidden_line(text) {
+                Some(hidden) => {
+                    let mut stated = Assumed::DEFAULT;
+                    stated.apply_words(&hidden);
+                    self.coordinates &= stated.coordinates;
+                }
+                None => self.coordinates &= !names_a_command(text),
+            }
+        }
+    }
+
+    fn apply_words(&mut self, line: &ParsedGcodeLine) {
         for word in line.words.iter().filter(|word| word.letter == 'M') {
             self.extrusion |= matches!(tenths(word.value), 820 | 830);
         }
@@ -170,6 +197,10 @@ impl ControlFlow {
             // A program number at the top labels the whole file.
             flow.jumps |= transfers_control(line) || (is_program_label(line) && !starts);
             flow.loops |= has_m_code(line, &[470, 990]);
+            if let Some(hidden) = hidden_text(line).and_then(hidden_line) {
+                flow.jumps |= transfers_control(&hidden);
+                flow.loops |= has_m_code(&hidden, &[470, 990]);
+            }
             starts = false;
 
             let mut stated = Assumed::DEFAULT;
@@ -191,6 +222,55 @@ impl ControlFlow {
         // Read from the text: a line that scans only in part keeps no `N` word.
         self.jumps && (is_program_label(line) || line.raw.trim_start().starts_with(['N', 'n']))
     }
+}
+
+/// The part of a line that the parser did not read as words, if a machine may act on it: `M38 G91` names
+/// a file on a printer and changes the distance mode on a mill, and `G28 X G91` scans only in part.
+fn hidden_text(line: &ParsedGcodeLine) -> Option<&str> {
+    let [command] = line.words[..] else {
+        return None;
+    };
+    // Only these two are messages on every machine that has them.
+    if command.letter == 'M' && matches!(tenths(command.value), 1170 | 1180) {
+        return None;
+    }
+    let after_word = |text: &str| -> usize {
+        let number = |c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | '+');
+        text.char_indices()
+            .skip(1)
+            .find(|(_, c)| !number(*c))
+            .map_or(text.len(), |(at, _)| at)
+    };
+    let mut text = line.raw.split([';', '*']).next().unwrap_or("").trim_start();
+    if text.starts_with(['N', 'n']) {
+        text = text[after_word(text)..].trim_start();
+    }
+    let text = &text[after_word(text)..];
+    let has_words = text.contains(|c: char| c.is_ascii_alphabetic());
+    (has_words && (super::takes_free_text(&command) || names_a_command(text))).then_some(text)
+}
+
+/// `text` as the words it would be on a machine that reads it so.
+fn hidden_line(text: &str) -> Option<ParsedGcodeLine> {
+    super::parse_line(0, text, &mut GcodeModalState::default())
+        .ok()
+        .filter(|line| !is_degraded(line))
+}
+
+/// Whether `text` has a `G` or `M` word in it. The `g39_3rd_layer` of a Bambu macro is not one.
+fn names_a_command(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    chars.iter().enumerate().any(|(at, c)| {
+        let starts = at == 0 || !(chars[at - 1].is_ascii_alphanumeric() || chars[at - 1] == '_');
+        let digits = chars[at + 1..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
+        matches!(c, 'G' | 'g' | 'M' | 'm')
+            && starts
+            && digits > 0
+            && chars.get(at + 1 + digits) != Some(&'_')
+    })
 }
 
 fn has_m_code(line: &ParsedGcodeLine, codes: &[i32]) -> bool {
@@ -656,6 +736,11 @@ impl SourceContext {
         if transfers_control(line) {
             assumed = self.flow.entered;
             known = Known::NOTHING;
+        }
+        if hidden_text(line).is_some() {
+            known = Known::NOTHING;
+            traits.moves = true;
+            traits.resets_feed = true;
         }
         // Wherever control goes, bare axis words there continue the motion command.
         traits.continues_motion |= transfers_control(line);

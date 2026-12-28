@@ -2448,6 +2448,10 @@ fn rewrite_gcode_sees_moves_beside_other_commands() {
             "G0 X0 Y0 Z5\nG81 X10 Y10 Z-5 R2 F100\nX20\nX30\nG80\nG0 Z5\n",
             vec!["G81 X10 Y10 Z-5 R2 F100", "X20", "X30", "G80", "G0 Z5"],
         ),
+        (
+            "G21 G90 G17\nG0 X0 Y0 Z5\nM38 G91\nG1 X5 F100\nG1 X9\n",
+            vec!["M38 G91", "G1 X5 F100", "G1 X9"],
+        ),
     ] {
         let (lines, _) = rewrite_lines("beside", source, &mill);
         let mut rest = lines.iter();
