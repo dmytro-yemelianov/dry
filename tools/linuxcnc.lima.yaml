@@ -1,14 +1,15 @@
 # Lima guest that provides `rs274`, the reference LinuxCNC interpreter, for
 # tools/linuxcnc_check.sh on macOS (LinuxCNC does not run natively there).
 #
-#   limactl start --name=linuxcnc tools/linuxcnc.lima.yaml
+#   limactl start --name=linuxcnc --mount-only "$PWD:w" tools/linuxcnc.lima.yaml
 #   tools/linuxcnc_check.sh
 #
 # The script detects a missing `rs274` on the host and re-executes itself inside
 # this guest, so nothing else is needed once it is running. The guest name is
 # read from $DRY_LINUXCNC_LIMA (default: linuxcnc).
 #
-# The repository is mounted writable at the SAME absolute path as on the host —
+# Run it in the repository root. `--mount-only` mounts it writable at the
+# SAME absolute path as on the host —
 # that is load-bearing, not incidental: it is what lets relative arguments and
 # the working directory survive the hop into the guest.
 #
@@ -29,11 +30,13 @@ cpus: 4
 memory: "4GiB"
 disk: "20GiB"
 
-mounts:
-  # Mounted at the same path inside the guest, writable so --out can write here.
-  - location: "{{.Dir}}/../.."
-    mountPoint: "{{.Dir}}/../.."
-    writable: true
+# Given by --mount-only: a template cannot name the repository's absolute path.
+mounts: []
+
+# The check needs no containers, so do not download nerdctl.
+containerd:
+  system: false
+  user: false
 
 provision:
   - mode: system
