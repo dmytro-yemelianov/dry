@@ -38,11 +38,12 @@ dry emit conformance/gcode/square.json
 ```
 Flags: `--absolute-e`, `--five-axis` (+ `--kinematics ab|ac|bc`), `-o FILE`.
 
-### `optimize` — merge collinear / fit arcs
+### `optimize` — merge collinear moves
 ```sh
 dry optimize conformance/gcode/square.json
-# optimize: … 5 → 2 segments (−3); … volume 4.8000mm^3 (Δ0.00e0) …
+# optimize: … 5 → 5 segments (+0); … volume 4.8000mm^3 (Δ0.00e0) …
 ```
+A square has no collinear moves to merge, so it comes back unchanged.
 Add `--reorder-travel` to also reorder independent extrusion runs; `-o FILE` to write the optimized IR.
 
 ### `verify` — machine-safety contracts (exit 1 on errors)
@@ -288,7 +289,8 @@ dry rewrite-gcode examples/part.gcode -o normalized.gcode
 dry rewrite-gcode examples/part.gcode --optimize -o optimized.gcode
 ```
 Comments, temperature and other non-motion lines are kept in place; only motion is re-emitted. Add
-`--reorder-travel` to reorder extrusion runs (changes print order).
+`--reorder-travel` to reorder extrusion runs (changes print order). No mode fits arcs: that pass is
+[disabled](14-known-limitations.md#disabled-outputs).
 
 ### `explain` — an offline LLM-explanation bundle
 ```sh
@@ -387,7 +389,7 @@ dry upload examples/part.gcode --moonraker http://voron.local \
   --rewrite balanced --print
 ```
 
-The `--rewrite` mode works as in `rewrite-gcode --mode`: `safe` (collinear merge + arc fit), `balanced`
+The `--rewrite` mode works as in `rewrite-gcode --mode`: `safe` (collinear merge), `balanced`
 (+ adaptive junction/curvature speed), `max` (+ coasting, travel reorder, z-hop). Rewritten bytes are
 uploaded under the source filename.
 

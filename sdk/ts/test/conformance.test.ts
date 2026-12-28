@@ -107,6 +107,25 @@ test('optimizedIr() uses the shared optimizer pipeline', () => {
   assert.equal(opt.segments[0].kind, 'line');
 });
 
+// arc_fit checked vertices only, so a square became one full circle. It is out of every pipeline.
+test('no optimizer pipeline turns a square into an arc', () => {
+  const d = new Design()
+    .geometry(0.6, 0.2)
+    .extruder(true)
+    .point(0, 0, 0.2)
+    .point(20, 0, 0.2)
+    .point(20, 20, 0.2)
+    .point(0, 20, 0.2)
+    .point(0, 0, 0.2);
+  for (const ir of [
+    d.optimizedIr(),
+    d.balancedIr(),
+    d.balancedIr('generic', { max_acceleration_mm_s2: 3000 }),
+  ]) {
+    assert.deepEqual(ir.segments.map((s) => s.kind), Array(5).fill('line'));
+  }
+});
+
 // RESOLVE_PARAMS is the documented generic-printer default.
 test('generic params are exposed', () => {
   assert.deepEqual(RESOLVE_PARAMS, { print_speed: 1000, travel_speed: 8000, dia: 1.75 });

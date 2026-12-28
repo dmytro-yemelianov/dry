@@ -39,7 +39,7 @@ graph TD
         RES["Lowering Engine (resolve.rs)"]
         SCURVE["7-Phase Jerk-Limited S-Curve Profiler"]
         LOOK["5-Axis Synchronized Multi-Block Lookahead"]
-        OPT["L2 Optimizers (Arc Fit, Coasting, Z-Hop, Merge Collinear)"]
+        OPT["L2 Optimizers (Coasting, Z-Hop, Merge Collinear)"]
     end
 
     subgraph S5["5. L2 Toolpath IR & Mathematical Assurance"]
@@ -54,7 +54,7 @@ graph TD
         EM1["FFF 3-Axis (Marlin, Klipper, RepRapFirmware)"]
         EM2["CNC Subtractive 3/5-Axis (RS-274 / LinuxCNC / Fanuc)"]
         EM3["Laser & Plasma Cutters (GRBL / Waterjet)"]
-        EM4["Cooperative Robotics (KUKA KRL & ABB RAPID MultiMove)"]
+        EM4["Cooperative Robotics (KUKA KRL; ABB RAPID disabled)"]
         EM5["STEP-NC AP238 Intent XML Export"]
     end
 
@@ -97,7 +97,7 @@ The compilation pipeline strictly enforces four formal representation levels:
 | **$L_0$** | High-level feature generation (solids, lattices, pockets, meshes). | Deterministic, bounded memory, coordinate-frame safe, zero NaN propagation. | `generate/` (`brep.rs`, `tpms.rs`, `drape.rs`, `pocket.rs`, `lathe.rs`) |
 | **$L_1$** | Linear, arc, spline, and channel operations with explicit state. | Non-modal, last-write-wins orientation, strict unit typing. | `resolve/`, `channel.rs`, `frame.rs` |
 | **$L_2$** | Resolved absolute Cartesian toolpath with physical quantities. | Bitwise determinism, verified kinematic continuity, DRY0/DRY1 binary round-trip. | `ir/`, `optimize/` (`lookahead.rs`, `scurve.rs`), `units.rs` |
-| **$L_3$** | Controller-specific machine code and post-processed programs. | Formally validated G-code, KRL, RAPID, RS-274, and STEP-NC XML. | `emit/` (`gcode/`, `krl.rs`, `rapid.rs`, `step_nc.rs`) |
+| **$L_3$** | Controller-specific machine code and post-processed programs. | Formally validated G-code, KRL, RS-274, and STEP-NC XML. | `emit/` (`gcode/`, `krl.rs`, `rapid.rs`, `step_nc.rs`) |
 
 ---
 
@@ -179,7 +179,7 @@ for anomaly in anomalies {
 
 ### Instruction 4: Dual-Arm Cooperative Robotics Workcell Synchronization
 
-To verify link clearances and emit synchronized KUKA KRL or ABB RAPID programs:
+To verify link clearances and emit KUKA KRL or ABB RAPID synchronization barriers (RAPID program output itself is [disabled](14-known-limitations.md#disabled-outputs)):
 
 ```rust
 use dry_core::multi_robot::{

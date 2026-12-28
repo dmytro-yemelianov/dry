@@ -2,14 +2,14 @@
 
 # `dry optimize`
 
-Optimise a Dry IR file (merge collinear, fit arcs) and report the before/after
+Optimise a Dry IR file (merge collinear moves) and report the before/after
 
 <LiveExample src="optimize" :outputs='["ir"]' />
 
 ## Help
 
 ```text
-Optimise a Dry IR file (merge collinear, fit arcs) and report the before/after
+Optimise a Dry IR file (merge collinear moves) and report the before/after
 
 Usage: dry optimize [OPTIONS] <FILE>
 

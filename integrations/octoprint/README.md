@@ -1,21 +1,20 @@
 # Dry Safety Verifier — OctoPrint Plugin
 
-Automated pre-flight verification and safety contracts auditing plugin for **OctoPrint**.
+> **Disabled.** The dry Python package has no G-code verifier yet, so every uploaded `.gcode` file is
+> logged as not verified. To check a file, run `dry review-gcode <file>`.
+>
+> **This plugin does not block prints**, whatever the result. It has no web UI tab.
 
 ---
 
-## 1. Features
+## 1. Behavior
 
-- **Automated Verification on Upload**: Intercepts `FileAdded` event in OctoPrint and executes Dry's in-process G-code safety verification.
-- **Fail-Safe Print Interlock**: Warns and flags files containing structural faults, excessive volumetric flow, and cold extrusion risks.
-- **OctoPrint Web UI Tab**: Adds a dedicated **Dry Safety** tab with findings details and machine limit checks.
+On a `FileAdded` event the plugin logs the outcome to `octoprint.log`, at error level unless a
+verifier ran and found no errors. Settings: `auto_verify_on_upload`, `max_flow_mm3_s`.
 
 ---
 
 ## 2. Installation
 
-In your OctoPrint virtual environment:
-```bash
-pip install -e /path/to/dry/integrations/octoprint/
-```
-Restart OctoPrint server.
+No Python packaging is provided. Copy this folder into OctoPrint's `plugins` directory (for example
+`~/.octoprint/plugins/dry_verifier/`) and restart OctoPrint.

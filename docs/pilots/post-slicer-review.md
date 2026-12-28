@@ -45,7 +45,7 @@ so you can map a flow/speed spike back to the exact g-code lines. Pipe to a file
 
 ```sh
 dry rewrite-gcode examples/part.gcode -o normalized.gcode          # re-emit motion, keep everything else
-dry rewrite-gcode examples/part.gcode --optimize -o optimized.gcode # also merge collinear / fit arcs
+dry rewrite-gcode examples/part.gcode --optimize -o optimized.gcode # also merge collinear moves
 ```
 
 Non-motion lines (comments, `M104`, `M140`, `G28`, …) are preserved **in place**; only motion is

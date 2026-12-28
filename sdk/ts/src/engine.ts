@@ -212,6 +212,7 @@ export type FirmwareFlavor =
   | 'heidenhain'
   | 'tnc'
   | 'haas'
+  /** Disabled: ABB RAPID emit always throws (its speeds were 60 times too fast). `krl` is separate. */
   | 'rapid'
   | 'irbcam'
   | 'irbcam-csv'

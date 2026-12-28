@@ -81,7 +81,8 @@ The binary does not meter that cap or phone home.
 | Authoring: generate → verify → emit (Python/TS) | Supported | [`pilots/authoring.md`](pilots/authoring.md) |
 | Post-slicer: review → trace → rewrite (CLI) | Supported | [`pilots/post-slicer-review.md`](pilots/post-slicer-review.md) |
 | SDK integration: reproduce a vector | Supported | [`pilots/sdk-integration.md`](pilots/sdk-integration.md) |
-| Optimize (merge collinear / arc-fit / travel-reorder) | Supported | [`15-cli-cookbook.md`](15-cli-cookbook.md) |
+| Optimize (merge collinear / travel-reorder) | Supported | [`15-cli-cookbook.md`](15-cli-cookbook.md) |
+| Arc fitting; ABB RAPID emit | Disabled (unsafe output) | [`14-known-limitations.md`](14-known-limitations.md#disabled-outputs) |
 | G-code forensics: slicer detection, feature attribution, layer/estimate | Experimental (first cut) | [`15-cli-cookbook.md`](15-cli-cookbook.md) |
 | Forensics: infill angle/spacing, extrusion-multiplier recovery, resonance | Out of scope (planned) | — |
 

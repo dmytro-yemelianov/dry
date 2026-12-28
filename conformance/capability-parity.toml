@@ -58,9 +58,11 @@ python = { path = "py/src/lib.rs", symbol = "analyze_machining_physics_json", st
 wasm = { path = "crates/wasm/src/lib.rs", symbol = "analyze_machining_physics_wasm", status = "reachable" }
 ts = { path = "sdk/ts/src/engine.ts", symbol = "export function analyzeMachiningPhysics", status = "reachable" }
 
+# ABB RAPID is not in this row: its output is disabled on every surface. `FirmwareFlavor::named` still
+# resolves the name, and `emit_stream_to_writer` refuses it (`crates/core/tests/disabled_outputs.rs`).
 [[capability]]
 id = "industrial-flavors"
-title = "Siemens / Haas / Heidenhain / ABB RAPID emit (P8.1)"
+title = "Siemens / Haas / Heidenhain emit (P8.1)"
 core = { path = "crates/core/src/emit/gcode.rs", symbol = "pub fn named", status = "reachable" }
 cli = { path = "crates/cli/src/main.rs", symbol = "EmitOutputFormat::Siemens", status = "reachable" }
 python = { path = "py/src/lib.rs", symbol = "FirmwareFlavor::named", status = "reachable" }

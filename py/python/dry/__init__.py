@@ -315,8 +315,10 @@ class Design:
 
         `flavor` selects the target dialect: ``marlin`` (default), ``klipper``, ``duet``, ``rs274``
         (aka ``linuxcnc``), ``grbl`` (aka ``laser``), ``krl``, ``siemens`` (aka ``sinumerik``),
-        ``heidenhain`` (aka ``tnc``), ``haas``, ``rapid``. An unknown name raises ``ValueError``; it
+        ``heidenhain`` (aka ``tnc``), ``haas``. An unknown name raises ``ValueError``; it
         used to fall through to Marlin, so asking for a mill quietly emitted FFF g-code.
+        ``rapid`` (ABB RAPID) is disabled and always raises ``ValueError``: its speeds were 60 times
+        too fast. ``krl`` is a separate emitter.
 
         `cnc_frame` supplies the machine preamble for the CNC dialects —
         ``{"wcs": 54, "tool": 3, "spindle_rpm": 8000, "coolant": true}``. Without it those flavors

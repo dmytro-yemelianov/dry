@@ -35,7 +35,7 @@ Commands:
   explain             Assemble an offline LLM-explanation bundle (trace + forensics + verify + a curated prompt)
   compare             Diff two analysed g-code files: settings, time/flow, and safety findings (A → B)
   rewrite-gcode       Re-emit imported motion while preserving non-motion source G-code lines in place
-  optimize            Optimise a Dry IR file (merge collinear, fit arcs) and report the before/after
+  optimize            Optimise a Dry IR file (merge collinear moves) and report the before/after
   upload              Verify a g-code file and upload it to a Moonraker host (accept/warn/reject gate)
   verify              Check a Dry IR file against machine-safety contracts; exits 1 if any errors are found. Flags: `--bounds`, `--max-flow`, `--speed-range`, `--monotonic-z`, `--min-temp`, `--max-retraction-distance`, `--max-retraction-speed`, `--max-travel-without-retract`, `--first-layer-height-range`, `--first-layer-speed-range`, `--max-accel`, `--junction-velocity`, `--json`
   check               Check a toolpath against machine capabilities for physical limits and boundaries
@@ -73,7 +73,7 @@ Options:
 | [`explain`](/reference/generated/cli/explain) | [Verify](/guide/verify) | Assemble an offline LLM-explanation bundle (trace + forensics + verify + a curated prompt) |
 | [`compare`](/reference/generated/cli/compare) | [Verify](/guide/verify) | Diff two analysed g-code files: settings, time/flow, and safety findings (A → B) |
 | [`rewrite-gcode`](/reference/generated/cli/rewrite-gcode) | [Optimize](/guide/optimize) | Re-emit imported motion while preserving non-motion source G-code lines in place |
-| [`optimize`](/reference/generated/cli/optimize) | [Optimize](/guide/optimize) | Optimise a Dry IR file (merge collinear, fit arcs) and report the before/after |
+| [`optimize`](/reference/generated/cli/optimize) | [Optimize](/guide/optimize) | Optimise a Dry IR file (merge collinear moves) and report the before/after |
 | [`upload`](/reference/generated/cli/upload) | [Verify](/guide/verify) | Verify a g-code file and upload it to a Moonraker host (accept/warn/reject gate) |
 | [`verify`](/reference/generated/cli/verify) | [Verify](/guide/verify) | Check a Dry IR file against machine-safety contracts; exits 1 if any errors are found. Flags: `--bounds`, `--max-flow`, `--speed-range`, `--monotonic-z`, `--min-temp`, `--max-retraction-distance`, `--max-retraction-speed`, `--max-travel-without-retract`, `--first-layer-height-range`, `--first-layer-speed-range`, `--max-accel`, `--junction-velocity`, `--json` |
 | [`check`](/reference/generated/cli/check) |  | Check a toolpath against machine capabilities for physical limits and boundaries |

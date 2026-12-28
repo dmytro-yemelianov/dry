@@ -137,8 +137,7 @@ evaluate parametric coordinate expressions.
 
 The demo also surfaces two L2 passes live:
 
-- **Optimize** — runs the standard L2 optimisation pipeline (`merge_collinear` → `arc_fit` →
-  `travel_reorder`) and shows the raw vs optimized segment count
+- **Optimize** — runs the standard L2 optimisation pipeline (`merge_collinear`) and shows the raw vs optimized segment count
   (e.g. `segments: 42 → 30 (−12)`). The *Comb* design authors its straight runs as several
   collinear hops, so the reduction is visible.
 - **Verify** — runs the machine-safety contracts and groups repeated findings by rule/message pattern

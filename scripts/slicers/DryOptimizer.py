@@ -10,36 +10,28 @@ class DryOptimizer(Script):
 
     def getSettingDataString(self):
         return """{
-            "name": "Dry Machina Optimizer (ArcWelder & Collinear)",
+            "name": "Dry Machina Optimizer (placeholder, changes nothing)",
             "key": "DryOptimizer",
             "metadata": {},
             "version": 2,
             "settings": {
                 "mode": {
                     "label": "Optimization Level",
-                    "description": "Safe = Collinear + Arcs; Balanced = + Adaptive Speed; Max = + Coasting",
+                    "description": "Not implemented: this script does not change the G-code. Use dry rewrite-gcode.",
                     "type": "enum",
                     "options": {
-                        "safe": "Safe (Collinear Merge + Arc Fit)",
+                        "safe": "Safe (Collinear Merge)",
                         "balanced": "Balanced (+ Adaptive Speed)",
                         "max": "Max (+ Coasting & Travel Reorder)"
                     },
                     "default_value": "balanced"
-                },
-                "arc_tolerance": {
-                    "label": "Arc Fit Tolerance (mm)",
-                    "description": "Max deviation tolerance for G2/G3 bi-arc compression",
-                    "type": "float",
-                    "default_value": 0.05,
-                    "minimum_value": 0.005,
-                    "maximum_value": 0.5
                 }
             }
         }"""
 
     def execute(self, data):
-        # In actual Cura execution, invokes dry CLI or applies in-memory passes
+        # Placeholder: no dry pass runs here, so the header must not claim one did.
         mode = self.getSettingValueByKey("mode")
-        header = f"; [Dry Machina Cura Plugin] Optimized with mode={mode}\n"
+        header = f"; [Dry Machina Cura Plugin] NOT optimized (mode={mode} requested; plugin is a placeholder)\n"
         data[0] = header + data[0]
         return data

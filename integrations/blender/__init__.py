@@ -174,7 +174,7 @@ if IN_BLENDER:
             box.operator("dry.generate_tpms", icon="PLAY")
 
             box_cam = layout.box()
-            box_cam.label(text="Multi-Axis CAM Verification", icon="CHECKMARK")
+            box_cam.label(text="Multi-Axis CAM (no verification)", icon="INFO")
             box_cam.prop(settings, "show_orientations")
             box_cam.label(text="Deterministic Rust Engine v0.7.0")
 

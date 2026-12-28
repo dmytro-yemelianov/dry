@@ -1332,7 +1332,7 @@ export function createViewer(cfg) {
     const gcode = measure(profile, 'resolveGcodeMs', () => wasm.resolve_gcode(opsJson, paramsJson, relativeE, false, false, 'ab'));
     const m = measure(profile, 'resolveMetricsMs', () => JSON.parse(wasm.resolve_metrics(opsJson, paramsJson)));
     const ir = measure(profile, 'resolveIrMs', () => JSON.parse(wasm.resolve_ir(opsJson, paramsJson)));
-    // Optimize mode: 'safe' = standard pipeline (arc-fit + merge), 'balanced' = kinematics-aware
+    // Optimize mode: 'safe' = standard pipeline (collinear merge; arc fitting is disabled), 'balanced' = kinematics-aware
     // re-speed (resolve_balanced_ir, fed by the machine motion limits). Pages without the selector
     // (e.g. blocks.html) fall back to 'safe', matching the previous behaviour.
     const optimizeMode = cfg.getOptimizeMode ? cfg.getOptimizeMode() : 'safe';

@@ -146,9 +146,13 @@ differ only in the IR→IR pipeline they run:
 
 | mode | pipeline | what it does |
 | --- | --- | --- |
-| `safe` | `merge_collinear` → `arc_fit` | geometry canonicalisation only (no metric or order change beyond arc fitting) |
+| `safe` | `merge_collinear` | geometry canonicalisation only (no metric or order change) |
 | `balanced` | `safe` + `adaptive_speed` | also shapes feedrate at sharp junctions / tight arcs; no reordering. Consumes the profile's `machine.kinematics` (§1) when present — its max acceleration sets the arc centripetal limit and its max junction velocity caps the per-junction feedrate; absent, it uses the built-in 500 mm/s² default with no junction cap |
 | `max` | `balanced` + `coasting` + `travel_reorder` + `z_hop` | the full order-changing pipeline: trims ooze, reorders independent extrusion runs to cut travel, and lifts the nozzle on travels |
+
+**Arc fitting is disabled in every mode.** The `arc_fit` pass checked only the vertices of a run against
+the fitted circle, not how far each chord lies from the arc, so four sides of a square became one full
+circle, and the gate accepted it. Arcs already in the source are kept as arcs.
 
 The rewrite is applied **per source motion span** and is *gated* against the verifier (§2): a span's
 rewrite is accepted only when it introduces **no new error rule** relative to the same span's input under
@@ -162,8 +166,8 @@ move would violate a `monotonic_z` contract (a new `monotonic-z` error). Contrac
 only the always-on structural invariants (`finite`, `bead`, `arc-radius`, `orientation-not-unit`) can
 reject a span, so a stderr warning is printed. `travel-extrudes` left that list when it became a warning
 (§2), which costs the gate nothing: no pipeline pass can turn a clean segment into a depositing travel
-(`z_hop` inserts travels at `volume = 0`, `merge_collinear` and `arc_fit` only combine segments that agree
-on the flag), and on imported G-code the rule already fires *before* the rewrite, so it was never a *new*
+(`z_hop` inserts travels at `volume = 0`, `merge_collinear` only combines segments that agree on
+the flag), and on imported G-code the rule already fires *before* the rewrite, so it was never a *new*
 rule there either. The legacy ungated `--optimize` / `--optimize --reorder-travel` flags are unchanged and
 run the geometry / aggressive pipelines without the gate.
 

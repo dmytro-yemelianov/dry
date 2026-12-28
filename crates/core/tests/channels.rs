@@ -352,7 +352,10 @@ fn optimize_pipeline_preserves_a_commanded_beam_off() {
 
 /// The same hazard through `arc_fit`: a same-state run is what becomes one arc, and an arc carries a
 /// single power. A run that spans a power change must break into two runs, or the change is gone.
+///
+/// Calls the deprecated pass directly: it is disabled in every pipeline, and this keeps it covered.
 #[test]
+#[allow(deprecated)]
 fn arc_fit_does_not_swallow_a_power_change() {
     let tp = resolve(
         &design(
@@ -371,7 +374,7 @@ fn arc_fit_does_not_swallow_a_power_change() {
     );
     assert_eq!(tp.segments.len(), 7, "one positioning move plus six chords");
 
-    let optimized = dry_core::optimize_pipeline(&tp);
+    let optimized = dry_core::arc_fit(&tp);
     let powers: Vec<Option<f64>> = optimized.segments.iter().map(|s| s.power).collect();
     assert!(
         powers.contains(&Some(0.0)),

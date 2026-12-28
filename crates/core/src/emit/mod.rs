@@ -52,6 +52,7 @@ pub use self::otp::{
 };
 pub use self::plasma::{emit_plasma_waterjet, CuttingParams, LeadInType};
 pub use self::rapid::emit_rapid_to_writer;
+pub(crate) use self::rapid::RAPID_DISABLED;
 pub use self::template::{render_template, GcodeTemplate, TemplateContext};
 // `verify` resolves rotary angles through the same state the emitter threads, so a rotary limit
 // is judged against the program that will actually be written. Crate-internal: it is emitter
