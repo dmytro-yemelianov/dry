@@ -30,6 +30,10 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
 - **The Cura script and `dry_postprocess.sh` no longer claim to optimize.** The Cura script only
   ever added a header; the shell hook added one or failed. The shell hook now refuses and leaves the
   file untouched, and the Studio slicer wizard no longer offers a command that cannot run.
+- **Dependencies with known advisories are updated in every build root.** This includes
+  `ed25519-dalek` 2 to 3 (licence verification), `zip` 0.6 to 9.0.5 (tests only), rustls, quinn,
+  serde_json, vite, undici and ws. `cargo audit` reports no vulnerabilities in any lockfile, and the
+  npm audit gates pass.
 
 ## [0.12.0] - 2026-09-09
 

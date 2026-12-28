@@ -165,7 +165,7 @@ mod tests {
     use ed25519_dalek::{Signer, SigningKey};
 
     fn keypair() -> (SigningKey, [u8; 32]) {
-        let sk = SigningKey::generate(&mut rand::rngs::OsRng);
+        let sk = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let vk = sk.verifying_key().to_bytes();
         (sk, vk)
     }
@@ -305,5 +305,50 @@ mod tests {
         assert_eq!(Tier::Team.rate_limit_per_minute(), 300);
         assert_eq!(Tier::Pilot.rate_limit_per_minute(), 1200);
         assert_eq!(Tier::Solo.to_string(), "solo");
+        assert_eq!(Tier::Team.to_string(), "team");
+        assert_eq!(Tier::Pilot.to_string(), "pilot");
+    }
+
+    /// `verify_strict` must keep rejecting small-order keys. With the identity point as the key,
+    /// R = identity and S = 0 satisfy the plain verification equation for every message.
+    #[test]
+    fn small_order_key_cannot_validate_a_forged_token() {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        let mut forged_sig = [0u8; 64];
+        forged_sig[0] = 1;
+        let token = format!(
+            "{TOKEN_PREFIX}.{}.{}",
+            URL_SAFE_NO_PAD.encode(payload_json(NOW + 1000, "k1")),
+            URL_SAFE_NO_PAD.encode(forged_sig)
+        );
+        assert_eq!(
+            verify_token(&token, &[("k1", identity)], NOW).unwrap_err(),
+            LicenseError::BadSignature
+        );
+    }
+
+    #[test]
+    fn rejection_messages_name_the_reason() {
+        let (sk, vk) = keypair();
+        let (_, other_vk) = keypair();
+        let tok = make_token(&sk, &payload_json(NOW + 1000, "k1"));
+
+        let malformed = verify_token("OTHER-V1.a.b", &[("k1", vk)], NOW).unwrap_err();
+        assert_eq!(
+            malformed.to_string(),
+            "malformed license token: unknown prefix 'OTHER-V1'"
+        );
+        let unknown = verify_token(&tok, &[("k2", vk)], NOW).unwrap_err();
+        assert_eq!(
+            unknown.to_string(),
+            "license signed with unknown key id 'k1' (upgrade dry?)"
+        );
+        let bad = verify_token(&tok, &[("k1", other_vk)], NOW).unwrap_err();
+        assert_eq!(bad.to_string(), "license signature verification failed");
+        let revoked =
+            verify_token_with_revocation(&tok, &[("k1", vk)], NOW, &["01TEST"]).unwrap_err();
+        assert_eq!(revoked.to_string(), "license ID '01TEST' has been revoked");
     }
 }
