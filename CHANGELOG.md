@@ -9,6 +9,19 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-28
+
+This release changes what several commands output. Earlier versions could turn imported cuts into rapids
+and drop moves after homing, so rewrite and re-check any G-code produced by v0.12.0 or earlier.
+
+**Before upgrading:**
+- `dry emit --format robot-rapid` and profiles with `firmware.flavor` set to `rapid` now fail with an error.
+- Dry IR written by this version can contain the optional `at_feed` field. A reader that ignores it can
+  output a commanded feed move as a rapid.
+- The Python safety hooks no longer mark a file as passed when they could not check it.
+- For CNC programs use `rewrite-gcode --mode safe`. `--mode max` still lifts cuts above their programmed
+  depth (#382).
+
 ### Security
 - **Imported `G1`/`G2`/`G3` moves are no longer output as rapids.** A move without an `E` word was
   written as `G0`, so every cut of a milling program became a rapid in `emit` and `rewrite-gcode`, for
@@ -91,6 +104,9 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
   toolpath per rewrite span instead of one per motion span.
 
 ### Changed
+- **Merging to `main` no longer deploys `services/cloud` to staging.** The hosted beta is paused until
+  the core re-verification milestone is done, so `deploy-verify` deploys only for a manual run or a
+  version tag. The policy check fails if the old condition returns (#380).
 - `rewrite-gcode` copies motion lines it cannot state exactly, such as a relative move at the start of a
   file, and reports how many. The savings `dry explain` predicts are computed over the same spans.
 - Plasma, laser and `reverse` refuse a marked move, because neither a traverse nor a cut is known to be
@@ -138,9 +154,6 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
 ## [0.11.0] - 2026-09-06
 
 ### Changed
-- **Merging to `main` no longer deploys `services/cloud` to staging.** The hosted beta is paused until
-  the core re-verification milestone is done, so `deploy-verify` deploys only for a manual run or a
-  version tag. The policy check fails if the old condition returns (#380).
 - **Hosted verification now has one product topology.** `services/cloud` is the sole public,
   asynchronous ingress and dispatches persisted jobs to the private native
   `containers/verify-runner`. The duplicate synchronous `deploy/cloudflare` proxy is retired;

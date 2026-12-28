@@ -269,7 +269,7 @@ dependencies = [
 
 [[package]]
 name = "dry-core"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "libm",
  "miniz_oxide",
@@ -280,7 +280,7 @@ dependencies = [
 
 [[package]]
 name = "dry-license"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "base64",
  "ed25519-dalek",
@@ -290,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "dry-verify-runner"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "axum",
  "dry-core",
