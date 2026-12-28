@@ -18,7 +18,13 @@ fn rewrite(source: &str) -> String {
         .rewrite_spans()
         .into_iter()
         .map(|span| {
-            apply_gated(&span.toolpath, &Contracts::default(), OptimizeMode::Safe, None).toolpath
+            apply_gated(
+                &span.toolpath,
+                &Contracts::default(),
+                OptimizeMode::Safe,
+                None,
+            )
+            .toolpath
         })
         .collect();
     let params = EmitParams {
