@@ -79,14 +79,14 @@ reports how many motion lines it kept.
 
 - **Copied, not rewritten:** a move with any other word on its line (`M8`, `S`, rotary words, `G90 X10`),
   every line of a canned cycle, arcs outside `G17` or with absolute centres (`G90.1`), all motion under
-  `G93`/`G95` or `G70`/`G71`, dwells, `G0` with an `E` word, relative moves and arcs from an unknown
+  `G93`/`G95` or `G70`/`G71`, dwells, `G0` with an `E` word, relative moves, arcs and beads from an unknown
   position, motion under cutter compensation (`G41`/`G42`), and all motion after a `G` code that is not on
   Dry's list.
 - **Subprograms and jumps are not followed.** After `M96`-`M99`, `M198`, `M47` or a Siemens `L` call, and at
-  every `N` or `O` label of a file that has one, position, units, distance mode, extruder mode and plane
-  are unknown until the file states them again. Labelled lines in such a file are copied, because a jump
-  may name them. Import reads the file from top to bottom, so its IR holds a subprogram once, where it is
-  written, however often it is called.
+  every `N` or `O` label of a file that has one, position, units, distance mode, extruder mode, plane and
+  the active motion command are unknown until the file states them again. Labelled lines in such a file
+  are copied, because a jump may name them. Import reads the file from top to bottom, so its IR holds a
+  subprogram once, where it is written, however often it is called.
 - **Fanuc lathe dialects are not supported.** With G-code system A, `G90`, `G92` and `G94` are cutting
   cycles and `X` is a diameter. Dry reads them as modes and an origin reset. Do not rewrite such files.
 - **A copied line makes unknown what it may change.** `G28` (with or without axes), `G30`, `G53`-`G59`,
@@ -105,9 +105,9 @@ reports how many motion lines it kept.
   mill is every cut, and the safety gate accepts the result. `--optimize --reorder-travel` changes such
   moves too. Use `safe` for CNC programs.
 - **`--mode max` and `--optimize --reorder-travel` drop retractions.** Coasting removes the extrusion from
-  the end of a run, and a retraction there (`G1 E-0.8`) has no length and goes with it. The `G1 E0.8` that
-  follows stays, so the nozzle oozes on the travel and over-extrudes after it. Do not use either on files
-  that retract with `E` words.
+  the end of a run. A retraction there (`G1 E-0.8`), or any other extrusion in place, has no length and
+  goes with it. The `G1 E0.8` that follows stays, so the nozzle oozes on the travel and over-extrudes
+  after it. Do not use either on files that retract with `E` words.
 - **Merging spreads filament evenly.** Two collinear moves with different amounts of `E` per millimetre
   become one move with the same total, in every mode.
 - **A `T` word on a heater, fan or flow command is read as a tool change.** After `M104 S200 T1` the IR names

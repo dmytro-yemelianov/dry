@@ -1110,18 +1110,13 @@ fn same_print_on(
         let written = &after[from_got..got.events];
         (from, from_got) = (want.events, got.events);
 
-        // Coasting stops the flow over the last 0.3 mm of a run, or half of a shorter one. Merging
-        // spreads the filament of collinear moves evenly, so that length may hold up to the run's densest.
+        // Coasting stops the flow over the last 0.3 mm of a run, or half of a shorter one. Any move may
+        // be the last of its run.
         let (mut total, mut coasted) = (0.0, 0.0);
-        for run in source.split(|event| event.extruded == 0.0) {
-            let length = |event: &Event| distance(event.from, event.to);
-            let stopped = (0.5 * run.iter().map(length).sum::<f64>()).min(0.3);
-            let densest = run
-                .iter()
-                .map(|e| e.extruded / length(e))
-                .fold(0.0, f64::max);
-            total += run.iter().map(|e| e.extruded).sum::<f64>();
-            coasted += stopped * densest;
+        for event in source {
+            let share = (0.3 / distance(event.from, event.to)).min(0.5);
+            total += event.extruded;
+            coasted += event.extruded * share;
         }
         let extruded: f64 = written.iter().map(|event| event.extruded).sum();
         let slack = 1e-5 * (1 + written.len()) as f64;
@@ -1239,6 +1234,14 @@ fn a_higher_layer_is_not_printed_before_a_lower_one() {
     );
 }
 
+/// The point 0.3 mm before the end of a bead is not known when its start is not.
+#[test]
+fn a_bead_from_an_unknown_start_is_not_split() {
+    assert_same_print(
+        "M83\nG1 X10 Y10 Z1 F6000\nG92 X5 ; origin\nG28 ; home\nG1 X54 Y45 E1\nG0 X12 Y38\nG1 X42 Y9 E1\n",
+    );
+}
+
 #[test]
 fn a_replacement_that_ends_elsewhere_is_refused() {
     let source = "M83\nG1 X0 Y0 Z1 F600\nG1 X10 E1\nM106 S9\nG1 Y10 E1\n";
@@ -1261,8 +1264,8 @@ fn a_replacement_that_ends_elsewhere_is_refused() {
     refuses(&|span| span.segments.truncate(1));
 }
 
-/// Printer programs through `max`: islands on one or two layers with copied lines in between. They hold
-/// no retractions, because `coasting` drops the one at the end of a run (`docs/14`).
+/// Printer programs through `max`: islands on several layers with copied lines in between. No bead stays
+/// in place and nothing retracts, because `coasting` drops such extrusion at the end of a run (`docs/14`).
 #[test]
 fn generated_prints_survive_every_mode() {
     let mut seed = 0x2545_f491_4f6c_dd1d_u64;
@@ -1272,6 +1275,12 @@ fn generated_prints_survive_every_mode() {
         seed ^= seed << 17;
         (seed >> 11) % n
     };
+    let mut x = 0;
+    // Never the point the machine is at.
+    let mut point = |below: &mut dyn FnMut(u64) -> u64| {
+        x = (x + 1 + below(58)) % 60;
+        format!("X{x} Y{}", below(60))
+    };
     let (mut deposits, mut reordered) = (0, 0);
     for case in 0..600 {
         let absolute = case % 2 == 0;
@@ -1279,7 +1288,7 @@ fn generated_prints_survive_every_mode() {
         let mut z = 1;
         let mut program = vec![if absolute { "M82" } else { "M83" }.to_string()];
         if below(4) > 0 {
-            program.push(format!("G1 X{} Y{} Z1 F6000", below(60), below(60)));
+            program.push(format!("G1 {} Z1 F6000", point(&mut below)));
         }
         for number in 0..6 + below(20) {
             let feed = ["", " F1200", " F6000"][below(3) as usize];
@@ -1291,7 +1300,7 @@ fn generated_prints_survive_every_mode() {
                         } else {
                             1 + below(3)
                         };
-                        program.push(format!("G1 X{} Y{} E{e}{feed}", below(60), below(60)));
+                        program.push(format!("G1 {} E{e}{feed}", point(&mut below)));
                     }
                 }
                 3..=8 => {
@@ -1302,13 +1311,9 @@ fn generated_prints_survive_every_mode() {
                     } else {
                         String::new()
                     };
-                    program.push(format!(
-                        "{command} X{} Y{}{rise}{feed}",
-                        below(60),
-                        below(60)
-                    ));
+                    program.push(format!("{command} {}{rise}{feed}", point(&mut below)));
                     e = if absolute { e + 1 } else { 1 };
-                    program.push(format!("G1 X{} Y{} E{e}", below(60), below(60)));
+                    program.push(format!("G1 {} E{e}", point(&mut below)));
                 }
                 9 => program.push(format!("M106 S{} ; {number}", below(255))),
                 10 if absolute => {
@@ -1341,7 +1346,8 @@ fn jump_targets_and_subprograms_are_copied() {
     for source in [
         "G21 G90 G17 G94\nG0 X0 Y0 Z5\nM97 P100\nM30\nN100 G1 X5 F100\nM99\n",
         "G90\nG0 X0 Y0 Z5\nG91\nM98 P100\nM98 P100\nG90\nG0 Z5\nM30\nO100\nG1 X5 F100\nM99\n",
-        // the subprogram leaves its own modes behind
+        // the subprogram leaves its own modes behind, and its motion command
+        "G21 G90\nG0 X0 Y0 Z5\nG1 X1 F100\nM98 P7\nG21 G90\nX0 Z1\nM30\nO7\nG0 Y5\nM99\n",
         "G21 G90\nG0 X0 Y0 Z5\nM98 P100\nG1 X5 F100\nG1 X6\nM30\nO100\nG91\nG20\nM99\n",
         "G21 G90\nG0 X0 Y0 Z5\nG93\nM98 P100\nM30\nO100\nG21 G90 G17\nG1 X5 F4\nG1 X6 F4\nM99\n",
     ] {
@@ -1405,8 +1411,14 @@ fn words_of_printer_commands_and_messages_are_not_motion_or_modes() {
 
 #[test]
 fn motion_under_cutter_compensation_is_copied() {
-    let source = "G21 G90\nG0 X0 Y0 Z5\nG41 D1\nG1 X5 F100\nG1 X6 Y6\nG40\nG0 X0 Y0 Z5\nG0 X1\n";
-    assert_survives(source);
+    for source in [
+        "G21 G90\nG0 X0 Y0 Z5\nG41 D1\nG1 X5 F100\nG1 X6 Y6\nG40\nG0 X0 Y0 Z5\nG0 X1\n",
+        // `G41` with an axis word moves under the command before it
+        "G20 G90\nG0 X0 Y0 Z5 F900\nG0 X1\nG41 D1 X5\nG1 X6 F9\n",
+        "G20 G90\nG0 X0 Y0 F900\nG3 X6 Y0 I3 J0\nG41 D1 X5\n",
+    ] {
+        assert_survives(source);
+    }
 }
 
 #[test]

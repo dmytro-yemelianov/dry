@@ -69,6 +69,8 @@ struct Assumed {
     distance: bool,
     /// `M82`/`M83` as last stated in the file.
     extrusion: bool,
+    /// The active motion command, which a line of bare axis words continues.
+    motion: bool,
     /// `G17`.
     plane: bool,
     /// `G94`: `F` is a distance per minute.
@@ -88,6 +90,7 @@ impl Assumed {
         units: true,
         distance: true,
         extrusion: true,
+        motion: true,
         plane: true,
         feed: true,
         centres: true,
@@ -110,16 +113,13 @@ impl Assumed {
                 911 => self.centres = true,
                 901 => self.centres = false,
                 900 | 910 => self.distance = true,
+                0 | 10 | 20 | 30 => self.motion = true,
                 400 => self.path = true,
                 410 | 411 | 420 | 421 => self.path = false,
                 code if replaces_motion(code) || is_modal_setting(code) => {}
                 // Motion, homing, offsets, tool length, spindle modes, and the levelling and
                 // calibration commands of printer firmware.
-                0
-                | 10
-                | 20
-                | 30
-                | 40
+                40
                 | 100
                 | 110
                 | 280..=309
@@ -153,8 +153,8 @@ struct ControlFlow {
     jumps: bool,
     /// The program may start again from its own end.
     loops: bool,
-    /// The modes at such a place. Units, distance mode, extruder mode and plane are unknown until the
-    /// file states them. The rarer ones are unknown if the file changes them anywhere.
+    /// The modes at such a place. Units, distance mode, extruder mode, motion command and plane are
+    /// unknown until the file states them. The rarer ones are unknown if the file changes them anywhere.
     entered: Assumed,
 }
 
@@ -182,6 +182,7 @@ impl ControlFlow {
         flow.entered.units = false;
         flow.entered.distance = false;
         flow.entered.extrusion = false;
+        flow.entered.motion = false;
         flow.entered.plane = false;
         flow
     }
@@ -565,8 +566,10 @@ impl SourceContext {
             continues_motion: !owned
                 && !states_motion
                 && states_any(line, &['X', 'Y', 'Z', 'E', 'I', 'J', 'K'])
-                && g_codes().all(|code| {
-                    is_modal_setting(code) || matches!(code, 430 | 431 | 490 | 530..=593)
+                // Dwells, cycles, homing, offsets and origins have axis words of their own.
+                && !g_codes().any(|code| {
+                    replaces_motion(code)
+                        || matches!(code, 40 | 100 | 280 | 300 | 520 | 920..=923)
                 }),
             ..LineTraits::default()
         };
@@ -583,6 +586,7 @@ impl SourceContext {
                     && assumed.feed
                     && assumed.coordinates
                     && assumed.distance
+                    && assumed.motion
                     && assumed.path
                     && (assumed.extrusion || !states_e)
                     // The label has to stay.
@@ -596,7 +600,9 @@ impl SourceContext {
             _ => None,
         };
         if let Some(arc) = plain {
-            let from_unknown = (0..3).any(|axis| relative && axis_words[axis] && !known.pos[axis]);
+            // A bead has a length and points along it to split at, which an unknown start does not give.
+            let from_unknown =
+                (relative || states_e) && (0..3).any(|axis| axis_words[axis] && !known.pos[axis]);
             // An arc needs its start in the plane, and its start height if it climbs.
             let arc_from_unknown =
                 arc && !(known.pos[0] && known.pos[1] && (known.pos[2] || !axis_words[2]));
@@ -632,6 +638,7 @@ impl SourceContext {
             }
             traits.moves = effect.position;
             known.e &= !effect.e;
+            assumed.motion &= !effect.rest;
             if states_feed || effect.rest || g_codes().any(|code| (930..=950).contains(&code)) {
                 let lifted = matches!(line.record, GcodeRecord::Motion(_))
                     || standalone_feedrate(line).is_some();
