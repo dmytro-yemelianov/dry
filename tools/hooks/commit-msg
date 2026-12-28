@@ -3,7 +3,7 @@
 # message (tools/check_test_weakening.py). CI runs the same check, so `--no-verify` only delays it.
 # A fault of the check itself only warns. A hook of the same name in .git/hooks runs afterwards.
 root=$(git rev-parse --show-toplevel) || exit 0
-if git -C "$root" diff --cached --name-only | grep -q '\.rs$' && [ -f "$root/tools/check_test_weakening.py" ]; then
+if ! git -C "$root" diff --cached --quiet -- '*.rs' && [ -f "$root/tools/check_test_weakening.py" ]; then
   out=$(cd "$root" && python3 tools/check_test_weakening.py --staged --message-file "$1" 2>&1)
   case $? in
     0) ;;

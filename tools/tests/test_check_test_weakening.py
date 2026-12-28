@@ -219,7 +219,7 @@ class Weakening(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(len(out.splitlines()), 1)
 
-    def test_merge_commit_checked_against_first_parent(self):
+    def test_merge_does_not_repeat_what_its_side_did(self):
         self.git("checkout", "-q", "-b", "side")
         self.change(BASE.replace("    assert!(x > 0);\n", ""), "Test-change: keeps_one: named")
         self.git("checkout", "-q", "main")
@@ -227,7 +227,7 @@ class Weakening(unittest.TestCase):
         self.commit("main work")
         self.git("merge", "-q", "--no-ff", "-m", "merge side", "side")
         self.assertEqual(self.check(), (0, ""))
-        # the same change without its trailer: found on the side commit and on the merge
+        # the same change without its trailer: found once, on the side commit
         self.git("reset", "-q", "--hard", self.base)
         self.git("checkout", "-q", "-b", "side2")
         self.change(BASE.replace("    assert!(x > 0);\n", ""))
@@ -238,7 +238,19 @@ class Weakening(unittest.TestCase):
         self.git("merge", "-q", "--no-ff", "-m", "merge side2", "side2")
         code, out = self.check()
         self.assertEqual(code, 1)
-        self.assertGreaterEqual(len(out.splitlines()), 2)
+        self.assertEqual(len([l for l in out.splitlines() if "keeps_one" in l]), 1)
+
+    def test_merging_main_does_not_charge_the_branch_for_mains_changes(self):
+        self.git("checkout", "-q", "-b", "docs-only")
+        self.write("notes.md", "x\n")
+        self.commit("docs")
+        self.git("checkout", "-q", "main")
+        self.change(BASE.replace("    assert!(x > 0);\n", ""))  # on main, without a trailer
+        main = self.rev()
+        self.git("checkout", "-q", "docs-only")
+        self.git("merge", "-q", "--no-ff", "-m", "merge main", "main")
+        self.base = main
+        self.assertEqual(self.check(), (0, ""))
 
     def test_evil_merge_is_found(self):
         self.git("checkout", "-q", "-b", "side")
@@ -267,29 +279,18 @@ class Weakening(unittest.TestCase):
         msg.write_text("work\n\nTest-change: keeps_one: gone in C\n")
         self.assertEqual(run().returncode, 0)
 
-    def test_since_file_skips_older_commits(self):
-        self.change(BASE.replace("    assert!(x > 0);\n", ""))  # old weakening, no trailer
-        self.write("scripts-since", "# the rule starts here\n" + self.rev() + "\n")
-        self.commit("since")
-        since = ["--since-file", str(self.repo / "scripts-since")]
-        self.assertEqual(self.check(*since), (0, ""))
-        self.assertEqual(self.check()[0], 1)
-        self.change(BASE.replace("    assert!(x > 0);\n", "").replace("assert_eq!(2 + 2, 4);", ""))
-        code, out = self.check(*since)
-        self.assertEqual(code, 1)
-        self.assertIn("keeps_two: assert_eq! removed", out)
-        self.assertNotIn("keeps_one", out)
-
-    def test_since_file_not_a_descendant_uses_base(self):
-        self.git("checkout", "-q", "-b", "other")
-        self.write(B, "fn x() {}\n")
-        self.commit("other")
-        sha = self.rev()
-        self.git("checkout", "-q", "main")
+    def test_since_file_skips_commits_authored_before_its_date(self):
         self.change(BASE.replace("    assert!(x > 0);\n", ""))
-        self.write("since", sha + "\n")
-        code, _ = self.check("--since-file", str(self.repo / "since"))
-        self.assertEqual(code, 1)
+        since = self.repo / "since"
+        for date, code in (("2100-01-01T00:00:00+00:00", 0), ("2000-01-01T00:00:00+00:00", 1)):
+            since.write_text(f"# the rule starts here\n{date}\n")
+            self.assertEqual(self.check("--since-file", str(since))[0], code, date)
+
+    def test_since_file_without_a_date_is_an_error(self):
+        since = self.repo / "since"
+        for text in ("# nothing\n", "not a date\n"):
+            since.write_text(text)
+            self.assertEqual(self.check("--since-file", str(since))[0], 2)
 
     def test_non_rust_files_are_ignored(self):
         self.write("notes.md", "#[ignore]\n")

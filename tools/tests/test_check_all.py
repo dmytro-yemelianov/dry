@@ -47,14 +47,40 @@ class Plan(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "workflow expression"):
             check_all.plan(workflow(core=[{"name": "a", "run": "echo ${{ github.sha }}"}]))
 
-    def test_a_failed_step_stops_its_job(self):
-        jobs = {"core": [{"name": n, "cmd": c, "dir": ".", "env": {}} for n, c in
-                         [("a", "true"), ("b", "false\ntrue"), ("c", "true")]]}
+    def verdicts(self, steps):
+        jobs = {"core": [{"name": n, "cmd": c, "dir": ".", "env": {}, **more} for n, c, more in steps]}
         rows = []
         with tempfile.TemporaryDirectory() as logs, open(os.devnull, "w") as null:
             with redirect_stdout(null):
                 check_all.run_lane(["core"], jobs, dict(os.environ), Path(logs), rows, check_all.threading.Lock())
-        self.assertEqual([r[2] for r in rows], ["PASS", "FAIL", "NOT RUN"])
+        return [r[2] for r in rows]
+
+    def test_a_failed_step_stops_its_job(self):
+        steps = [("a", "true", {}), ("b", "false\ntrue", {}), ("c", "true", {})]
+        self.assertEqual(self.verdicts(steps), ["PASS", "FAIL", "NOT RUN"])
+
+    def test_a_step_ci_continues_after_does_not_hide_the_next(self):
+        steps = [("a", "false", {"go_on": True}), ("b", "true", {})]
+        self.assertEqual(self.verdicts(steps), ["FAIL", "PASS"])
+
+    def test_a_missing_folder_is_a_failed_step(self):
+        self.assertEqual(self.verdicts([("a", "true", {"dir": "no/such/folder"})]), ["FAIL"])
+
+    def test_unsupported_workflow_features_are_refused_or_reported(self):
+        step = {"name": "a", "run": "true"}
+        with self.assertRaisesRegex(RuntimeError, "shell"):
+            check_all.plan(workflow(core=[{**step, "shell": "python"}]))
+        with self.assertRaisesRegex(RuntimeError, "defaults"):
+            check_all.plan({**workflow(core=[step]), "defaults": {}})
+        _, skipped = check_all.plan(workflow(core=[{"name": "scan", "uses": "x/scanner@v1"}]))
+        self.assertEqual(skipped, [("core: scan", "is a GitHub action")])
+
+    def test_two_rust_versions_are_refused(self):
+        def job(v):
+            return [{"uses": "dtolnay/rust-toolchain@x", "with": {"toolchain": v}}]
+        self.assertEqual(check_all.toolchain(workflow(core=job("1.88.0"), wasm=job("1.88.0"))), "1.88.0")
+        with self.assertRaises(RuntimeError):
+            check_all.toolchain(workflow(core=job("1.88.0"), wasm=job("1.89.0")))
 
 
 class Hooks(unittest.TestCase):
@@ -100,6 +126,20 @@ class Hooks(unittest.TestCase):
         (self.repo / ".git/dry-checked").mkdir()
         (self.repo / ".git/dry-checked" / head).write_text("{}")
         self.assertEqual(self.hook("pre-push", stdin=line).returncode, 0)
+
+    def test_pre_push_reads_a_local_ref_with_spaces(self):
+        head = self.git("rev-parse", "HEAD")
+        line = f"HEAD^{{/fix bug}} {head} refs/heads/byp {'0' * 40}\n"
+        self.assertEqual(self.hook("pre-push", stdin=line).returncode, 1)
+
+    def test_commit_msg_sees_a_file_name_outside_ascii(self):
+        self.git("mv", "t.rs", "t\u00e9st.rs")
+        self.git("commit", "-qm", "rename")
+        (self.repo / "t\u00e9st.rs").write_text("#[test]\nfn holds() {}\n")
+        self.git("add", "-A")
+        message = self.repo / "msg"
+        message.write_text("change\n")
+        self.assertEqual(self.hook("commit-msg", str(message)).returncode, 1)
 
     def test_pre_push_allows_deleting_a_branch(self):
         line = f"(delete) {'0' * 40} refs/heads/old {'1' * 40}\n"

@@ -6,8 +6,9 @@
   tools/check_all.py --list          print what would run and what is left to CI
 
 Jobs run side by side in lanes; the jobs of one lane share build outputs, so they run in order. The
-steps of a job run in CI's order and stop at the first failure, as in CI. Pinned tools that CI
-installs with `cargo install` or `pip` go to a private folder, never to ~/.cargo or the system.
+steps of a job run in CI's order and stop at a failure unless CI continues there. The Rust version is
+CI's; Node and Python are the local ones. Pinned tools that CI installs with `cargo install` or `pip`
+go to a private folder, never to ~/.cargo or the system.
 
 A full run in which every step passed on a clean tree writes the stamp
 <git common dir>/dry-checked/<commit>. tools/hooks/pre-push asks for it. What only CI can run (Lean,
@@ -30,15 +31,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ".github/workflows/ci.yml"
-TOOLCHAIN = "1.88.0"
 
-# Jobs that share target/, web/pkg-node, web/node_modules or sdk/ts are in one lane.
+# Jobs that write web/pkg-node, web/node_modules, sdk/ts or docs/site are in the first lane; core is
+# one of them, because a workspace test builds web/pkg-node. Cargo itself locks target/.
 LANES = [
-    ["core", "bench", "verify-runner"],
-    ["wasm", "ts-sdk", "docs-site", "docs"],
-    ["python-sdk", "spec-vectors", "formal-assurance", "cloud", "license-issuer", "services-cloud",
-     "security", "test-weakening"],
+    ["core", "wasm", "ts-sdk", "docs-site", "docs"],
+    ["python-sdk", "verify-runner", "cloud", "bench"],
+    ["test-weakening", "spec-vectors", "services-cloud", "license-issuer", "security", "formal-assurance"],
 ]
+SETUP_ACTIONS = ("actions/checkout", "actions/setup-node", "actions/setup-python", "dtolnay/rust-toolchain")
 CI_ONLY_JOBS = {
     "linuxcnc": "needs the LinuxCNC interpreter (tools/linuxcnc_check.sh)",
     "krl": "needs a JRE and the external grammar (tools/krl_check.sh)",
@@ -64,12 +65,19 @@ def plan(workflow):
             skipped.append((job, CI_ONLY_JOBS[job]))
             continue
         steps = []
+        for key in ("defaults", "container", "services"):
+            if key in spec or key in workflow:
+                raise RuntimeError(f"{job}: tools/check_all.py does not support `{key}`")
         for step in spec.get("steps", []):
             name = step.get("name") or step.get("uses") or step["run"].split("\n")[0]
             if "run" not in step:
-                if "lean-action" in step.get("uses", ""):
+                if "lean-action" in step["uses"]:
                     skipped.append((f"{job}: {name}", "needs the Lean toolchain (formal/)"))
+                elif not step["uses"].startswith(SETUP_ACTIONS):
+                    skipped.append((f"{job}: {name}", "is a GitHub action"))
                 continue
+            if "shell" in step:
+                raise RuntimeError(f"{job}: {name}: tools/check_all.py does not support `shell`")
             if name in CI_ONLY_STEPS:
                 skipped.append((f"{job}: {name}", CI_ONLY_STEPS[name]))
                 continue
@@ -78,13 +86,23 @@ def plan(workflow):
             if "${{" in step["run"]:
                 raise RuntimeError(f"{job}: {name}: the command uses a workflow expression; pass it through env")
             steps.append({"name": name, "cmd": step["run"], "dir": step.get("working-directory", "."),
-                          "env": step.get("env") or {}})
+                          "env": {**(spec.get("env") or {}), **(step.get("env") or {})},
+                          "go_on": bool(step.get("continue-on-error"))})
         jobs[job] = steps
     known = {j for lane in LANES for j in lane}
     unknown = sorted(set(jobs) - known)
     if unknown:
         raise RuntimeError(f"jobs in no lane of tools/check_all.py: {', '.join(unknown)}")
     return jobs, skipped
+
+
+def toolchain(workflow):
+    """The one Rust version CI pins."""
+    found = {str(step["with"]["toolchain"]) for spec in workflow["jobs"].values() for step in spec.get("steps", [])
+             if step.get("uses", "").startswith("dtolnay/rust-toolchain")}
+    if len(found) != 1:
+        raise RuntimeError(f"expected one Rust toolchain in {WORKFLOW}, found {sorted(found)}")
+    return found.pop()
 
 
 def step_env(step, base):
@@ -96,7 +114,7 @@ def step_env(step, base):
     return env
 
 
-def prepare(tools):
+def prepare(tools, rust):
     """The environment of every step: a private venv and cargo install root first on PATH."""
     venv = tools / "venv"
     if not (venv / "bin/python").exists():
@@ -108,7 +126,7 @@ def prepare(tools):
         "CARGO_INSTALL_ROOT": str(tools / "cargo"),
         "CARGO_TERM_COLOR": "never",
         "CARGO_BUILD_JOBS": env.get("CARGO_BUILD_JOBS") or str(max(2, (os.cpu_count() or 4) // len(LANES))),
-        "RUSTUP_TOOLCHAIN": TOOLCHAIN,
+        "RUSTUP_TOOLCHAIN": rust,
         "RUSTC_WRAPPER": "",  # CI has none, and sccache refuses the incremental mutation builds
         "GITHUB_STEP_SUMMARY": os.devnull,
     })
@@ -117,18 +135,23 @@ def prepare(tools):
 
 def run_lane(lane, jobs, env, logs, rows, lock):
     for job in lane:
-        failed = False
+        stop = False
         for n, step in enumerate(jobs.get(job, []), 1):
-            if failed:
+            if stop:
                 with lock:
                     rows.append((job, step["name"], "NOT RUN", 0, None))
                 continue
             log, start = logs / f"{job}-{n:02d}.log", time.time()
             with open(log, "w") as out:
-                code = subprocess.run(["bash", "-e", "-c", step["cmd"]], cwd=ROOT / step["dir"],
-                                      env=step_env(step, env), stdout=out, stderr=subprocess.STDOUT,
-                                      stdin=subprocess.DEVNULL).returncode
+                try:
+                    code = subprocess.run(["bash", "-e", "-c", step["cmd"]], cwd=ROOT / step["dir"],
+                                          env=step_env(step, env), stdout=out, stderr=subprocess.STDOUT,
+                                          stdin=subprocess.DEVNULL).returncode
+                except OSError as e:  # for example a step folder that does not exist
+                    out.write(f"{e}\n")
+                    code = 1
             failed = code != 0
+            stop = failed and not step.get("go_on")
             verdict = "FAIL" if failed else "PASS"
             with lock:
                 rows.append((job, step["name"], verdict, int(time.time() - start), log))
@@ -145,7 +168,8 @@ def main(argv):
     ap.add_argument("--list", action="store_true")
     args = ap.parse_args(argv)
     try:
-        jobs, skipped = plan(load_workflow(ROOT / WORKFLOW))
+        workflow = load_workflow(ROOT / WORKFLOW)
+        (jobs, skipped), rust = plan(workflow), toolchain(workflow)
     except (RuntimeError, OSError) as e:
         print(f"check_all: {e}", file=sys.stderr)
         return 2
@@ -167,7 +191,7 @@ def main(argv):
     head, dirty = git("rev-parse", "HEAD"), git("status", "--porcelain")
     logs = Path(tempfile.mkdtemp(prefix="dry-check-"))
     print(f"check_all: logs in {logs}", flush=True)
-    env, rows, lock = prepare(common / "dry-check-tools"), [], threading.Lock()
+    env, rows, lock = prepare(common / "dry-check-tools", rust), [], threading.Lock()
     lanes = [threading.Thread(target=run_lane, args=(lane, jobs, env, logs, rows, lock)) for lane in LANES]
     for t in lanes:
         t.start()

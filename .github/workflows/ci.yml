@@ -212,6 +212,7 @@ jobs:
       - name: verify built package legal notices
         working-directory: py
         run: |
+          rm -rf ../dist-ci
           ../.venv/bin/maturin build --release --locked --out ../dist-ci
           ../.venv/bin/maturin sdist --out ../dist-ci
           ../.venv/bin/python - <<'PY'
@@ -627,9 +628,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The default ref, so a branch older than these tools still has them; HEAD_SHA is its head.
           fetch-depth: 0
-          # The branch head: the diff of GitHub's merge commit is the whole branch.
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: repository guard unit tests
         run: |
           python3 -m unittest discover -s tools/tests -p 'test_check_test_weakening.py'
@@ -639,9 +639,11 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
           BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           base=$(bash tools/test_weakening_base.sh)
-          python3 tools/check_test_weakening.py --base "$base" --since-file tools/test_weakening_since
+          python3 tools/check_test_weakening.py --base "$base" --head "${HEAD_SHA:-HEAD}" \
+            --since-file tools/test_weakening_since
 
   docs:
     name: docs & book (vitepress build + link verification)

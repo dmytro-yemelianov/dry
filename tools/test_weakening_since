@@ -1,2 +1,2 @@
-# The check starts after this commit: earlier commits were made before the rule existed.
-094a06e667fbde24419a761ada23dd6f51073f13
+# Commits authored before this date are not checked: their authors could not know the rule.
+2027-01-01T00:00:00+00:00

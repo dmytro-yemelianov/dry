@@ -19,13 +19,19 @@ For each commit in base..head (head defaults to HEAD), in `*.rs` files, it finds
 Each must be named in a trailer of the commit that made it, one per test:
     Test-change: <test name>: <reason>
 Exit 1 and `<commit> <file>:<line> <test>: <what>` for each one not named; 0 otherwise.
-A merge commit is checked against its first parent; the trailers of the commits it brings in
-count for it. Exit 2 on a fault of the script. Standard library and `git` only.
+A merge commit is reported only for what it weakens against every parent, that is in the merge
+itself: what one side brings in is judged in that side's own commits. With --since-file, commits
+authored before its date are not checked. Exit 2 on a fault of the script. Standard library and
+`git` only.
+
+Not seen: a `#![cfg(..)]` on a file, a `#[cfg(..)]` on a module, an early `return` in a test, and a
+test that a merge drops by taking one side of a conflict.
 """
 import argparse
 import re
 import subprocess
 import sys
+from datetime import datetime
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 ASSERT_RE = re.compile(r"\b(?:prop_|debug_)?assert(?:_eq|_ne)?!\s*[(\[{]")
@@ -345,15 +351,18 @@ def parents(rev):
     return git("rev-list", "--parents", "-n", "1", rev).split()[1:]
 
 
-def check_range(base, head):
+def check_range(base, head, since=0):
     bad = []
     for c in git("rev-list", "--reverse", f"{base}..{head}").split():
-        ps = parents(c)
-        old = ps[0] if ps else EMPTY_TREE
-        msg = git("show", "-s", "--format=%B", c)
-        if len(ps) > 1:
-            msg += git("log", "--format=%B", f"{ps[0]}..{c}")
-        bad += check_diff(old, c, trailers(msg), c[:12])
+        if int(git("show", "-s", "--format=%at", c)) < since:
+            continue
+        names = trailers(git("show", "-s", "--format=%B", c))
+        first, *others = parents(c) or [EMPTY_TREE]
+        found = check_diff(first, c, names, c[:12])
+        for other in others:
+            seen = {(p, t) for _, p, _, t, _ in check_diff(other, c, names, "")}
+            found = [f for f in found if (f[1], f[3]) in seen]
+        bad += found
     return bad
 
 
@@ -370,30 +379,20 @@ def check_staged(message_file):
     return check_diff(head, None, trailers(msg), "staged", staged=True)
 
 
-def later_base(base, since_file):
-    """The later of base and the commit of since_file (the one that descends from the other);
-    base when neither is an ancestor of the other or the file names nothing usable."""
-    sha = ""
-    for line in open(since_file):
+def since_time(path):
+    """The Unix time of the first line of the file that is not a comment."""
+    for line in open(path):
         line = line.strip()
         if line and not line.startswith("#"):
-            sha = line.split()[0]
-            break
-    since = git("rev-parse", "-q", "--verify", f"{sha}^{{commit}}", check=False).strip() if sha else ""
-    if not since:
-        return base
-    def anc(a, b):
-        return subprocess.run(["git", "merge-base", "--is-ancestor", a, b], capture_output=True).returncode == 0
-    if anc(base, since):
-        return since
-    return base
+            return datetime.fromisoformat(line).timestamp()
+    raise ValueError(f"{path} names no date")
 
 
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--base")
     ap.add_argument("--head", default="HEAD")
-    ap.add_argument("--since-file", help="a file with one commit SHA: the base becomes the later of --base and it")
+    ap.add_argument("--since-file", help="a file with one ISO date: commits authored before it are not checked")
     ap.add_argument("--staged", action="store_true")
     ap.add_argument("--message-file")
     a = ap.parse_args(argv)
@@ -403,11 +402,10 @@ def main(argv):
                 ap.error("--staged needs --message-file")
             bad = check_staged(a.message_file)
         elif a.base:
-            base = later_base(a.base, a.since_file) if a.since_file else a.base
-            bad = check_range(base, a.head)
+            bad = check_range(a.base, a.head, since_time(a.since_file) if a.since_file else 0)
         else:
             ap.error("--base or --staged is needed")
-    except (RuntimeError, OSError) as e:
+    except (RuntimeError, OSError, ValueError) as e:
         print(f"check_test_weakening: {e}", file=sys.stderr)
         return 2
     for c, p, l, t, w in bad:

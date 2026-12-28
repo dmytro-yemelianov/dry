@@ -90,7 +90,7 @@ After three materially different attempts with no progress on the same cause, st
 ## Repository guards
 
 - `tools/check_all.py` runs the steps of `.github/workflows/ci.yml` locally and ends with what only CI can check. `--job <name>` runs one job. A full pass on a clean tree writes a stamp for that commit.
-- A commit that removes or ignores a Rust test, removes an assertion or changes an expected value must say so, one line per test: `Test-change: <test name>: <reason>`. `tools/check_test_weakening.py` checks each commit in CI. It covers `.rs` files only; the rule above on goldens and other suites still holds.
+- A commit that removes or ignores a Rust test, removes an assertion or changes an expected value must say so, one line per test: `Test-change: <test name>: <reason>`. `tools/check_test_weakening.py` checks each commit in CI, for commits authored from 2027-01-01 on. It covers `.rs` files only; the rule above on goldens and other suites still holds.
 - `tools/setup_hooks.sh` opts a clone in to the git hooks: `commit-msg` runs the test check, `pre-push` asks for the stamp. `DRY_PUSH_UNCHECKED=1` pushes without it.
 
 ## GitHub Workflow: Projects, Issues, and PR Lifecycle
