@@ -109,6 +109,7 @@ def prepare(tools):
         "CARGO_TERM_COLOR": "never",
         "CARGO_BUILD_JOBS": env.get("CARGO_BUILD_JOBS") or str(max(2, (os.cpu_count() or 4) // len(LANES))),
         "RUSTUP_TOOLCHAIN": TOOLCHAIN,
+        "RUSTC_WRAPPER": "",  # CI has none, and sccache refuses the incremental mutation builds
         "GITHUB_STEP_SUMMARY": os.devnull,
     })
     return env
