@@ -73,7 +73,7 @@ undefined before it is first set (e.g. the very first positioning move).
 |---|---|---|---|
 | `start` | `[number\|null; 3]` | always | absolute start `(x, y, z)` |
 | `end` | `[number\|null; 3]` | always | absolute end `(x, y, z)` |
-| `travel` | bool | always | non-extruding positioning move |
+| `travel` | bool | always | move that deposits nothing. A rapid, unless `at_feed` is set |
 | `speed` | number | always | feedrate (mm/min) |
 | `length` | number | always | true path length (arc length for arcs; `0` for a pure position) |
 | `volume` | number | always | deposited material volume (mm³) |
@@ -88,6 +88,7 @@ undefined before it is first set (e.g. the very first positioning move).
 | `flow` | number | omitted when unset | flow multiplier; default `1.0` is omitted |
 | `tool` | `u32` | omitted when unset | active tool index |
 | `power` | number | omitted when unset | commanded spindle/laser power, in the units the target controller's `S` word takes — RPM for a spindle, PWM counts for a laser. MUST be `≥ 0`; `0` means commanded off, which is distinct from absent (never commanded). No upper bound: the ceiling is a machine contract (GRBL `$30`, spindle max RPM), not a property of the IR |
+| `at_feed` | bool | omitted ⇒ `false` | qualifies `travel`: the source commanded the move at a feedrate (`G1`/`G2`/`G3`), and a consumer that outputs motion MUST NOT turn it into a rapid. G-code import sets it on every such move without an `E` word, which includes every CNC cut. No meaning when `travel` is `false`, since such a move is always at feed |
 | `dwell_s` | number | omitted when unset | dwell duration (s); present only for `dwell` |
 | `manual_gcode` | string | omitted when unset | verbatim g-code; present only for `manualgcode` (see §10) |
 | `orientation` | `[number; 3]` | omitted when unset | tool-direction unit vector `(i,j,k)`; `null`/absent ⇒ +Z (3-axis) |
@@ -148,7 +149,7 @@ adjacent (a constant feedrate or bead width collapses under compression). All in
 | Offset | Field | Type | Value |
 |---|---|---|---|
 | 0 | magic | 4 bytes | `DRY0` |
-| 4 | `enc_ver` | `u8` | `2` when the toolpath carries `power`, otherwise `1`; `0` legacy — accepted, has no `manual_gcode` column |
+| 4 | `enc_ver` | `u8` | `4` when a segment is marked `at_feed`, else `2` when one carries `power`, otherwise `1`; `0` legacy — accepted, has no `manual_gcode` column |
 | 5 | `ir_ver` | `u32` | `Toolpath.version` |
 | 9 | `n` | `u32` | segment count |
 | 13 | `body_len` | `u32` | uncompressed body length (the inflate bound) |
@@ -172,10 +173,11 @@ LE); absent entries hold a `0.0` placeholder. A **dense f64 column** is `n × f6
    `u32 count`, then `count × (3 × f64)` `(x,y,z)`
 9. `manual_gcode` *(only when `enc_ver ≥ 1`)* — validity bitmap (`n` bits); then, for each *valid*
    segment in order: `u32 byte-length`, then that many UTF-8 bytes
-10. `power` *(only when `enc_ver == 2`)* — nullable f64 column
-11. **kind dictionary**: `u32 dict_len`; then `dict_len ×` (`u32 str_len`, `str_len` UTF-8 bytes) using
+10. `power` *(only when `enc_ver ≥ 2`)* — nullable f64 column
+11. `at_feed` *(only when `enc_ver == 4`)* — bitmap (`n` bits)
+12. **kind dictionary**: `u32 dict_len`; then `dict_len ×` (`u32 str_len`, `str_len` UTF-8 bytes) using
     the **`DRY0` dictionary strings** of §3.4; then `n × u32` dictionary indices (one per segment)
-12. **meta trailer**: `u8 present` (`0`/`1`); if `1`: `u32 json_len`, then `json_len` UTF-8 bytes of the
+13. **meta trailer**: `u8 present` (`0`/`1`); if `1`: `u32 json_len`, then `json_len` UTF-8 bytes of the
     `Meta` header serialized as JSON
 
 Note the column order differs from the row order in `DRY1` (§6.3): here `control_points` precedes
@@ -186,8 +188,9 @@ segment-column run, so a lower `enc_ver`'s layout is a prefix of a higher one's.
 
 A `DRY0` column is dense: a nullable f64 column costs `ceil(n/8) + 8n` bytes whether or not any
 segment fills it. `enc_ver` therefore records the **minimum reader version the body requires**, and a
-writer **MUST** emit the lowest *currently written* layout that can carry the toolpath: `2` when at
-least one segment has `power`, `1` otherwise. A reader **MUST NOT** treat a later-produced file as
+writer **MUST** emit the lowest *currently written* layout that can carry the toolpath: `4` when at
+least one segment has `at_feed` set, else `2` when at least one has `power`, `1` otherwise. `3` is not
+used here: the OpenToolpath specification (`docs/29` §5.2) assigns it to a different set of columns. A reader **MUST NOT** treat a later-produced file as
 necessarily carrying a higher `enc_ver`. This is what makes the addition of `power` cost nothing:
 every archive written before the column existed is still reproduced byte for byte.
 
@@ -254,12 +257,15 @@ Flag bits:
 | 7 | `end.z` | 17 | `control_points` |
 | 8 | `width` | 18 | `manual_gcode` *(enc_ver 2 only)* |
 | 9 | `height` | 19 | `power` *(enc_ver 2 only)* |
+| | | 23 | `at_feed` *(enc_ver 2 only)* |
 
-`travel` and `clockwise` are pure flag bits (no payload). The known-flags mask is bits `0..=19`
-(`0xFFFFF`) for `enc_ver 2`, and `0..=17` (`0x3FFFF`) for legacy `enc_ver 1`. Any set bit outside the
-mask is an error (§11).
+`travel`, `clockwise` and `at_feed` are pure flag bits (no payload). The known-flags mask is bits
+`0..=19` and `23` (`0x8FFFFF`) for `enc_ver 2`; bits `20..=22` belong to fields of the OpenToolpath
+specification (`docs/29` §5.3) that this format does not carry. For legacy `enc_ver 1` it is `0..=17`
+(`0x3FFFF`). Any set bit outside the mask is an error (§11).
 
-`power` claims a flag bit and does **not** bump the `DRY1` `enc_ver`, unlike the `DRY0` column (§5.3).
+`power` and `at_feed` each claim a flag bit and do **not** bump the `DRY1` `enc_ver`, unlike the `DRY0`
+columns (§5.3).
 A row is self-describing through its flags word, so the field costs nothing on a row that lacks it
 and every power-free stream is unchanged; a reader built before the bit existed rejects the stream as
 an unknown flag rather than misreading the row. `DRY0`'s columns are dense and have no such escape.
@@ -290,8 +296,8 @@ There are **three independent version axes**. A reader **MUST NOT** conflate the
 | Axis | Field | v0 value | Legacy value still accepted |
 |---|---|---|---|
 | IR schema version | `Toolpath.version` (`ir_ver`) | `0` | — |
-| `DRY0` encoding version | header `enc_ver` | `2` with `power`, else `1` (§5.3) | `0` (no `manual_gcode` column) |
-| `DRY1` encoding version | header `enc_ver` | `2` | `1` (no `manual_gcode`, no `power`) |
+| `DRY0` encoding version | header `enc_ver` | `4` with `at_feed`, else `2` with `power`, else `1` (§5.3) | `0` (no `manual_gcode` column) |
+| `DRY1` encoding version | header `enc_ver` | `2` | `1` (no `manual_gcode`, `power` or `at_feed`) |
 
 The IR schema version is carried unchanged through both binary headers, so a binary file records both its
 encoding version and the IR schema version it transports.

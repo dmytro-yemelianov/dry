@@ -58,6 +58,7 @@ fn base() -> Segment {
         flow: None,
         tool: None,
         power: None,
+        at_feed: false,
         dwell_s: None,
         manual_gcode: None,
         orientation: None,

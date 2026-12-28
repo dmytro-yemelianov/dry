@@ -101,7 +101,8 @@ fn split_segment(s: &Segment, d: Length) -> (Segment, Segment) {
 
 /// Apply coasting to the end of each extrusion run.
 /// Replaces the last portion of an extrusion path before a travel move (or the end of the toolpath)
-/// with a non-extruding move (volume and filament set to zero), reducing oozing.
+/// with a non-extruding move (volume and filament set to zero), reducing oozing. Retractions and other
+/// filament moves without a path stay as they are.
 /// The default coasting distance is 0.3mm, capped at 50% of the extrusion run's length.
 pub fn coasting(tp: &Toolpath) -> Toolpath {
     coasting_with_dist(tp, Length::mm(0.3))
@@ -140,8 +141,19 @@ pub fn coasting_with_dist(tp: &Toolpath, coasting_dist: Length) -> Toolpath {
     }
 }
 
+/// Whether `s` lays material along a path. A retraction, a wipe and a prime in place do not: dropping
+/// one would leave its counterpart after the travel without a partner. A move that was coasted already
+/// still counts, so that a second pass changes nothing.
+fn is_bead(s: &Segment) -> bool {
+    s.length.value() > 1e-9 && s.filament.value() >= 0.0
+}
+
 fn process_run(run: &[Segment], coasting_dist: Length) -> Vec<Segment> {
-    let run_len: f64 = run.iter().map(|s| s.length.value()).sum();
+    let run_len: f64 = run
+        .iter()
+        .filter(|s| is_bead(s))
+        .map(|s| s.length.value())
+        .sum();
     if run_len <= 1e-6 {
         return run.to_vec();
     }
@@ -155,7 +167,7 @@ fn process_run(run: &[Segment], coasting_dist: Length) -> Vec<Segment> {
     let mut processed: Vec<Segment> = Vec::with_capacity(run.len() + 1);
 
     for s in run.iter().rev() {
-        if remaining_coast <= 1e-9 {
+        if remaining_coast <= 1e-9 || !is_bead(s) {
             processed.push(s.clone());
         } else if s.length.value() <= remaining_coast + 1e-9 {
             let mut coast_seg = s.clone();

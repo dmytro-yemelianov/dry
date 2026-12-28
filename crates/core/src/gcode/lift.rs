@@ -1,8 +1,9 @@
+use super::rewrite::{dropped_word, standalone_feedrate, SourceContext};
 use super::{
     parse_gcode_lines_with_state, DistanceMode, ExtrusionMode, GcodeModalState, GcodeParseError,
     GcodeParser, GcodeRecord, MotionMode, ParsedGcodeLine, ProcessCommand, StateCommand, UnitMode,
 };
-use crate::emit::{emit_stream, format_number, EmitParams, Kinematics};
+use crate::emit::Kinematics;
 use crate::ir::{Meta, Segment, SegmentKind, Toolpath};
 use crate::units::{Angle, Area, Feedrate, Length, Volume};
 use std::f64::consts::{PI, TAU};
@@ -54,7 +55,7 @@ pub struct GcodeImportError {
 }
 
 impl GcodeImportError {
-    fn new(source_line: usize, message: impl Into<String>) -> Self {
+    pub(super) fn new(source_line: usize, message: impl Into<String>) -> Self {
         GcodeImportError {
             source_line,
             message: message.into(),
@@ -88,6 +89,8 @@ pub struct ImportedGcode {
     pub source_line_segments: Vec<Option<usize>>,
     /// Explicit G/M commands the importer preserves but does not model or verify.
     pub unmodeled_commands: Vec<UnmodeledGcode>,
+    /// What the source establishes about the machine around each line, for the rewrite.
+    pub(super) context: SourceContext,
 }
 
 /// A source-located command that survives source-preserving output but is opaque to Dry's verifier.
@@ -221,202 +224,6 @@ impl ImportedGcode {
         lines.extend(self.source_lines[source_idx..].iter().cloned());
         Ok(lines)
     }
-
-    pub fn emit_source_preserving(
-        &self,
-        toolpath: &Toolpath,
-        params: &EmitParams,
-    ) -> Result<Vec<String>, GcodeImportError> {
-        let mut span_toolpaths = Vec::new();
-        for span in self.motion_spans() {
-            let range = span.segment_range();
-            if range.end > toolpath.segments.len() {
-                return Err(GcodeImportError::new(
-                    span.last_source_line,
-                    "replacement toolpath has fewer segments than the imported source map",
-                ));
-            }
-            span_toolpaths.push(Toolpath {
-                version: toolpath.version,
-                meta: toolpath.meta.clone(),
-                segments: toolpath.segments[range].to_vec(),
-            });
-        }
-        self.emit_source_preserving_spans(&span_toolpaths, params)
-    }
-
-    pub fn emit_source_preserving_spans(
-        &self,
-        span_toolpaths: &[Toolpath],
-        params: &EmitParams,
-    ) -> Result<Vec<String>, GcodeImportError> {
-        let span_motion_lines = self.emit_normalized_span_lines(span_toolpaths, params)?;
-        self.splice_motion_spans(&span_motion_lines)
-    }
-
-    /// Emit each span's motion, prefixed by the modal prologue that makes the span self-contained.
-    ///
-    /// The RS-274 program frame is emitted once per *program*, never per span: with a
-    /// `cnc_frame` set, `emit` would prepend the preamble to the whole-program stream *and* to
-    /// every per-span stream, so the line accounting below would desync and each splice would
-    /// carry a duplicate frame. Callers may hand us a profile's `EmitParams` verbatim, so the
-    /// invariant is enforced here rather than left to every caller.
-    ///
-    /// KRL has no such escape and is refused outright. Its renderer emits a whole `DEF`/`END`
-    /// module rather than a list of motion lines, so there is nothing here to splice: the
-    /// per-span emissions would each be a complete program, the accounting below would count
-    /// their wrappers as motion, and the result would be neither g-code nor a loadable KUKA
-    /// module. A profile carrying `flavor: "robot-krl"` reaches this function through
-    /// `dry rewrite-gcode`, so the refusal is not hypothetical.
-    /// The spindle/laser power channel is **refused** here for the same reason, stated as a rule
-    /// rather than left to the accounting: see the guard below.
-    fn emit_normalized_span_lines(
-        &self,
-        span_toolpaths: &[Toolpath],
-        params: &EmitParams,
-    ) -> Result<Vec<Vec<String>>, GcodeImportError> {
-        if params.flavor == crate::emit::FirmwareFlavor::Rapid {
-            return Err(GcodeImportError::new(0, crate::emit::RAPID_DISABLED));
-        }
-        let flavor_desc = match params.flavor {
-            crate::emit::FirmwareFlavor::RobotKrl => {
-                Some("KRL: the KRL renderer emits a whole DEF/END module")
-            }
-            crate::emit::FirmwareFlavor::Irbcam => {
-                Some("IRBCAM: the IRBCAM renderer emits a JSON targets document")
-            }
-            crate::emit::FirmwareFlavor::IrbcamCsv => {
-                Some("IRBCAM CSV: the IRBCAM renderer emits a CSV targets document")
-            }
-            crate::emit::FirmwareFlavor::Apt => {
-                Some("APT: the APT renderer emits a whole CLDATA file")
-            }
-            _ => None,
-        };
-        if let Some(desc) = flavor_desc {
-            return Err(GcodeImportError::new(
-                0,
-                format!(
-                    "source-preserving span rewrite is not defined for {desc}, which cannot be spliced into a g-code file"
-                ),
-            ));
-        }
-
-        // The replacement toolpath is caller-supplied — `import_gcode` never sets `power`, but
-        // nothing stops a caller from handing us one that does, and two things then go wrong.
-        // `modal_rewrite_prologue` restores the modals *the emitter itself* owns; it cannot restore
-        // a beam state, because `lift` does not read `S`/`M3`/`M5` back and so does not know what
-        // the preserved source lines already commanded. And a span emitted on its own closes with
-        // its own `M5`, which the flat stream does not have at that offset, so the line accounting
-        // below either desyncs (and reports an internal error) or, for some patterns, lines up by
-        // coincidence and splices a program whose beam state nobody chose. Refuse in so many words.
-        if let Some((index, level)) = span_toolpaths
-            .iter()
-            .flat_map(|toolpath| toolpath.segments.iter())
-            .enumerate()
-            .find_map(|(index, segment)| segment.power.map(|level| (index, level)))
-        {
-            return Err(GcodeImportError::new(
-                0,
-                format!(
-                    "a source-preserving rewrite cannot carry the spindle/laser power channel \
-                     (segment {index} commands S{level}): g-code import does not lift `S`/`M3`/`M5`, \
-                     so the beam state of the preserved source is unknown and a span prologue cannot \
-                     restore it — emit the whole program instead of splicing it"
-                ),
-            ));
-        }
-        let params = &EmitParams {
-            cnc_frame: None,
-            ..params.clone()
-        };
-        let reset_flow = self
-            .toolpath
-            .segments
-            .iter()
-            .any(|segment| segment.flow.is_some());
-        let flat_toolpath = Toolpath {
-            version: self.toolpath.version,
-            meta: self.toolpath.meta.clone(),
-            segments: span_toolpaths
-                .iter()
-                .flat_map(|toolpath| toolpath.segments.iter().cloned())
-                .collect(),
-        };
-        // the fallible emit entry point: a refused program must surface as an import error here, not
-        // as an empty line vector that the accounting below would read as "0 lines, all consumed".
-        let emitted = emit_toolpath_lines(&flat_toolpath, params)?;
-        let mut emitted_offset = 0usize;
-        let mut absolute_e_start = Length::ZERO;
-        let mut span_motion_lines = Vec::with_capacity(span_toolpaths.len());
-
-        for span_toolpath in span_toolpaths {
-            let span_line_count = emit_toolpath_lines(span_toolpath, params)?.len();
-            let end = emitted_offset + span_line_count;
-            if end > emitted.len() {
-                return Err(GcodeImportError::new(
-                    0,
-                    format!(
-                        "internal rewrite line accounting failed: span needs {span_line_count} lines at offset {emitted_offset}, but only {} total lines were emitted",
-                        emitted.len()
-                    ),
-                ));
-            }
-            let mut lines = modal_rewrite_prologue(params, reset_flow, absolute_e_start);
-            lines.extend(emitted[emitted_offset..end].iter().cloned());
-            emitted_offset = end;
-            for segment in &span_toolpath.segments {
-                absolute_e_start = absolute_e_start + segment.filament;
-            }
-            span_motion_lines.push(lines);
-        }
-
-        if emitted_offset != emitted.len() {
-            return Err(GcodeImportError::new(
-                0,
-                format!(
-                    "internal rewrite line accounting failed: consumed {emitted_offset} of {} emitted lines",
-                    emitted.len()
-                ),
-            ));
-        }
-
-        Ok(span_motion_lines)
-    }
-}
-
-fn emit_toolpath_lines(
-    toolpath: &Toolpath,
-    params: &EmitParams,
-) -> Result<Vec<String>, GcodeImportError> {
-    emit_stream(toolpath.segments.iter().cloned().map(Ok), params)
-        .map_err(|error| GcodeImportError::new(0, format!("emit refused the rewrite: {error}")))
-}
-
-fn modal_rewrite_prologue(
-    params: &EmitParams,
-    reset_flow: bool,
-    absolute_e_start: Length,
-) -> Vec<String> {
-    // G21/G90 are universal; every other line here addresses a filament axis. CNC, laser and robot
-    // controllers have none, and an unknown M-code aborts the program on LinuxCNC/Fanuc — so the
-    // extruder modals are gated on the same predicate the emitter uses to decide whether to write
-    // `E` words at all.
-    //
-    // The set of modals restored here is closed by what `lift` tracks. The spindle/laser power
-    // channel is not in it, which is why `emit_normalized_span_lines` refuses a rewrite that carries
-    // one rather than emitting a span this function cannot make self-contained.
-    let mut lines = vec!["G21".to_string(), "G90".to_string()];
-    if params.flavor.has_extruder() {
-        lines.push(if params.relative_e { "M83" } else { "M82" }.to_string());
-        if !params.relative_e {
-            lines.push(format!("G92 E{}", format_number(absolute_e_start.value())));
-        }
-        if reset_flow {
-            lines.push("M221 S100".to_string());
-        }
-    }
-    lines
 }
 
 #[derive(Debug, Clone)]
@@ -449,6 +256,17 @@ impl Default for LiftState {
     }
 }
 
+fn initial_state(params: &GcodeImportParams) -> GcodeModalState {
+    GcodeModalState {
+        extrusion_mode: if params.relative_e {
+            ExtrusionMode::Relative
+        } else {
+            ExtrusionMode::Absolute
+        },
+        ..GcodeModalState::default()
+    }
+}
+
 /// Parse and lift a G-code string into a Dry L2 [`Toolpath`].
 pub fn import_gcode(
     source: &str,
@@ -462,11 +280,10 @@ pub fn import_gcode_with_map(
     source: &str,
     params: &GcodeImportParams,
 ) -> Result<ImportedGcode, GcodeImportError> {
-    let mut initial_state = GcodeModalState::default();
-    if params.relative_e {
-        initial_state.extrusion_mode = ExtrusionMode::Relative;
-    }
-    import_parsed_gcode_with_map(parse_gcode_lines_with_state(source, initial_state)?, params)
+    import_parsed_gcode_with_map(
+        parse_gcode_lines_with_state(source, initial_state(params))?,
+        params,
+    )
 }
 
 /// Parse and lift a G-code reader into a Dry L2 [`Toolpath`].
@@ -482,12 +299,8 @@ pub fn import_gcode_reader_with_map<R: Read>(
     reader: R,
     params: &GcodeImportParams,
 ) -> Result<ImportedGcode, GcodeImportError> {
-    let mut initial_state = GcodeModalState::default();
-    if params.relative_e {
-        initial_state.extrusion_mode = ExtrusionMode::Relative;
-    }
     let lines = GcodeParser::from_reader(reader)
-        .with_state(initial_state)
+        .with_state(initial_state(params))
         .collect::<Result<Vec<_>, _>>()?;
     import_parsed_gcode_with_map(lines, params)
 }
@@ -521,11 +334,35 @@ where
     let mut segment_source_lines = Vec::new();
     let mut source_line_segments = Vec::new();
     let mut unmodeled_commands = Vec::new();
+    let lines: Vec<ParsedGcodeLine> = lines.into_iter().collect();
+    let mut context = SourceContext::new(initial_state(params), &lines);
 
     for line in lines {
         source_lines.push(line.raw.clone());
         source_line_segments.push(None);
         match &line.record {
+            // An arc in another plane, or about an absolute centre, has no form in the IR. It is
+            // reported below; the gap it leaves is a `continuity` error, which a wrong arc would hide.
+            GcodeRecord::Motion(motion) if context.is_foreign_arc(&line) => {
+                let factor = unit_factor(motion.state.units);
+                if let Some(f) = motion.f {
+                    state.feedrate = Some(checked_feedrate(f, factor, motion.source_line)?);
+                }
+                let mode = motion.state.distance_mode;
+                for (axis, value) in [motion.x, motion.y, motion.z].into_iter().enumerate() {
+                    state.pos[axis] = apply_axis(state.pos[axis], value, mode, factor);
+                }
+                extrusion_delta(motion, &mut state, factor);
+                unmodeled_commands.push(unmodeled(
+                    &line,
+                    'G',
+                    if motion.mode == MotionMode::ClockwiseArc {
+                        2.0
+                    } else {
+                        3.0
+                    },
+                ));
+            }
             GcodeRecord::Motion(motion) => {
                 if let Some(segment) = lift_motion(
                     motion,
@@ -541,24 +378,32 @@ where
                     if let Some(slot) = source_line_segments.last_mut() {
                         *slot = Some(segment_idx);
                     }
+                } else {
+                    // A dwell whose time is not in `S` or `P` (`G4 X2`).
+                    unmodeled_commands.push(unmodeled(&line, 'G', 4.0));
                 }
             }
             GcodeRecord::State(StateCommand::SetPosition) => apply_g92(&line, &mut state)?,
             GcodeRecord::Process(command) => apply_process(*command, &mut state),
             GcodeRecord::Other { letter, value } => {
-                let value = if value.fract() == 0.0 {
-                    format!("{value:.0}")
-                } else {
-                    value.to_string()
-                };
-                unmodeled_commands.push(UnmodeledGcode {
-                    source_line: line.source_line,
-                    command: format!("{letter}{value}"),
-                    raw: line.raw.clone(),
-                });
+                unmodeled_commands.push(unmodeled(&line, *letter, *value));
             }
             _ => {}
         }
+        if let Some(word) = dropped_word(&line) {
+            // An arc that was not lifted is on the list already.
+            if unmodeled_commands
+                .last()
+                .is_none_or(|last| last.source_line != line.source_line)
+            {
+                unmodeled_commands.push(unmodeled(&line, word.letter, word.value));
+            }
+        }
+        if let Some(f) = standalone_feedrate(&line) {
+            let factor = unit_factor(line.state_after.units);
+            state.feedrate = Some(checked_feedrate(f, factor, line.source_line)?);
+        }
+        context.push(&line, state.e, state.feedrate, state.flow);
     }
 
     Ok(ImportedGcode {
@@ -576,7 +421,21 @@ where
         segment_source_lines,
         source_line_segments,
         unmodeled_commands,
+        context,
     })
+}
+
+fn unmodeled(line: &ParsedGcodeLine, letter: char, value: f64) -> UnmodeledGcode {
+    let value = if value.fract() == 0.0 {
+        format!("{value:.0}")
+    } else {
+        value.to_string()
+    };
+    UnmodeledGcode {
+        source_line: line.source_line,
+        command: format!("{letter}{value}"),
+        raw: line.raw.clone(),
+    }
 }
 
 fn validate_params(params: &GcodeImportParams) -> Result<(), GcodeImportError> {
@@ -616,6 +475,29 @@ fn validate_params(params: &GcodeImportParams) -> Result<(), GcodeImportError> {
         }
     }
     Ok(())
+}
+
+/// A feedrate word in mm/min.
+fn checked_feedrate(f: f64, factor: f64, source_line: usize) -> Result<f64, GcodeImportError> {
+    // A negative feedrate is not a slow move — it has no meaning on any machine, and it used to reach
+    // `simulate` as a *negative* duration subtracted from the total. (Non-finite values were already
+    // refused by the word scanner.)
+    if f < 0.0 {
+        return Err(GcodeImportError::new(
+            source_line,
+            format!("feedrate F{f} must not be negative"),
+        ));
+    }
+    // Inches scale the word by 25.4, which overflows a finite `F` to `inf` (`G20` + `F1e307`).
+    let scaled = f * factor;
+    if !scaled.is_finite() {
+        return Err(GcodeImportError::new(
+            source_line,
+            // `{f:e}` rather than `{f}`: an exponent-notation word round-trips to ~310 digits.
+            format!("feedrate F{f:e} is not finite after unit conversion"),
+        ));
+    }
+    Ok(scaled)
 }
 
 fn filament_area(diameter: f64) -> Area {
@@ -728,25 +610,7 @@ fn lift_motion(
 ) -> Result<Option<Segment>, GcodeImportError> {
     let factor = unit_factor(motion.state.units);
     if let Some(f) = motion.f {
-        // A negative feedrate is not a slow move — it has no meaning on any machine, and it used to
-        // reach `simulate` as a *negative* duration subtracted from the total. (Non-finite values
-        // were already refused by the word scanner.)
-        if f < 0.0 {
-            return Err(GcodeImportError::new(
-                motion.source_line,
-                format!("feedrate F{f} must not be negative"),
-            ));
-        }
-        // Inches scale the word by 25.4, which overflows a finite `F` to `inf` (`G20` + `F1e307`).
-        let scaled = f * factor;
-        if !scaled.is_finite() {
-            return Err(GcodeImportError::new(
-                motion.source_line,
-                // `{f:e}` rather than `{f}`: an exponent-notation word round-trips to ~310 digits.
-                format!("feedrate F{f:e} is not finite after unit conversion"),
-            ));
-        }
-        state.feedrate = Some(scaled);
+        state.feedrate = Some(checked_feedrate(f, factor, motion.source_line)?);
     }
     // Zero means "not stated by this file": motion before the first `F` inherits the machine's
     // modal feedrate, which the program does not record. It stays accepted — the program is valid
@@ -786,12 +650,11 @@ fn lift_motion(
             // emitter writes them for GRBL, but lifting them is a parser change this slice does
             // not make, so a g-code round trip drops the channel rather than guessing at it.
             //
-            // Whoever does lift them must look at `emit_normalized_span_lines` first: like the
-            // `CncFrame` preamble, the GRBL power words are *program*-scoped — the `M3` fires once
-            // and the closing `M5` once — so a span emitted on its own carries a prologue and an
-            // epilogue the same span inside the whole-program stream does not, and the span line
-            // accounting there would refuse the rewrite.
+            // Whoever does lift them must look at `emit_source_preserving_spans` first: the GRBL power
+            // words are *program*-scoped (the `M3` fires once and the closing `M5` once), so a span
+            // emitted on its own would switch the beam on and off around itself.
             power: None,
+            at_feed: false,
             dwell_s,
             manual_gcode: None,
             orientation,
@@ -874,6 +737,7 @@ fn lift_motion(
         tool: state.tool,
         // See the dwell branch: `S`/`M3`/`M5` are not lifted in this slice.
         power: None,
+        at_feed: travel && motion.mode != MotionMode::Rapid,
         dwell_s: None,
         manual_gcode: None,
         orientation,
@@ -1046,6 +910,7 @@ fn arc_geometry(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::emit::EmitParams;
     use crate::ir::SegmentKind;
     use crate::{simulate, verify, Contracts};
 
@@ -1230,7 +1095,7 @@ mod tests {
         assert_eq!(lines[2], "G21");
         assert_eq!(lines[3], "G90");
         assert_eq!(lines[4], "M83");
-        assert!(lines[5].starts_with("G0 "));
+        assert!(lines[5].starts_with("G1 "));
         assert_eq!(lines[6], "M104 S210");
         assert_eq!(lines[7], "G21");
         assert_eq!(lines[8], "G90");
@@ -1295,7 +1160,7 @@ mod tests {
         // Non-vacuity: every assertion below is negative, so an empty `lines` would satisfy all of
         // them. Pin that the rewrite actually produced the span's motion first.
         assert!(
-            lines.iter().any(|line| line == "G0 F9000 X0 Y0 Z0.2"),
+            lines.iter().any(|line| line == "G1 F9000 X0 Y0 Z0.2"),
             "the rewritten span lost its motion: {lines:?}"
         );
         for frame_line in ["G21 G17 G90", "G54", "T1 M6", "S10000 M3", "M8"] {
@@ -1388,8 +1253,8 @@ mod tests {
         assert_eq!(lines[4], "G92 E0");
         assert_eq!(lines[5], "G1 F1200 X10 E1");
         assert_eq!(lines[6], "G92 E0");
-        assert_eq!(lines[10], "G92 E1");
-        assert_eq!(lines[11], "G1 X20 E2");
+        assert_eq!(lines[10], "G92 E0");
+        assert_eq!(lines[11], "G1 X20 E1");
     }
 
     /// A `robot-krl` profile reaching the source-preserving rewrite is refused, not spliced.

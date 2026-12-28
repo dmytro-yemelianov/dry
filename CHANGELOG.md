@@ -10,6 +10,52 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
 ## [Unreleased]
 
 ### Security
+- **Imported `G1`/`G2`/`G3` moves are no longer output as rapids.** A move without an `E` word was
+  written as `G0`, so every cut of a milling program became a rapid in `emit` and `rewrite-gcode`, for
+  all g-code flavors as well as IRBCAM, APT, KRL and STEP-NC, with or without a mill profile. Do not run
+  CNC programs that earlier versions imported and wrote out again. Slicer travels written as `G1` now
+  stay `G1` too.
+- **`rewrite-gcode` and `upload --rewrite` no longer drop moves after homing or an origin reset.** An axis
+  equal to its last written value was left out even when `G28`, `G92`, a tool change or a macro had moved
+  the machine in between, so `G1 Z10` after `G28` disappeared. Rewritten spans also left `G21`, `G90` and
+  the extruder mode in force, which changed the meaning of kept lines: `G92 X1` in an inch program
+  became 1 mm. Check files rewritten by earlier versions, above all the first moves after homing.
+- **`rewrite-gcode` now rewrites only plain motion lines and copies everything else.** A move on a line
+  with another command was not seen, so in `Z-1 M8` followed by `G0 Z5` the retract was dropped and the
+  next rapid crossed at Z-1. Holes after `G81` became rapids, `G18`/`G19` arcs became XY arcs, `M3`,
+  `M8` and `S` words on a move were deleted, and `G93` moves lost their `F`. All of these are now kept
+  as written. Do not run CNC programs rewritten by earlier versions that contain any of them.
+- **Travel reordering no longer changes where a toolpath ends.** `--mode max` and `--reorder-travel` could
+  print another run last, so the next kept line extruded in a straight line across the part. They could
+  also print a higher layer before a lower one. The first and last run now keep their places, runs only
+  trade places within a layer, and an order that is not shorter is not used. `rewrite-gcode` refuses any
+  replacement that ends elsewhere than the source. Check files written by earlier versions with either
+  option.
+- **`--mode max` and `--reorder-travel` no longer lose retractions.** Coasting removed a `G1 E-0.8` at the end
+  of a run and kept the `G1 E0.8` after the travel, so the nozzle oozed on every such travel and
+  over-extruded after it. Coasting now acts on the last bead before the retraction. Reordering keeps each
+  prime behind its own retraction. Do not print files that earlier versions wrote with either option if
+  the slicer retracts with `E` words.
+- **Merging no longer changes a bead.** `optimize`, every `rewrite-gcode` mode, `--optimize` and
+  `upload --rewrite` joined straight moves whatever they extruded. A bead followed by a wipe in the same
+  direction (`G1 X10 E1`, `G1 X12 E-0.4`) became one thin bead that was 2 mm too long, and the prime after
+  the travel then pushed out more than had been retracted. A bead and a thinner one after it were averaged.
+  Moves are now joined only if each keeps its filament per millimetre, apart from rounding. Do not print
+  files that earlier versions wrote if the slicer wipes while retracting.
+- **`rewrite-gcode` handles programs with jumps and subprograms.** It deleted the line numbers that `M97`
+  jumps to, and wrote a subprogram called under `G91` in absolute coordinates. Labelled lines are now
+  copied, and modes and position are unknown after a call or label until the file states them again.
+  Motion under `G41`/`G42` is copied as well.
+- **Text and parameters of printer commands are no longer read as moves or modes.** `M117 G91` switched
+  import to relative moves, `M106 P0 S1 X0.8` became a move to X0.8, and `M109 S200 B230` failed the import.
+  `M38 G91` is a file name on a printer and a mode change on a mill, so `rewrite-gcode` copies all motion
+  after such a line until the file states its modes again. A comment in parentheses, as in `M30 (END)`, is
+  not such text, except in a program for a printer. A `;` or `*` inside one no longer hides the rest of
+  the line, so the `G91` in `M8 (A;B) G91` is seen.
+- **`import-gcode` says what it leaves out.** Spindle and coolant words, canned cycles, offsets and arcs
+  outside `G17` are not part of the IR, and a program emitted from it lacks them. They are now listed on
+  stderr and by `review-gcode`. `Z5 M9` and `G90 X10` are imported as the moves they are, a hole after
+  `G81` is no longer imported as a rapid, and a `G18`/`G19` arc is no longer imported as an XY arc.
 - **ABB RAPID output is disabled.** The emitter wrote mm/min feedrates as mm/s `speeddata`, so
   programs ran 60 times too fast. It also gave moves without an orientation a tool-up pose and
   silently dropped splines and manual g-code. `dry emit --format robot-rapid`, profiles with
@@ -34,6 +80,21 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
   `ed25519-dalek` 2 to 3 (licence verification), `zip` 0.6 to 9.0.5 (tests only), rustls, quinn,
   serde_json, vite, undici and ws. `cargo audit` reports no vulnerabilities in any lockfile, and the
   npm audit gates pass.
+
+### Added
+- **Dry IR segments have an optional `at_feed` marker**, set by g-code import on a travel commanded at a
+  feedrate. Toolpaths without it are encoded byte for byte as before. With it, `DRY0` is written at
+  `enc_ver 4` and `DRY1` sets flag bit 23, so older readers refuse the file. Older `DRY2` and 3MF
+  readers see a feed move. Older JSON readers ignore the marker.
+- `ImportedGcode::rewrite_spans` in `dry-core` returns the spans a rewrite may replace, and
+  `with_rewritten_spans` the whole toolpath with them in place. `emit_source_preserving_spans` takes one
+  toolpath per rewrite span instead of one per motion span.
+
+### Changed
+- `rewrite-gcode` copies motion lines it cannot state exactly, such as a relative move at the start of a
+  file, and reports how many. The savings `dry explain` predicts are computed over the same spans.
+- Plasma, laser and `reverse` refuse a marked move, because neither a traverse nor a cut is known to be
+  right. Dexel stock simulation now removes material along it.
 
 ## [0.12.0] - 2026-09-09
 

@@ -5,12 +5,14 @@
 //! full Dry [`crate::Toolpath`].
 
 mod lift;
+mod rewrite;
 
 pub use lift::{
     import_gcode, import_gcode_reader, import_gcode_reader_with_map, import_gcode_with_map,
     import_parsed_gcode, import_parsed_gcode_with_map, GcodeImportError, GcodeImportParams,
     GcodeMotionSpan, ImportedGcode,
 };
+pub use rewrite::GcodeRewriteSpan;
 
 use std::io::{BufRead, BufReader, Read};
 
@@ -284,7 +286,11 @@ fn parse_line(
     // [`line_dialect`] is evaluated only when the scan fails, which is equivalent to running it
     // first: on a line that scans, the strict word list is what a lenient scan would have produced
     // anyway, and no dialect widens what the scanner accepts.
-    let words = match parse_words(source_line, code) {
+    let words = match free_text_command(code) {
+        Some(command) => Ok(vec![command]),
+        None => parse_words(source_line, code),
+    };
+    let words = match words {
         Ok(words) => words,
         Err(failure) => match recovered_command(line_dialect(code), &failure) {
             Some(command) => vec![command],
@@ -304,6 +310,20 @@ fn parse_line(
         state_after: *state,
         record,
     })
+}
+
+/// The command of a line whose remainder is a message, a file name or a stored macro. `M117 G91` shows
+/// "G91"; it does not switch to relative moves.
+fn free_text_command(code: &str) -> Option<GcodeWord> {
+    leading_command(code).filter(takes_free_text)
+}
+
+fn takes_free_text(command: &GcodeWord) -> bool {
+    command.letter == 'M'
+        && matches!(
+            rounded_code(command.value),
+            Some(16 | 20 | 23 | 28 | 30 | 32 | 36 | 38 | 117 | 118 | 550 | 810..=819 | 928)
+        )
 }
 
 fn split_comment(raw: &str) -> (&str, Option<String>) {
@@ -614,6 +634,9 @@ fn classify_record(
     let mut state_record = None;
     let mut process_record = None;
     let mut other = None;
+    // The line's axis words belong to one of its other commands, not to the active motion command.
+    let mut owned = false;
+    let mut replaces_motion = false;
     for word in words {
         match (word.letter, rounded_code(word.value)) {
             ('G', Some(0)) => {
@@ -653,6 +676,7 @@ fn classify_record(
             }
             ('G', Some(92)) => {
                 state_record = Some(StateCommand::SetPosition);
+                owned = true;
             }
             // The KRL markers are collected apart from `explicit_motion` and only promoted below,
             // once the whole line is known: three of the four are also real RS-274 word letters.
@@ -665,10 +689,12 @@ fn classify_record(
             ('M', Some(82)) => {
                 state.extrusion_mode = ExtrusionMode::Absolute;
                 state_record = Some(StateCommand::ExtrusionMode(ExtrusionMode::Absolute));
+                owned = true;
             }
             ('M', Some(83)) => {
                 state.extrusion_mode = ExtrusionMode::Relative;
                 state_record = Some(StateCommand::ExtrusionMode(ExtrusionMode::Relative));
+                owned = true;
             }
             ('M', Some(104 | 109)) => {
                 if let Some(temp) = word_value(words, 'S').or_else(|| word_value(words, 'R')) {
@@ -676,13 +702,16 @@ fn classify_record(
                 } else {
                     other.get_or_insert(('M', word.value));
                 }
+                owned = true;
             }
             ('M', Some(106)) => {
                 let speed = word_value(words, 'S').map_or(1.0, fan_ratio_from_s);
                 process_record = Some(ProcessCommand::Fan(speed));
+                owned = true;
             }
             ('M', Some(107)) => {
                 process_record = Some(ProcessCommand::Fan(0.0));
+                owned = true;
             }
             ('M', Some(221)) => {
                 if let Some(percent) = word_value(words, 'S') {
@@ -690,6 +719,7 @@ fn classify_record(
                 } else {
                     other.get_or_insert(('M', word.value));
                 }
+                owned = true;
             }
             ('T', Some(tool)) if tool >= 0 => {
                 process_record = Some(ProcessCommand::Tool(tool as u32));
@@ -701,9 +731,17 @@ fn classify_record(
             // that reader to a spindle-coolant code that is not there.
             (letter @ ('G' | 'M'), _) => {
                 other.get_or_insert((letter, word.value));
+                let code = rewrite::tenths(word.value);
+                replaces_motion |= letter == 'G' && rewrite::replaces_motion(code);
+                owned |= !leaves_axes_to_motion(letter, code);
             }
             _ => {}
         }
+    }
+
+    // `X20` after `G81 ...` is another hole, not a rapid to X20.
+    if replaces_motion && explicit_motion.is_none() {
+        state.motion = None;
     }
 
     // A KRL marker is a *command* only on a line that states no G/M/T command of its own. `Q`, `L`
@@ -747,8 +785,9 @@ fn classify_record(
     let has_motion_words = has_axis_motion_words || has_dwell_words;
     // An explicit but unsupported G/M command owns the line. Do not reinterpret its axis-like
     // arguments through the previous modal motion (for example, `G28 X Y` after `G1` is homing,
-    // not a linear move).
-    let modal_motion = if state_record.is_none() && other.is_none() && has_motion_words {
+    // not a linear move). A mode, spindle, coolant or offset word does not: `Z5 M9` and `G90 X10`
+    // move, and reading them as anything less loses the move.
+    let modal_motion = if !owned && has_motion_words {
         state.motion
     } else {
         None
@@ -804,6 +843,17 @@ fn classify_record(
         GcodeRecord::Other { letter, value }
     } else {
         GcodeRecord::Comment
+    }
+}
+
+/// Whether an unmodeled RS-274 command leaves the axis words on its line to the active motion command.
+fn leaves_axes_to_motion(letter: char, tenths: i32) -> bool {
+    match letter {
+        'G' => matches!(
+            tenths,
+            170 | 180 | 190 | 400 | 430 | 490 | 540..=593 | 610 | 640 | 930 | 940 | 950
+        ),
+        _ => matches!(tenths, 30 | 40 | 50 | 70 | 80 | 90),
     }
 }
 
@@ -925,6 +975,33 @@ mod tests {
                 value: 28.0
             }
         );
+    }
+
+    /// `Z5 M9` and `G90 X10` move on an RS-274 controller. `M221 X0` (Bambu's soft endstops) does not.
+    #[test]
+    fn axis_words_beside_a_command_are_motion_only_where_the_command_leaves_them() {
+        let source =
+            "G1 X1\nZ5 M9\nG90 X10\nG54 X3\nM221 X0 Y0 Z0\nM104 X0\nM83 X2\nM205 X8\nG92 X4\n";
+        let motion: Vec<bool> = parse_gcode_lines(source)
+            .unwrap()
+            .iter()
+            .map(|line| matches!(line.record, GcodeRecord::Motion(_)))
+            .collect();
+        assert_eq!(
+            motion,
+            [true, true, true, true, false, false, false, false, false]
+        );
+    }
+
+    #[test]
+    fn a_canned_cycle_ends_the_active_motion_command() {
+        let lines =
+            parse_gcode_lines("G0 X1\nG81 X10 Z-5 R2\nX20\nG80\nX30\nG0 X40\nX50\n").unwrap();
+        let motion: Vec<bool> = lines
+            .iter()
+            .map(|line| matches!(line.record, GcodeRecord::Motion(_)))
+            .collect();
+        assert_eq!(motion, [true, false, false, false, false, true, true]);
     }
 
     #[test]

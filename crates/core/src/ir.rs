@@ -110,6 +110,15 @@ pub struct Segment {
     /// `None` (never commanded).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub power: Option<f64>,
+    /// A `travel` that the source commanded at a feedrate (`G1`/`G2`/`G3`), not as a rapid.
+    ///
+    /// `travel` says the move deposits nothing; it does not say how the machine interpolates it. In
+    /// imported G-code the two come apart: a mill cuts with `G1` and no `E`, and slicers write their
+    /// travels as `G1` too. Every target therefore asks [`Segment::is_rapid`], never `travel` alone.
+    /// Omitted from the wire form when `false`, and carries no meaning when `travel` is `false`, since
+    /// a depositing move is always at feed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub at_feed: bool,
     /// Dwell duration (s) — present only for [`SegmentKind::Dwell`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dwell_s: Option<f64>,
@@ -123,6 +132,13 @@ pub struct Segment {
     /// Spline control points — present only when kind == `SegmentKind::Spline`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub control_points: Option<Vec<[Length; 3]>>,
+}
+
+impl Segment {
+    /// Whether the move may be commanded as a rapid: a travel the source did not state a feed for.
+    pub fn is_rapid(&self) -> bool {
+        self.travel && !self.at_feed
+    }
 }
 
 /// The self-describing IR **header**: optional provenance and declared invariants. Every field is

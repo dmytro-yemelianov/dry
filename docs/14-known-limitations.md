@@ -70,6 +70,82 @@ Two outputs were unsafe and are switched off until they are properly fixed. Both
   each side. Check any `G2`/`G3` in files rewritten by earlier versions against the original. Curves
   authored or imported as arcs are unaffected; curves made of short lines now stay lines.
 
+## Rewriting an existing program
+
+`rewrite-gcode` and `upload --rewrite` replace plain motion and copy every other line. A line is
+rewritten only if all of its words are motion words Dry models (`G0`-`G3`, `X Y Z E F`, `I J` on an
+arc), it runs in a mode Dry models, and it starts from a state the file itself establishes. The CLI
+reports how many motion lines it kept.
+
+- **Copied, not rewritten:** a move with any other word on its line (`M8`, `S`, rotary words, `G90 X10`),
+  every line of a canned cycle, arcs outside `G17` or with absolute centres (`G90.1`), all motion under
+  `G93`/`G95` or `G70`/`G71`, dwells, `G0` with an `E` word, relative moves and arcs from an unknown
+  position, beads from a partly unknown one, motion under cutter compensation (`G41`/`G42`), and all motion after a `G` code that is not on
+  Dry's list.
+- **Subprograms and jumps are not followed.** After `M96`-`M99`, `M198`, `M47` or a Siemens `L` call, and at
+  every `N` or `O` label of a file that has one, position, units, distance mode, extruder mode, plane and
+  the active motion command are unknown until the file states them again. Labelled lines in such a file
+  are copied, because a jump may name them. Import reads the file from top to bottom, so its IR holds a
+  subprogram once, where it is written, however often it is called.
+- **Words after a file name command are ambiguous.** Import reads the rest of `M16`, `M20`, `M23`, `M28`,
+  `M30`, `M32`, `M36`, `M38`, `M550`, `M810`-`M819` and `M928` as text, and lists the line. A mill may read
+  `M38 G91` as a mode change, so after such a line with words on it, and after a line that scans only in
+  part and names a `G` or `M` word (`G28 X G91`), every mode and position is unknown to the rewrite until
+  the file states it again. That includes `G94` and `G40`, which few files repeat.
+- **Comments in parentheses are recognised in part.** `M30 (END)` and `M8 (SEE G54)` hide nothing, so the
+  rewrite goes on after them. A program that uses an extruder or a heater is taken for a printer's, whose
+  firmware may not know such comments, and there the text still counts as words. So does everything after a
+  parenthesis that is not closed or has another one inside. A line that starts with a comment, and a move
+  with one, are still refused at import.
+- **Fanuc lathe dialects are not supported.** With G-code system A, `G90`, `G92` and `G94` are cutting
+  cycles and `X` is a diameter. Dry reads them as modes and an origin reset. Do not rewrite such files.
+- **A copied line makes unknown what it may change.** `G28` (with or without axes), `G30`, `G53`-`G59`,
+  tool-length offsets, `G92`, and moves with other words on the line make every position unknown. Tool
+  changes and unknown commands also make the extruder coordinate, flow and feedrate unknown. The next
+  rewritten move states its axes again instead of leaving them out.
+- **Copied lines run in their own units and modes.** `G20`, `G91`, `M82`/`M83`, the extruder coordinate,
+  the flow factor, the feedrate and the motion command are put back after each rewritten span.
+- **Modes changed inside a macro or subprogram stay unknown.** After an unknown `M` or `T` command Dry
+  forgets positions but still assumes the units, distance mode and plane the file last stated. The same
+  holds for a called subprogram in another file that changes `G93`, `G68`, `G90.1` or `G41`. Macros
+  with named parameters (`PRINT_START BED=60`) are refused at import.
+- **`G90`/`G91` are read as not affecting `E`.** Marlin 2 lets them switch the extruder mode too. A file
+  that relies on that, stating `G90` after `M83` and then absolute `E` values, is misread.
+- **`--mode max` lifts CNC cuts.** Its z-hop pass raises every move that deposits nothing, which on a
+  mill is every cut, and the safety gate accepts the result. `--optimize --reorder-travel` changes such
+  moves too. Use `safe` for CNC programs.
+- **`M221` scales extrusion but not retraction.** Import applies the flow factor to positive `E` only, so
+  under `M221 S90` a rewrite retracts 0.8 mm for `E-0.8` and primes 0.72 mm for `E0.8`. Firmware may well
+  scale both; this has not been tested on a machine. Compare the primes in a rewritten file that uses
+  `M221` and retracts with `E` words.
+- **Merging allows for rounding.** Moves in one straight line become one only if each keeps its `E` per
+  millimetre, to within 0.00001 mm of `E` and 0.001 mm of length, the steps in which programs are
+  written. A move that extrudes, one that takes filament back and one without extrusion are never merged
+  with each other. `E` stated to fewer than five decimals can leave straight moves unmerged.
+- **A `T` word on a heater, fan or flow command is read as a tool change.** After `M104 S200 T1` the IR names
+  tool 1 and does not have the temperature. The line itself is copied.
+
+A `G1`/`G2`/`G3` without an `E` word is a non-depositing travel in the IR, for slicer files and mills
+alike. It carries `at_feed`, and no output turns it into a rapid. Two consequences remain:
+
+- **`verify` does not judge such a move against a machine feedrate range.** Speed and flow rules cover
+  depositing moves only, so a clean report says nothing about CNC feeds.
+- **Some outputs refuse it.** Plasma and laser output need to know whether the beam is on, which import
+  does not recover, and `reverse` has no design operation for it. A version of Dry older than the marker
+  refuses it in `DRY0` and `DRY1` and reads a feed move in `DRY2` and 3MF, but ignores the marker in
+  JSON, where it would output a rapid again.
+
+## Emitting an imported program
+
+`import-gcode` followed by `emit` is not a copy. **The IR has no place for some commands, and the emitted
+program lacks them**: spindle and coolant words, canned cycles and the holes that follow them, arcs
+outside `G17`, tool-length and work offsets, and every command Dry does not know. `import-gcode` lists
+the affected lines on stderr and `review-gcode` reports them as `unmodeled-gcode`. The library and SDK
+import functions return only the toolpath, without that list; in Rust, `import_gcode_with_map` has it.
+A dwell whose time is in `X` or `U` (`G4 X2`) is listed too. A left-out arc also leaves a gap that `verify` reports as `continuity`. Feedrates under `G93`/`G95` are
+read as mm/min, coordinates under `G70` as the units last stated, and `G4 P` always as milliseconds. To
+change a program and keep its other commands, use `rewrite-gcode`.
+
 ## Cross-target parity is not uniform
 
 Dry's SDKs do **not** all expose the same engine. The Python, wasm and TypeScript bindings carry the
@@ -149,7 +225,7 @@ flag set here covers yet.
 - **A depositing travel is reported, not refused.** `travel-extrudes` is always-on but a **warning**, so
   IR whose `travel` flag disagrees with its own `volume` still passes `verify` and still exits `0`. The
   finding is located and counted; it just does not gate. The reason is that `travel` is a *classification*
-  and, for imported G-code, an *inferred* one — "`G0`, or no `E` word" — while Marlin, Klipper and
+  and, for imported G-code, an *inferred* one — "`G0`, or no `E` word" (`at_feed` tells the two apart) — while Marlin, Klipper and
   RepRapFirmware all execute `G0` as an ordinary move that honours an `E` word, which is exactly how
   OrcaSlicer's stock start G-code writes purge/prime lines (Bambu X1C and Prusa MK4 profiles alike). As an
   error the rule failed `dry review-gcode` on every stock file tried while nothing unsafe was commanded. What is genuinely lost is

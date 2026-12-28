@@ -37,6 +37,7 @@ fn iso_astm_52915_3mf_toolpath_full_roundtrip() {
                 flow: None,
                 tool: None,
                 power: None,
+                at_feed: false,
                 dwell_s: None,
                 manual_gcode: None,
                 orientation: Some([
@@ -73,6 +74,7 @@ fn iso_astm_52915_3mf_toolpath_full_roundtrip() {
                 flow: None,
                 tool: None,
                 power: None,
+                at_feed: false,
                 dwell_s: None,
                 manual_gcode: None,
                 orientation: None,
@@ -105,6 +107,7 @@ fn iso_astm_52915_3mf_toolpath_full_roundtrip() {
                 flow: None,
                 tool: None,
                 power: None,
+                at_feed: false,
                 dwell_s: Some(1.5),
                 manual_gcode: None,
                 orientation: None,

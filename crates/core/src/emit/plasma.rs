@@ -112,6 +112,14 @@ pub fn emit_plasma_waterjet(
                 seg.speed.value()
             )));
         }
+        // Not a rapid, and not known to be a cut either: import does not lift the torch commands, so
+        // neither a traverse with the torch off nor a pierce would be the source's move.
+        if seg.travel && seg.at_feed {
+            return Err(crate::codec::CodecError::Other(
+                "cannot emit an imported G1/G2/G3 for a torch: whether it cuts is not known"
+                    .to_string(),
+            ));
+        }
         let is_rapid = seg.travel || seg.speed <= crate::units::Feedrate::ZERO;
 
         let [Some(ex), Some(ey), _] = [seg.end[0], seg.end[1], seg.end[2]] else {

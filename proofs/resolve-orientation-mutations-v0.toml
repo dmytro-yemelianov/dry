@@ -4,7 +4,9 @@ source = "crates/core/src/resolve.rs"
 # Re-pinned 2026-08-30 for fluent SDK, clothoid, and lathe additions.
 # Re-pinned 2026-08-30 for a rustfmt-only reformat of resolve.rs (line wrapping in
 # `Design::feedrate` and `Design::verify`); no mutated expression changed.
-source_sha256 = "a11bae910040222815f1e6a0c0d3912e9b85c5cfa51b69c25116b0c69031fb4f"
+# Re-pinned 2026-12-28 for the `Segment::at_feed` marker. The reviewed diff is exactly nine added
+# lines, `at_feed: false,` in each `Segment` literal; no mutated expression changed.
+source_sha256 = "4f11b9ff2a76796bd24a820c472fa32d2be6acb740bc79d0250dd57777e149c1"
 test = "crates/core/tests/resolve_orientation_refinement.rs"
 
 [[mutation]]

@@ -229,7 +229,7 @@ where
         match seg.kind {
             SegmentKind::Line => {
                 let [end_x, end_y, end_z] = end;
-                let zone = if seg.travel { "z50" } else { "fine" };
+                let zone = if seg.is_rapid() { "z50" } else { "fine" };
                 writeln!(
                     writer,
                     "    MoveL [[{end_x:.3}, {end_y:.3}, {end_z:.3}], [{q1:.6}, {q2:.6}, {q3:.6}, {q4:.6}], [0, 0, 0, 0], [9E9, 9E9, 9E9, 9E9, 9E9, 9E9]], {speed_str}, {zone}, tool0\\WObj:=wobj0;"
@@ -331,6 +331,7 @@ mod tests {
             fan: None,
             flow: None,
             tool: None,
+            at_feed: false,
             dwell_s: None,
             manual_gcode: None,
             orientation: None,
@@ -377,6 +378,7 @@ mod tests {
                 ..rapid_segment(SegmentKind::Arc)
             },
             Segment {
+                at_feed: false,
                 dwell_s: Some(1.5),
                 ..rapid_segment(SegmentKind::Dwell)
             },
@@ -492,6 +494,7 @@ mod tests {
         centre.centre = Some([Length(f64::NEG_INFINITY), Length::mm(10.0)]);
 
         let dwell = Segment {
+            at_feed: false,
             dwell_s: Some(f64::NAN),
             ..rapid_segment(SegmentKind::Dwell)
         };

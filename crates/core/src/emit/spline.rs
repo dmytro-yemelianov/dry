@@ -95,6 +95,7 @@ where
                                     flow: s.flow,
                                     tool: s.tool,
                                     power: s.power,
+                                    at_feed: s.at_feed,
                                     dwell_s: None,
                                     manual_gcode: None,
                                     orientation: s.orientation,

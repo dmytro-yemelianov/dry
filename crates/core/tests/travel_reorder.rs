@@ -44,9 +44,10 @@ fn extruding_key(tp: &dry_core::Toolpath) -> Vec<String> {
     v
 }
 
-/// Three short extruded horizontal segments (islands) authored in a zig-zag order: island A near the
-/// origin, then island C far away, then island B in the middle. Visiting them in authored order
-/// (A → C → B) crosses the bed twice; the nearest-neighbour order (A → B → C) is shorter.
+/// Four short extruded horizontal segments (islands) authored in a zig-zag order: island A near the
+/// origin, then island C far away, then island B in the middle, then island D beyond C. Visiting them in
+/// authored order (A → C → B → D) crosses the bed twice; the nearest-neighbour order (A → B → C → D) is
+/// shorter, and still begins and ends where the authored one does.
 fn zigzag_islands() -> Design {
     design(
         r#"[{"op":"geometry","width":0.6,"height":0.2},
@@ -55,7 +56,9 @@ fn zigzag_islands() -> Design {
             {"op":"extruder","on":false},{"op":"move","x":100,"y":0,"z":0.2},
             {"op":"extruder","on":true},{"op":"move","x":102,"y":0,"z":0.2},
             {"op":"extruder","on":false},{"op":"move","x":50,"y":0,"z":0.2},
-            {"op":"extruder","on":true},{"op":"move","x":52,"y":0,"z":0.2}]"#,
+            {"op":"extruder","on":true},{"op":"move","x":52,"y":0,"z":0.2},
+            {"op":"extruder","on":false},{"op":"move","x":110,"y":0,"z":0.2},
+            {"op":"extruder","on":true},{"op":"move","x":112,"y":0,"z":0.2}]"#,
     )
 }
 
@@ -105,6 +108,36 @@ fn first_run_is_preserved() {
         t.segments.iter().find(|s| !s.travel).cloned().unwrap()
     };
     assert_eq!(first_in(&tp), first_in(&opt));
+}
+
+/// Whatever follows the toolpath continues from its end, so the last run stays last.
+#[test]
+fn last_run_is_preserved() {
+    let tp = resolve(&zigzag_islands(), &ResolveParams::default());
+    let opt = travel_reorder(&tp);
+    assert_ne!(tp, opt);
+    assert_eq!(tp.segments.last(), opt.segments.last());
+}
+
+/// Nearest-neighbour goes right first and then all the way back: 74 mm where the authored order takes 54.
+#[test]
+fn an_order_that_is_not_shorter_is_not_taken() {
+    let island = |x: i32, y: i32| {
+        format!(
+            r#",{{"op":"extruder","on":false}},{{"op":"move","x":{x},"y":{y},"z":0.2}},
+                {{"op":"extruder","on":true}},{{"op":"move","x":{x},"y":{},"z":0.2}}"#,
+            y + 1
+        )
+    };
+    let ops = format!(
+        r#"[{{"op":"geometry","width":0.6,"height":0.2}}{}{}{}{}]"#,
+        island(0, 0),
+        island(-12, 0),
+        island(10, 0),
+        island(30, 0)
+    );
+    let tp = resolve(&design(&ops), &ResolveParams::default());
+    assert_eq!(travel_reorder(&tp), tp);
 }
 
 #[test]

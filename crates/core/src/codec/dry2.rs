@@ -23,6 +23,12 @@ pub const DRY2_MAGIC: &[u8; 4] = b"DRY2";
 
 /// Row is a travel move rather than an extruding one.
 const FLAG_TRAVEL: u8 = 1 << 0;
+/// Row is a travel commanded at a feedrate ([`Segment::at_feed`]).
+///
+/// Written *instead of* [`FLAG_TRAVEL`]. This format has no encoding version and its readers ignore
+/// bits they do not know, so one built before the bit existed would take a marked travel for a rapid.
+/// Without the travel bit it takes it for a feed move, which is the class that matters to a machine.
+const FLAG_FEED_TRAVEL: u8 = 1 << 3;
 /// The segment's end coordinates were never defined; this row is the flag byte alone.
 ///
 /// Bit 7 rather than the next free low bit: a full row's flag byte can legitimately be `0`, so the
@@ -30,6 +36,14 @@ const FLAG_TRAVEL: u8 = 1 << 0;
 /// written before this bit existed that contains a placeholder is undecodable by construction, so
 /// nothing readable is invalidated by claiming the bit.
 pub const FLAG_NO_COORDS: u8 = 1 << 7;
+
+fn travel_flags(seg: &Segment) -> u8 {
+    match (seg.travel, seg.at_feed) {
+        (true, true) => FLAG_FEED_TRAVEL,
+        (true, false) => FLAG_TRAVEL,
+        (false, _) => 0,
+    }
+}
 
 /// Encode a [`Toolpath`] into the DRY2 delta format.
 pub fn encode_dry2(toolpath: &Toolpath) -> Vec<u8> {
@@ -45,7 +59,8 @@ pub fn encode_dry2(toolpath: &Toolpath) -> Vec<u8> {
     for seg in &toolpath.segments {
         let (Some(ex), Some(ey), Some(ez)) = (seg.end[0], seg.end[1], seg.end[2]) else {
             // Short row: the flag byte alone. Marked so the decoder knows not to read a body.
-            buf.push(FLAG_NO_COORDS);
+            let feed_travel = travel_flags(seg) & FLAG_FEED_TRAVEL;
+            buf.push(FLAG_NO_COORDS | feed_travel);
             continue;
         };
 
@@ -57,10 +72,7 @@ pub fn encode_dry2(toolpath: &Toolpath) -> Vec<u8> {
         let dy = curr_y_um - last_y_um;
         let dz = curr_z_um - last_z_um;
 
-        let mut flags: u8 = 0;
-        if seg.travel {
-            flags |= FLAG_TRAVEL;
-        }
+        let mut flags = travel_flags(seg);
         if seg.speed.value() > 0.0 {
             flags |= 1 << 1;
         }
@@ -103,7 +115,7 @@ fn undefined_segment(flags: u8) -> Segment {
     Segment {
         start: [None; 3],
         end: [None; 3],
-        travel: (flags & FLAG_TRAVEL) != 0,
+        travel: (flags & (FLAG_TRAVEL | FLAG_FEED_TRAVEL)) != 0,
         speed: Feedrate(0.0),
         length: Length(0.0),
         volume: Volume(0.0),
@@ -120,6 +132,7 @@ fn undefined_segment(flags: u8) -> Segment {
         flow: None,
         tool: None,
         power: None,
+        at_feed: (flags & FLAG_FEED_TRAVEL) != 0,
         dwell_s: None,
         manual_gcode: None,
     }
@@ -179,7 +192,7 @@ pub fn decode_dry2(bytes: &[u8]) -> Result<Toolpath, CodecError> {
         let end_y = (curr_y_um as f64) / 1000.0;
         let end_z = (curr_z_um as f64) / 1000.0;
 
-        let travel = (flags & (1 << 0)) != 0;
+        let travel = (flags & (FLAG_TRAVEL | FLAG_FEED_TRAVEL)) != 0;
         let speed = (speed_raw as f64) / 10.0;
 
         let seg = Segment {
@@ -209,6 +222,7 @@ pub fn decode_dry2(bytes: &[u8]) -> Result<Toolpath, CodecError> {
             flow: None,
             tool: None,
             power: None,
+            at_feed: (flags & FLAG_FEED_TRAVEL) != 0,
             dwell_s: None,
             manual_gcode: None,
             orientation: None,

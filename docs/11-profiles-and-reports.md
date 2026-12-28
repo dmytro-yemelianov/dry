@@ -435,7 +435,8 @@ usage error (exit 2).
 `metrics_before`/`metrics_after` are whole-file `Metrics` (§3.2) simulated before and after the rewrite.
 Each entry of `spans` is the per-span ledger: its `span_index` (source order), whether the rewrite was
 `accepted`, the segment count before/after, and `new_error_rules` — the error rule ids the rewrite would
-have **introduced** (empty when accepted). `file`/`profile` are `null` when not supplied.
+have **introduced** (empty when accepted). `file`/`profile` are `null` when not supplied. Motion
+lines that are copied rather than rewritten belong to no span; stderr says how many there are.
 
 When `--json` is set the `RewriteReport` goes to stdout and the rewritten G-code goes to the (required)
 `--out` file. Without `--json`, the rewritten G-code is emitted as before and a one-line accept/reject
@@ -448,9 +449,9 @@ differ only in the IR→IR pipeline they run:
 
 | mode | pipeline | what it does |
 | --- | --- | --- |
-| `safe` | `merge_collinear` | geometry canonicalisation only (no metric or order change) |
+| `safe` | `merge_collinear` | geometry canonicalisation only (no metric or order change). Moves are joined only if each keeps its filament per millimetre, to within the rounding of the file |
 | `balanced` | `safe` + `adaptive_speed` | also shapes feedrate at sharp junctions / tight arcs; no reordering. Consumes the profile's `machine.kinematics` (§1) when present — its max acceleration sets the arc centripetal limit and its max junction velocity caps the per-junction feedrate; absent, it uses the built-in 500 mm/s² default with no junction cap |
-| `max` | `balanced` + `coasting` + `travel_reorder` + `z_hop` | the full order-changing pipeline: trims ooze, reorders independent extrusion runs to cut travel, and lifts the nozzle on travels |
+| `max` | `balanced` + `coasting` + `travel_reorder` + `z_hop` | the full order-changing pipeline: trims ooze, reorders independent extrusion runs within a layer to cut travel (the first and last run of a span keep their places, and so do runs next to a change between retracted and unretracted travels), and lifts the nozzle on travels |
 
 **Arc fitting is disabled in every mode.** The `arc_fit` pass checked only the vertices of a run against
 the fitted circle, not how far each chord lies from the arc, so four sides of a square became one full

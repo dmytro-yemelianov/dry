@@ -79,6 +79,7 @@ fn base() -> Segment {
         flow: None,
         tool: None,
         power: None,
+        at_feed: false,
         dwell_s: None,
         manual_gcode: None,
         orientation: None,
@@ -311,6 +312,7 @@ fn specs() -> Vec<Spec> {
             volume: Volume(0.0),
             filament: Length::mm(0.0),
             kind: SegmentKind::Dwell,
+            at_feed: false,
             dwell_s: Some(0.5),
             ..base()
         }]),
@@ -504,6 +506,49 @@ fn specs() -> Vec<Spec> {
                 kind: SegmentKind::ManualGcode,
                 manual_gcode: Some("M117 cut complete".to_string()),
                 power: Some(0.0),
+                ..base()
+            },
+        ]),
+    });
+
+    out.push(Spec {
+        name: "feed_travel",
+        design: None,
+        description:
+            "A rapid approach, then a cut that deposits nothing: `travel` with `at_feed`, as \
+                      g-code import lifts a G1 without an E word. Exercises the DRY0 enc_ver 4 \
+                      bitmap (which follows `power`), DRY1 flag bit 23, and G1 instead of G0.",
+        feature_tags: &["travel", "at-feed", "rs274", "enc-ver-4"],
+        frozen: true,
+        emit: Some(EmitParams {
+            flavor: FirmwareFlavor::Rs274,
+            ..EmitParams::default()
+        }),
+        ir: tp(vec![
+            Segment {
+                travel: true,
+                speed: Feedrate(3000.0),
+                volume: Volume(0.0),
+                filament: Length::mm(0.0),
+                ..base()
+            },
+            Segment {
+                start: [
+                    Some(Length::mm(10.0)),
+                    Some(Length::mm(0.0)),
+                    Some(Length::mm(0.2)),
+                ],
+                end: [
+                    Some(Length::mm(10.0)),
+                    Some(Length::mm(0.0)),
+                    Some(Length::mm(-2.0)),
+                ],
+                travel: true,
+                at_feed: true,
+                speed: Feedrate(100.0),
+                length: Length::mm(2.2),
+                volume: Volume(0.0),
+                filament: Length::mm(0.0),
                 ..base()
             },
         ]),

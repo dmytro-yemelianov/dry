@@ -7,16 +7,16 @@ mod printer_registry;
 use clap::{Parser, Subcommand, ValueEnum};
 use dry_core::{
     apply_gated, emit_irbcam_to_writer, emit_otp_to_writer, emit_step_nc, emit_stream_to_writer,
-    import_apt_reader_with_limits, import_apt_reader_with_map, import_gcode_reader,
-    import_gcode_reader_with_map, import_klipper, optimize_aggressive_pipeline, optimize_pipeline,
-    parse_bounds_csv, parse_speed_range_csv, resolve_checked, simulate, simulate_stream,
+    import_apt_reader_with_limits, import_apt_reader_with_map, import_gcode_reader_with_map,
+    import_klipper, optimize_aggressive_pipeline, optimize_pipeline, parse_bounds_csv,
+    parse_speed_range_csv, resolve_checked, simulate, simulate_stream,
     trace_summary_with_analytics, trace_summary_with_sources, try_pocket_design, try_tpms_ops,
     verify, verify_stream, AngleUnit, AptFrame, AptImportLimits, AptImportParams, AptUnits,
     BatchFileResult, Contracts, CutMode, Design, DwellPolicy, EmitParams, ExtrusionCarry,
-    FirmwareFlavor, GcodeImportParams, IrbcamEmitStats, IrbcamFrame, IrbcamLayout, Kinematics,
-    KrlFrame, OptimizeMode, OtpEmitStats, PocketOptions, PocketShape, Profile, RapidEncoding,
-    ReviewBatch, RewriteReport, RewriteSpanResult, Toolpath, TpmsOptions, TraceAnalyticsOptions,
-    UnknownMajorWordPolicy, REFERENCE_FIVE_AXIS_MACHINE,
+    FirmwareFlavor, GcodeImportParams, ImportedGcode, IrbcamEmitStats, IrbcamFrame, IrbcamLayout,
+    Kinematics, KrlFrame, OptimizeMode, OtpEmitStats, PocketOptions, PocketShape, Profile,
+    RapidEncoding, ReviewBatch, RewriteReport, RewriteSpanResult, Toolpath, TpmsOptions,
+    TraceAnalyticsOptions, UnknownMajorWordPolicy, REFERENCE_FIVE_AXIS_MACHINE,
 };
 use std::fs;
 use std::io::Write;
@@ -1362,6 +1362,29 @@ fn require(value: Option<f64>, flag: &str) -> f64 {
     value.unwrap_or_else(|| die(format!("{flag} is required for the selected --shape")))
 }
 
+/// Say on stderr what the Dry IR will not carry. A program emitted from it lacks these commands, and
+/// unlike `rewrite-gcode` nothing puts them back.
+fn warn_unmodeled(imported: &ImportedGcode) {
+    let missing = &imported.unmodeled_commands;
+    if missing.is_empty() {
+        return;
+    }
+    eprintln!(
+        "warning: {} source line(s) have commands or moves that the Dry IR does not carry, and a \
+         program emitted from it will lack them:",
+        missing.len()
+    );
+    for command in missing.iter().take(10) {
+        eprintln!(
+            "  line {}: {} in {:?}",
+            command.source_line, command.command, command.raw
+        );
+    }
+    if missing.len() > 10 {
+        eprintln!("  ... and {} more (see review-gcode)", missing.len() - 10);
+    }
+}
+
 /// The wire label for an [`OptimizeMode`], used for the `RewriteReport.mode` string and stderr summary.
 fn optimize_mode_label(mode: OptimizeMode) -> &'static str {
     match mode {
@@ -2339,9 +2362,10 @@ fn run(cli: Cli) -> ExitCode {
                 line_width,
                 layer_height,
             );
-            let tp = import_gcode_reader(input, &params)
+            let imported = import_gcode_reader_with_map(input, &params)
                 .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
-            let json = tp.to_json();
+            warn_unmodeled(&imported);
+            let json = imported.toolpath.to_json();
             match out {
                 Some(path) => fs::write(&path, json + "\n")
                     .unwrap_or_else(|e| die(format!("cannot write {path}: {e}"))),
@@ -3070,16 +3094,8 @@ fn run(cli: Cli) -> ExitCode {
             let imported = import_gcode_reader_with_map(input, &params)
                 .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
             // cnc_frame is intentionally left None (not wired from `profile`) here: this path calls
-            // `emit_source_preserving_spans`, which emits each span in isolation to line up with a
-            // separately-emitted flattened reference (see `emit_normalized_span_lines` in
-            // dry-core's gcode/lift.rs) to recover per-span line offsets. If cnc_frame were set,
-            // every span — not just the first — would grow its own copy of the G21/G54/T../S../M3
-            // preamble, which would either desync that line-count accounting (corrupting the
-            // splice) or, if accounting happened to survive, duplicate the frame once per span and
-            // strand `emit`'s M30 postamble mid-file instead of at the true end. Wiring this
-            // correctly needs a design decision in dry-core (e.g. an internal frame-suppression
-            // knob for non-leading spans), tracked as follow-up, not blindly copied from the `Emit`
-            // arm's fix.
+            // `emit_source_preserving_spans`, which splices motion between source lines and never
+            // writes a program frame. The source keeps its own preamble and postamble.
             let emit_params = EmitParams {
                 relative_e: !absolute_e,
                 travel_g1_e0: false,
@@ -3098,11 +3114,17 @@ fn run(cli: Cli) -> ExitCode {
                 otp_frame: Default::default(),
             };
 
-            let span_tp = |range: std::ops::Range<usize>| Toolpath {
-                version: imported.toolpath.version,
-                meta: imported.toolpath.meta.clone(),
-                segments: imported.toolpath.segments[range].to_vec(),
-            };
+            let spans = imported.rewrite_spans();
+            let motion_lines = imported.toolpath.segments.len();
+            let rewritten: usize = spans.iter().map(|span| span.span.segment_count).sum();
+            if rewritten < motion_lines {
+                eprintln!(
+                    "rewrite-gcode: {} of {motion_lines} motion lines kept as written: they carry \
+                     other words, run in a mode Dry does not rewrite, or start from a state the file \
+                     does not establish",
+                    motion_lines - rewritten
+                );
+            }
 
             if let Some(mode) = mode {
                 // gated optimisation: rewrite each motion span only if it introduces no new verifier
@@ -3121,15 +3143,12 @@ fn run(cli: Cli) -> ExitCode {
                     );
                 }
                 let mut span_toolpaths = Vec::new();
-                let mut before_segs = Vec::new();
-                let mut after_segs = Vec::new();
+                let mut source_toolpaths = Vec::new();
                 let mut span_results = Vec::new();
-                for (index, span) in imported.motion_spans().into_iter().enumerate() {
-                    let span_toolpath = span_tp(span.segment_range());
+                for (index, span) in spans.into_iter().enumerate() {
+                    let span_toolpath = span.toolpath;
                     let segment_count_before = span_toolpath.segments.len();
                     let result = apply_gated(&span_toolpath, &contracts, mode, kinematics);
-                    before_segs.extend(span_toolpath.segments.iter().cloned());
-                    after_segs.extend(result.toolpath.segments.iter().cloned());
                     span_results.push(RewriteSpanResult {
                         span_index: index,
                         accepted: result.accepted,
@@ -3137,6 +3156,7 @@ fn run(cli: Cli) -> ExitCode {
                         segment_count_after: result.toolpath.segments.len(),
                         new_error_rules: result.new_error_rules,
                     });
+                    source_toolpaths.push(span_toolpath);
                     span_toolpaths.push(result.toolpath);
                 }
                 let rewritten_lines = imported
@@ -3144,16 +3164,8 @@ fn run(cli: Cli) -> ExitCode {
                     .unwrap_or_else(|e| die(format!("cannot rewrite {file}: {e}")));
                 let rewritten = rewritten_lines.join("\n");
 
-                let before_tp = Toolpath {
-                    version: imported.toolpath.version,
-                    meta: imported.toolpath.meta.clone(),
-                    segments: before_segs,
-                };
-                let after_tp = Toolpath {
-                    version: imported.toolpath.version,
-                    meta: imported.toolpath.meta.clone(),
-                    segments: after_segs,
-                };
+                let before_tp = imported.with_rewritten_spans(&source_toolpaths);
+                let after_tp = imported.with_rewritten_spans(&span_toolpaths);
                 let mut report = RewriteReport::build(
                     Some(file.clone()),
                     profile_label(profile.as_ref()),
@@ -3191,11 +3203,10 @@ fn run(cli: Cli) -> ExitCode {
                 ExitCode::SUCCESS
             } else {
                 // No mode: passthrough, or the legacy ungated `--optimize` geometry pipeline.
-                let span_toolpaths = imported
-                    .motion_spans()
+                let span_toolpaths = spans
                     .into_iter()
                     .map(|span| {
-                        let span_toolpath = span_tp(span.segment_range());
+                        let span_toolpath = span.toolpath;
                         if optimize {
                             if reorder_travel {
                                 optimize_aggressive_pipeline(&span_toolpath)
@@ -4219,10 +4230,7 @@ fn run_upload(args: UploadArgs, license: &LicenseResolution) -> std::process::Ex
         let imported = import_gcode_reader_with_map(input, &params)
             .unwrap_or_else(|e| die(format!("cannot import {}: {e}", args.file)));
         // cnc_frame is intentionally left None here for the same reason as the `RewriteGcode` arm:
-        // this path also calls `emit_source_preserving_spans`, which emits each span in isolation
-        // to recover per-span line offsets against a separately-emitted flattened reference. Setting
-        // cnc_frame would desync that accounting (or duplicate the preamble per span and strand the
-        // M30 postamble mid-file). Needs a dry-core design decision, tracked as follow-up.
+        // the source keeps its own preamble and postamble.
         let emit_params = EmitParams {
             relative_e: true,
             travel_g1_e0: false,
@@ -4242,13 +4250,8 @@ fn run_upload(args: UploadArgs, license: &LicenseResolution) -> std::process::Ex
         };
         let kinematics = profile.as_ref().and_then(|p| p.machine.kinematics.as_ref());
         let mut span_toolpaths = Vec::new();
-        for span in imported.motion_spans() {
-            let span_tp = Toolpath {
-                version: imported.toolpath.version,
-                meta: imported.toolpath.meta.clone(),
-                segments: imported.toolpath.segments[span.segment_range()].to_vec(),
-            };
-            span_toolpaths.push(apply_gated(&span_tp, &contracts, mode, kinematics).toolpath);
+        for span in imported.rewrite_spans() {
+            span_toolpaths.push(apply_gated(&span.toolpath, &contracts, mode, kinematics).toolpath);
         }
         let lines = imported
             .emit_source_preserving_spans(&span_toolpaths, &emit_params)

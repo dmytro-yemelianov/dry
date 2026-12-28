@@ -189,7 +189,9 @@ The download is accepted only when its SHA-256 matches the graph response. All t
 dry import-gcode examples/part.gcode --line-width 0.45 --layer-height 0.2
 # {"version":0,"meta":{"generator":"dry gcode importer",…},"segments":[ … ]}
 ```
-Pass `--profile P.json` to supply import defaults; `-o FILE` to write.
+Pass `--profile P.json` to supply import defaults; `-o FILE` to write. Commands the IR has no place for
+(`M8`, a canned cycle, a tool offset) are listed on stderr: a program emitted from the IR
+[lacks them](14-known-limitations.md#emitting-an-imported-program).
 
 ### `review-gcode` — metrics + safety findings with source lines
 ```sh
@@ -288,7 +290,12 @@ regularity note), a **seam-strategy hint** (clustering of outer-wall loop starts
 dry rewrite-gcode examples/part.gcode -o normalized.gcode
 dry rewrite-gcode examples/part.gcode --optimize -o optimized.gcode
 ```
-Comments, temperature and other non-motion lines are kept in place; only motion is re-emitted. Add
+Comments, temperature and other non-motion lines are kept in place; only motion is re-emitted. A
+`G1`/`G2`/`G3` stays a feed move. After a line that may move the machine (`G28`, `G92`, a tool change, an
+unknown command) every axis is stated again, and units and modes are put back for the lines that are
+kept. A move that is not plain motion (`Z-1 M8`, a hole of a canned cycle, a `G18` arc) or starts from a
+position the file does not establish is copied as it is, and the command prints how many
+([details](14-known-limitations.md#rewriting-an-existing-program)). Add
 `--reorder-travel` to reorder extrusion runs (changes print order). No mode fits arcs: that pass is
 [disabled](14-known-limitations.md#disabled-outputs).
 

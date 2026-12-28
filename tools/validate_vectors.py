@@ -66,7 +66,8 @@ F_ORIENTATION = 1 << 16
 F_CONTROL_POINTS = 1 << 17
 F_MANUAL_GCODE = 1 << 18
 F_POWER = 1 << 19
-KNOWN_FLAGS = (1 << 20) - 1
+F_AT_FEED = 1 << 23
+KNOWN_FLAGS = ((1 << 20) - 1) | F_AT_FEED
 LEGACY_KNOWN_FLAGS = (1 << 18) - 1
 
 # DRY0 enc_ver is the *minimum reader version* the body needs, not a monotonic stamp (spec §5.3): a
@@ -74,6 +75,7 @@ LEGACY_KNOWN_FLAGS = (1 << 18) - 1
 # still written at enc_ver 1. DRY1 needs no such trick — its rows are flag-described (spec §6.3).
 DRY0_ENC_BASE = 1
 DRY0_ENC_POWER = 2
+DRY0_ENC_AT_FEED = 4
 
 DRY0_MAGIC = b"DRY0"
 DRY1_MAGIC = b"DRY1"
@@ -158,6 +160,7 @@ def empty_segment() -> dict:
         "flow": None,
         "tool": None,
         "power": None,
+        "at_feed": False,
         "dwell_s": None,
         "manual_gcode": None,
         "orientation": None,
@@ -195,6 +198,7 @@ def canon_seg(s: dict):
         fkey(s["flow"]),
         None if s["tool"] is None else int(s["tool"]),
         fkey(s["power"]),
+        bool(s["at_feed"]),
         fkey(s["dwell_s"]),
         s["manual_gcode"],
         None if s["orientation"] is None else tuple(fkey(v) for v in s["orientation"]),
@@ -256,6 +260,7 @@ def parse_json_ir(obj: dict) -> dict:
         seg["flow"] = num(s.get("flow"))
         seg["tool"] = None if s.get("tool") is None else int(s["tool"])
         seg["power"] = num(s.get("power"))
+        seg["at_feed"] = bool(s.get("at_feed", False))
         seg["dwell_s"] = num(s.get("dwell_s"))
         seg["manual_gcode"] = s.get("manual_gcode")
         seg["orientation"] = (
@@ -288,7 +293,7 @@ def decode_dry0(buf: bytes) -> dict:
     if h.take(4) != DRY0_MAGIC:
         raise DecodeError("bad magic (not DRY0)")
     enc = h.u8()
-    if enc not in (0, 1, 2):
+    if enc not in (0, 1, 2, 4):
         raise DecodeError(f"unsupported DRY0 enc_ver {enc}")
     version = h.u32()
     n = h.u32()
@@ -338,7 +343,8 @@ def decode_dry0(buf: bytes) -> dict:
             else:
                 manual.append(None)
 
-    power = _opt_col(r, n) if enc == DRY0_ENC_POWER else [None] * n
+    power = _opt_col(r, n) if enc >= DRY0_ENC_POWER else [None] * n
+    at_feed = r.bits(n) if enc >= DRY0_ENC_AT_FEED else [False] * n
 
     dict_len = r.u32()
     kind_dict = []
@@ -376,6 +382,7 @@ def decode_dry0(buf: bytes) -> dict:
         s["flow"] = flow[i]
         s["tool"] = tool[i]
         s["power"] = power[i]
+        s["at_feed"] = at_feed[i]
         s["dwell_s"] = dwell_s[i]
         s["manual_gcode"] = manual[i]
         s["orientation"] = orientation[i]
@@ -406,7 +413,12 @@ def encode_dry0(ir: dict, kind_dict_override=None) -> bytes:
     n = len(segs)
     # spec §5.3: emit the lowest *written* layout that can carry the toolpath. enc_ver 0 is read-only
     # legacy and is never a writer's choice, even for a manual_gcode-free toolpath.
-    enc = DRY0_ENC_POWER if any(s["power"] is not None for s in segs) else DRY0_ENC_BASE
+    if any(s["at_feed"] for s in segs):
+        enc = DRY0_ENC_AT_FEED
+    elif any(s["power"] is not None for s in segs):
+        enc = DRY0_ENC_POWER
+    else:
+        enc = DRY0_ENC_BASE
     body = bytearray()
     _push_bits(body, [s["travel"] for s in segs])
     _push_bits(body, [s["clockwise"] for s in segs])
@@ -441,8 +453,10 @@ def encode_dry0(ir: dict, kind_dict_override=None) -> bytes:
         if s["manual_gcode"] is not None:
             mg = s["manual_gcode"].encode("utf-8")
             body += struct.pack("<I", len(mg)) + mg
-    if enc == DRY0_ENC_POWER:
+    if enc >= DRY0_ENC_POWER:
         _push_opt_col(body, [s["power"] for s in segs])
+    if enc >= DRY0_ENC_AT_FEED:
+        _push_bits(body, [s["at_feed"] for s in segs])
 
     # kind dictionary (first-appearance order)
     order = []
@@ -568,6 +582,7 @@ def _decode_row(r: Reader, enc: int, known: int) -> dict:
     s["power"] = r.f64() if flags & F_POWER else None
     s["travel"] = bool(flags & F_TRAVEL)
     s["clockwise"] = bool(flags & F_CLOCKWISE)
+    s["at_feed"] = bool(flags & F_AT_FEED)
     return s
 
 
@@ -606,6 +621,8 @@ def _encode_row(s: dict, extra_flags: int = 0) -> bytes:
         flags |= F_MANUAL_GCODE
     if s["power"] is not None:
         flags |= F_POWER
+    if s["at_feed"]:
+        flags |= F_AT_FEED
 
     out = bytearray()
     out += struct.pack("<I", flags)

@@ -194,25 +194,19 @@ pub fn apply_executable(
 ) -> ExecutionResult {
     match action {
         ExecutableAction::Rewrite { mode } => {
-            let before_tp = &imported.toolpath;
-            // Mirror the per-span gated rewrite the `rewrite-gcode --mode` command performs.
-            let mut after_segments = Vec::with_capacity(before_tp.segments.len());
-            for span in imported.motion_spans() {
-                let range = span.segment_range();
-                let span_tp = Toolpath {
-                    version: before_tp.version,
-                    meta: before_tp.meta.clone(),
-                    segments: before_tp.segments[range].to_vec(),
-                };
-                let result = apply_gated(&span_tp, contracts, *mode, kinematics);
-                after_segments.extend(result.toolpath.segments);
-            }
-            let after_tp = Toolpath {
-                version: before_tp.version,
-                meta: before_tp.meta.clone(),
-                segments: after_segments,
-            };
-            let before = snapshot(before_tp, contracts, window_s);
+            // The spans `rewrite-gcode --mode` rewrites, with everything it copies left as it is.
+            let spans: Vec<Toolpath> = imported
+                .rewrite_spans()
+                .into_iter()
+                .map(|span| span.toolpath)
+                .collect();
+            let rewritten: Vec<Toolpath> = spans
+                .iter()
+                .map(|span| apply_gated(span, contracts, *mode, kinematics).toolpath)
+                .collect();
+            let before_tp = imported.with_rewritten_spans(&spans);
+            let after_tp = imported.with_rewritten_spans(&rewritten);
+            let before = snapshot(&before_tp, contracts, window_s);
             let after = snapshot(&after_tp, contracts, window_s);
             let label = match mode {
                 OptimizeMode::Safe => "safe",

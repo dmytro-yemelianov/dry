@@ -29,12 +29,14 @@ const FLAG_ORIENTATION: u32 = 1 << 16;
 const FLAG_CONTROL_POINTS: u32 = 1 << 17;
 const FLAG_MANUAL_GCODE: u32 = 1 << 18;
 const FLAG_POWER: u32 = 1 << 19;
+// Bits 20..=22 are assigned to other fields by the OpenToolpath specification (`docs/29` §5.3).
+const FLAG_AT_FEED: u32 = 1 << 23;
 const LEGACY_KNOWN_SEGMENT_FLAGS: u32 = (1 << 18) - 1;
 // `power` claims a flag bit rather than an `enc_ver`: a `DRY1` row already describes itself through
 // this word, so the field costs nothing on a row that lacks it — every power-free stream stays
 // byte-identical — and a reader built before the bit existed refuses it as an unknown flag instead
 // of misreading the row. `DRY0`, whose columns are dense, has no such escape and does bump.
-const KNOWN_SEGMENT_FLAGS: u32 = (1 << 20) - 1;
+const KNOWN_SEGMENT_FLAGS: u32 = ((1 << 20) - 1) | FLAG_AT_FEED;
 
 fn segment_kind_tag(kind: SegmentKind) -> u8 {
     match kind {
@@ -152,6 +154,9 @@ fn encode_segment_row(out: &mut Vec<u8>, s: &Segment) -> Result<(), CodecError> 
     }
     if s.power.is_some() {
         flags |= FLAG_POWER;
+    }
+    if s.at_feed {
+        flags |= FLAG_AT_FEED;
     }
 
     push_u32(out, flags);
@@ -397,6 +402,7 @@ fn decode_segment_row(
         flow,
         tool,
         power,
+        at_feed: flags & FLAG_AT_FEED != 0,
         dwell_s,
         manual_gcode,
         orientation,

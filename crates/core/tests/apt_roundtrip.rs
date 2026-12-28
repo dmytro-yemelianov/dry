@@ -105,6 +105,7 @@ fn apt_emit_full_turn_arc_rejected() {
         flow: None,
         tool: None,
         power: None,
+        at_feed: false,
         dwell_s: None,
         manual_gcode: None,
         orientation: None,

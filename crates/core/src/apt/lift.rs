@@ -227,6 +227,8 @@ fn make_segment(
         flow: None,
         tool,
         power,
+        // A `GOTO` under `FEDRAT` is not a travel here, so there is nothing to mark.
+        at_feed: false,
         dwell_s,
         manual_gcode: None,
         orientation,

@@ -1,5 +1,7 @@
 use super::util::{checked_u32_len, decompress_exact, Reader};
-use super::{CodecError, DecodeLimits, ENC_VER, LEGACY_ENC_VER, MAGIC, POWER_ENC_VER};
+use super::{
+    CodecError, DecodeLimits, AT_FEED_ENC_VER, ENC_VER, LEGACY_ENC_VER, MAGIC, POWER_ENC_VER,
+};
 use crate::ir::{Meta, Segment, SegmentKind, Toolpath};
 use crate::units::{Feedrate, Length, Volume};
 
@@ -79,7 +81,7 @@ fn body_push_string(out: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
 /// of payload whether or not a single segment fills it — so unconditionally writing the `power`
 /// column would move the bytes of every archive ever produced. Emitting [`ENC_VER`] when no segment
 /// carries power keeps those archives reproducible; [`POWER_ENC_VER`] appears only once the column
-/// has something to say.
+/// has something to say, and [`AT_FEED_ENC_VER`] only once a segment is marked `at_feed`.
 ///
 /// [`LEGACY_ENC_VER`](super::LEGACY_ENC_VER) is the floor of what is *read*, not of what is written:
 /// a `manual_gcode`-free toolpath is still written at [`ENC_VER`], because dropping to `0` would move
@@ -89,7 +91,9 @@ pub fn try_encode(tp: &Toolpath) -> Result<Vec<u8>, CodecError> {
     let segs = &tp.segments;
     let n = segs.len();
     let n_u32 = checked_u32_len(n, "segment count")?;
-    let enc_ver = if segs.iter().any(|s| s.power.is_some()) {
+    let enc_ver = if segs.iter().any(|s| s.at_feed) {
+        AT_FEED_ENC_VER
+    } else if segs.iter().any(|s| s.power.is_some()) {
         POWER_ENC_VER
     } else {
         ENC_VER
@@ -143,6 +147,9 @@ pub fn try_encode(tp: &Toolpath) -> Result<Vec<u8>, CodecError> {
     // New columns append after the existing ones, so an older layout is a prefix of a newer one.
     if enc_ver >= POWER_ENC_VER {
         push_opt_col(&mut body, segs, |s| s.power);
+    }
+    if enc_ver >= AT_FEED_ENC_VER {
+        push_bits(&mut body, n, |i| segs[i].at_feed);
     }
 
     // kind dictionary (line/arc repeat, so this is tiny) + per-segment u32 index.
@@ -219,6 +226,7 @@ pub struct BinarySegmentsIterator {
     pub dwell_s: Vec<Option<f64>>,
     pub manual_gcode: Vec<Option<String>>,
     pub power: Vec<Option<f64>>,
+    pub at_feed: Vec<bool>,
     pub tool: Vec<Option<u32>>,
     pub orientation: Vec<Option<[f64; 3]>>,
     pub control_points: Vec<Option<Vec<[Length; 3]>>>,
@@ -277,6 +285,7 @@ impl Iterator for BinarySegmentsIterator {
             flow: self.flow[i],
             tool: self.tool[i],
             power: self.power[i],
+            at_feed: self.at_feed[i],
             dwell_s: self.dwell_s[i],
             manual_gcode: self.manual_gcode[i].clone(),
             orientation: self.orientation[i],
@@ -303,7 +312,10 @@ pub fn decode_streaming_with_limits(
         return Err(CodecError::BadMagic);
     }
     let enc = h.u8()?;
-    if enc != ENC_VER && enc != LEGACY_ENC_VER && enc != POWER_ENC_VER {
+    if !matches!(
+        enc,
+        LEGACY_ENC_VER | ENC_VER | POWER_ENC_VER | AT_FEED_ENC_VER
+    ) {
         return Err(CodecError::UnsupportedVersion(enc));
     }
     let version = h.u32()?;
@@ -317,12 +329,13 @@ pub fn decode_streaming_with_limits(
     )?;
 
     // Fixed bytes per segment and validity bitmaps, per layout: enc 0 has no manual_gcode bitmap,
-    // enc 2 adds the power column (one bitmap + one f64 per segment).
+    // enc 2 adds the power column (one bitmap + one f64 per segment), enc 4 the at_feed bitmap.
     let (fixed_per_segment, bitmap_columns) = match enc {
         LEGACY_ENC_VER => (176, 19),
         ENC_VER => (176, 20),
-        // POWER_ENC_VER — every other value was rejected above.
-        _ => (184, 21),
+        POWER_ENC_VER => (184, 21),
+        // AT_FEED_ENC_VER — every other value was rejected above.
+        _ => (184, 22),
     };
     let minimum_body_len = n
         .checked_mul(fixed_per_segment)
@@ -411,10 +424,15 @@ pub fn decode_streaming_with_limits(
         }
         values
     };
-    let power = if enc == POWER_ENC_VER {
+    let power = if enc >= POWER_ENC_VER {
         r.opt_col(n)?
     } else {
         vec![None; n]
+    };
+    let at_feed = if enc >= AT_FEED_ENC_VER {
+        r.bits(n)?
+    } else {
+        vec![false; n]
     };
 
     let dict_len = r.u32()? as usize;
@@ -474,6 +492,7 @@ pub fn decode_streaming_with_limits(
         dwell_s,
         manual_gcode,
         power,
+        at_feed,
         tool,
         orientation,
         control_points,

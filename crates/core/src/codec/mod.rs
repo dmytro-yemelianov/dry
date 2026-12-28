@@ -8,7 +8,7 @@
 //! ```text
 //! header (uncompressed):
 //!   magic    "DRY0"   (4 bytes)
-//!   enc_ver  u8       (the encoding version; 0 = no manual_gcode, 1, 2 = + power)
+//!   enc_ver  u8       (the encoding version; 0 = no manual_gcode, 1, 2 = + power, 4 = + at_feed)
 //!   ir_ver   u32      (Toolpath.version — the IR schema version)
 //!   n        u32      (segment count)
 //!   body_len u32      (uncompressed body length, the inflate bound)
@@ -18,7 +18,8 @@
 //!                                                     centre{x,y}
 //!   dense   f64 columns  (n×f64):  speed, length, volume, filament
 //!   channel columns  (nullable):  temperature, fan, flow, dwell_s (f64); manual_gcode (utf-8); tool (u32);
-//!                                  orientation (validity bitmap + n×3 f64); power (f64, enc_ver 2)
+//!                                  orientation (validity bitmap + n×3 f64); power (f64, enc_ver ≥ 2);
+//!                                  at_feed (bitmap, enc_ver 4)
 //!   kind    dictionary:  dict_len u32, [str_len u32, bytes…]…, then n×u32 indices
 //!   meta    trailer:  present u8 (0/1); if 1, a u32 length + the UTF-8 bytes of the IR header
 //!                     ([`crate::ir::Meta`]) as JSON — the reserved provenance/invariants slot.
@@ -40,8 +41,8 @@
 //! header (uncompressed):
 //!   magic       "DRY1" (4 bytes)
 //!   enc_ver     u8     (the streaming encoding version; 2; version 1 is accepted without manual_gcode)
-//!                      (`power` needs no bump here: a `DRY1` row is self-describing through its flag
-//!                       word, so the field costs nothing when unset and an older reader refuses the
+//!                      (`power` and `at_feed` need no bump here: a `DRY1` row is self-describing through its flag
+//!                       word, so a field costs nothing when unset and an older reader refuses the
 //!                       unknown bit rather than misreading the row)
 //!   ir_ver      u32
 //!   n           u32
@@ -91,6 +92,11 @@ pub(super) const ENC_VER: u8 = 1;
 /// *minimum reader version required*, so a toolpath with no power stays at [`ENC_VER`] and its bytes
 /// do not move.
 pub(super) const POWER_ENC_VER: u8 = 2;
+/// `DRY0` layout that also carries the `at_feed` bitmap, chosen only when a segment is marked.
+///
+/// Skips `3`: the OpenToolpath specification (`docs/29` §5.2) assigns that number to a different set
+/// of columns, and a reader of one must not misread the other.
+pub(super) const AT_FEED_ENC_VER: u8 = 4;
 pub(super) const CHUNKED_MAGIC: [u8; 4] = *b"DRY1";
 pub(super) const LEGACY_CHUNKED_ENC_VER: u8 = 1;
 pub(super) const CHUNKED_ENC_VER: u8 = 2;

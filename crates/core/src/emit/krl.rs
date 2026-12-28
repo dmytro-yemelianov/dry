@@ -514,7 +514,7 @@ where
         // Same predicate the g-code renderer uses to choose G0 over G1, so which moves are rapids
         // does not depend on the target.
         let has_e_word = !s.travel || s.filament != Length::ZERO;
-        let is_ptp = !is_arc && s.travel && !p.travel_g1_e0 && !has_e_word;
+        let is_ptp = !is_arc && s.is_rapid() && !p.travel_g1_e0 && !has_e_word;
 
         let abc = if p.five_axis {
             let joints = ORIENTATION_MODEL

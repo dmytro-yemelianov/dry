@@ -47,6 +47,18 @@ fn test_coasting_preserves_geometry_and_reduces_volume() {
     assert!((s_print.volume.value() - original_printing.volume.value() * 0.8).abs() < 1e-9);
 }
 
+/// A retraction, a wipe and a prime at the end of a run are not beads. Coasting works on the last bead
+/// before them, and a second pass finds that one coasted already.
+#[test]
+fn test_coasting_leaves_retractions_alone() {
+    let source = "M83\nG1 X0 Y0 Z1 F600\nG1 X10 E1\nG1 E0.1\nG1 X9 E-0.5\nG1 E-0.3\nG0 X50\n";
+    let tp = dry_core::import_gcode(source, &dry_core::GcodeImportParams::default()).unwrap();
+    let opt = coasting_with_dist(&tp, Length::mm(2.0));
+    let filament: Vec<f64> = opt.segments.iter().map(|s| s.filament.value()).collect();
+    assert_eq!(filament, [0.0, 0.8, 0.0, 0.1, -0.5, -0.3, 0.0]);
+    assert_eq!(coasting_with_dist(&opt, Length::mm(2.0)), opt);
+}
+
 #[test]
 fn test_zhop_splits_eligible_travels() {
     let tp = resolve(

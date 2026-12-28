@@ -401,7 +401,15 @@ where
     I: IntoIterator<Item = Result<Segment, CodecError>>,
     W: Write,
 {
-    let segments: Vec<Segment> = stream.into_iter().collect::<Result<Vec<_>, _>>()?;
+    let mut segments: Vec<Segment> = stream.into_iter().collect::<Result<Vec<_>, _>>()?;
+    // OpenToolpath requires a reader to take a travelling line for a rapid (`docs/29` §4.2) and has no
+    // field that says otherwise. Its feed move that deposits nothing is `travel: false, volume: 0`.
+    for segment in &mut segments {
+        if segment.travel && segment.at_feed {
+            segment.travel = false;
+            segment.at_feed = false;
+        }
+    }
 
     // Validate numeric boundary invariant (ADR 0002): all emitted quantities must be finite
     for seg in &segments {

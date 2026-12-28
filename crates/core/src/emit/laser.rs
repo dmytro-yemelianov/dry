@@ -33,6 +33,8 @@ pub enum LaserError {
     NonFinitePower { segment: usize, value: f64 },
     /// A negative commanded power, which was previously emitted verbatim as `S-5`.
     NegativePower { segment: usize, value: f64 },
+    /// An imported `G1`/`G2`/`G3` ([`crate::ir::Segment::at_feed`]): not a rapid, and not known to burn.
+    UnknownBeam { segment: usize },
 }
 
 impl std::fmt::Display for LaserError {
@@ -41,6 +43,11 @@ impl std::fmt::Display for LaserError {
             Self::UncommandedPower { segment } => write!(
                 f,
                 "segment {segment} cuts but commands no laser power; set it explicitly (0 means off)"
+            ),
+            Self::UnknownBeam { segment } => write!(
+                f,
+                "segment {segment} is an imported G1/G2/G3: whether the beam is on during it is not \
+                 known"
             ),
             Self::NonFinitePower { segment, value } => {
                 write!(f, "segment {segment} commands a non-finite laser power ({value})")
@@ -92,6 +99,9 @@ pub fn emit_grbl_laser(
     let mut last_power = -1.0;
 
     for (index, seg) in toolpath.segments.iter().enumerate() {
+        if seg.travel && seg.at_feed {
+            return Err(LaserError::UnknownBeam { segment: index });
+        }
         let is_rapid = seg.travel || seg.speed <= crate::units::Feedrate::ZERO;
 
         let [Some(ex), Some(ey), _] = [seg.end[0], seg.end[1], seg.end[2]] else {

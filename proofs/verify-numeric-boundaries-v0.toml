@@ -130,7 +130,11 @@ hash_mode = "file"
 # flags (`filament > 0.0`, the `else` arm of `is_print`) that feed only *state*, never a finding
 # threshold. `junction-velocity` and `travel-without-retraction` carry no tolerance and have no
 # entries here; the finding predicates themselves (speed, angle, run-length) are unmodified.
-sha256 = "006a9d9567e7f4d1386f513edfb93b3ad61510c66967a09d028d1e7145861df9"
+#
+# Re-pinned 2026-12-28 for the `Segment::at_feed` marker. The reviewed diff is exactly three added
+# lines, `at_feed: false,` in the `Segment` literals of the in-module tests. No predicate, epsilon,
+# constant or rule behaviour changed, and no boundary's `operation` text moved.
+sha256 = "8ca2f0ed4aeb34ecb8610b59afd3dc6eaaeb9d8505f98f99a089b9224557aca5"
 
 [[source]]
 # The collision rule lives in its own file and is not wired into `Report`; pinning it keeps its

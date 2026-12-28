@@ -1,0 +1,20 @@
+{
+  "description": "A rapid approach, then a cut that deposits nothing: `travel` with `at_feed`, as g-code import lifts a G1 without an E word. Exercises the DRY0 enc_ver 4 bitmap (which follows `power`), DRY1 flag bit 23, and G1 instead of G0.",
+  "emit_params": {
+    "five_axis": false,
+    "flavor": "Rs274",
+    "kinematics": "Ab { pivot_offset: [0.0, 0.0, 0.0], rotary_offset: [0.0, 0.0] }",
+    "relative_e": true,
+    "travel_g1_e0": false
+  },
+  "feature_tags": [
+    "travel",
+    "at-feed",
+    "rs274",
+    "enc-ver-4"
+  ],
+  "frozen": true,
+  "has_gcode": true,
+  "ir_version": 0,
+  "name": "feed_travel"
+}

@@ -53,7 +53,7 @@ pub fn emit_step_nc(
                 ));
             }
             SegmentKind::Line | SegmentKind::Arc => {
-                let kind = if seg.travel { "rapid" } else { "motion" };
+                let kind = if seg.is_rapid() { "rapid" } else { "motion" };
                 let motion = match (seg.kind, seg.centre) {
                     (SegmentKind::Arc, Some(_)) => "arc",
                     _ => "line",

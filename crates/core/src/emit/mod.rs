@@ -32,6 +32,7 @@ pub use self::chunked_stream::emit_gcode_chunks;
 pub use self::gcode::emit;
 pub(crate) use self::gcode::num as format_number;
 pub(crate) use self::gcode::num_checked as format_number_checked;
+pub(crate) use self::gcode::{emit_span, ModalState};
 pub use self::gcode::{emit_stream, emit_stream_to_writer, CncFrame, EmitParams, FirmwareFlavor};
 pub use self::irbcam::{
     emit_irbcam_to_writer, AngleUnit, DwellPolicy, ExtrusionCarry, IrbcamEmitStats, IrbcamFrame,

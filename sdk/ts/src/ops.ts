@@ -112,6 +112,8 @@ export interface Segment {
   tool?: number;
   /** Commanded spindle/laser power (`S`-word units); `0` is commanded off, absent is never commanded. */
   power?: number;
+  /** On a `travel`: commanded at a feedrate (an imported `G1`/`G2`/`G3`), so never output as a rapid. */
+  at_feed?: boolean;
   dwell_s?: number;
   manual_gcode?: string;
   orientation?: [number, number, number];

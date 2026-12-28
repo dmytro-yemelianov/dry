@@ -260,6 +260,32 @@ pub(super) fn write_line<W: std::io::Write>(
     Ok(())
 }
 
+/// What the emitter has already told the controller, and so leaves out of the next line.
+///
+/// One program starts from nothing. The source-preserving rewrite carries it from span to span, and
+/// calls the `forget_*` methods for every source line in between that may have made it untrue.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ModalState {
+    pos: [Option<Length>; 3],
+    pub(crate) speed: Option<Feedrate>,
+    rotary: Option<[f64; 2]>,
+    /// The absolute extruder coordinate after the last line.
+    pub(crate) e_abs: Length,
+    prog_pos: [f64; 3],
+    rotary_state: RotaryState,
+}
+
+impl ModalState {
+    pub(crate) fn forget_axis(&mut self, axis: usize) {
+        self.pos[axis] = None;
+        self.rotary = None;
+    }
+
+    pub(crate) fn forget_speed(&mut self) {
+        self.speed = None;
+    }
+}
+
 /// Emit motion g-code for a stream of segments to a writer without collecting every line first.
 ///
 /// # Errors
@@ -324,18 +350,33 @@ where
             super::rapid::emit_rapid_to_writer(checked, p, writer)
         };
     }
+    emit_gcode_resuming(segments, p, writer, &mut ModalState::default())
+}
+
+/// The g-code half of [`emit_stream_to_writer`], continuing from what `modal` says is already in force.
+fn emit_gcode_resuming<I, W>(
+    segments: I,
+    p: &EmitParams,
+    writer: &mut W,
+    modal: &mut ModalState,
+) -> Result<(), crate::codec::CodecError>
+where
+    I: IntoIterator<Item = Result<crate::ir::Segment, crate::codec::CodecError>>,
+    W: std::io::Write,
+{
     let segments = SplineFlatteningIterator::new(segments.into_iter());
     let mut first_line = true;
-    let mut pos: [Option<Length>; 3] = [None, None, None];
-    let mut prev_speed: Option<Feedrate> = None;
-    let mut prev_rotary: Option<[f64; 2]> = None;
     let mut prev_power: Option<f64> = None;
     let mut spindle_on = false;
-    let mut e_abs = Length::ZERO;
     let letters = ['X', 'Y', 'Z'];
-
-    let mut prog_pos = [0.0; 3];
-    let mut rotary_state = RotaryState::default();
+    let ModalState {
+        pos,
+        speed: prev_speed,
+        rotary: prev_rotary,
+        e_abs,
+        prog_pos,
+        rotary_state,
+    } = modal;
 
     let frame = if p.flavor.is_cnc() {
         p.cnc_frame.as_ref().copied()
@@ -561,7 +602,7 @@ where
         }
 
         // Track programmed coordinates.
-        let mut start_prog = prog_pos;
+        let mut start_prog = *prog_pos;
         for (i, axis) in start_prog.iter_mut().enumerate() {
             if let Some(v) = s.start[i] {
                 *axis = v.value();
@@ -573,7 +614,7 @@ where
                 *axis = v.value();
             }
         }
-        prog_pos = end_prog;
+        *prog_pos = end_prog;
 
         let is_arc = s.kind == SegmentKind::Arc && s.centre.is_some();
         // An arc word list without an endpoint is not a no-op: RS-274 reads `G3 I-10 J0` as a full
@@ -594,16 +635,16 @@ where
             } else {
                 "G3"
             }
-        } else if s.travel && !p.travel_g1_e0 && !has_e_word {
+        } else if s.is_rapid() && !p.travel_g1_e0 && !has_e_word {
             "G0"
         } else {
             "G1"
         };
         let mut toks = vec![cmd.to_string()];
 
-        if prev_speed != Some(s.speed) {
+        if *prev_speed != Some(s.speed) {
             toks.push(format!("F{}", num_checked(s.speed.value(), 'F')?));
-            prev_speed = Some(s.speed);
+            *prev_speed = Some(s.speed);
         }
 
         // 5-axis: resolve this segment's rotary joints once, advancing the C-axis state. The linear
@@ -613,7 +654,7 @@ where
         let joints = if p.five_axis {
             Some(
                 p.kinematics
-                    .resolve_joints(s.orientation, &mut rotary_state)
+                    .resolve_joints(s.orientation, rotary_state)
                     .map_err(crate::codec::CodecError::Other)?,
             )
         } else {
@@ -652,7 +693,7 @@ where
                     toks.push(format!("{}{}", r.letter, num_checked(r.value, r.letter)?));
                 }
             }
-            prev_rotary = Some([rotaries[0].value, rotaries[1].value]);
+            *prev_rotary = Some([rotaries[0].value, rotaries[1].value]);
         }
 
         if is_arc {
@@ -686,7 +727,7 @@ where
                 toks.push("E0".to_string());
             }
         } else {
-            e_abs = e_abs + s.filament;
+            *e_abs = *e_abs + s.filament;
             if has_e_word || p.travel_g1_e0 {
                 toks.push(format!("E{}", num_checked(e_abs.value(), 'E')?));
             }
@@ -738,6 +779,23 @@ where
 {
     let mut buf = Vec::new();
     emit_stream_to_writer(segments, p, &mut buf)?;
+    split_lines(buf)
+}
+
+/// Emit one span of a program whose earlier part left the controller in `modal`.
+///
+/// G-code flavors only: the caller has refused the ones whose output is a whole document.
+pub(crate) fn emit_span(
+    segments: &[crate::ir::Segment],
+    p: &EmitParams,
+    modal: &mut ModalState,
+) -> Result<Vec<String>, crate::codec::CodecError> {
+    let mut buf = Vec::new();
+    emit_gcode_resuming(segments.iter().cloned().map(Ok), p, &mut buf, modal)?;
+    split_lines(buf)
+}
+
+fn split_lines(buf: Vec<u8>) -> Result<Vec<String>, crate::codec::CodecError> {
     let text =
         String::from_utf8(buf).map_err(|e| crate::codec::CodecError::Other(e.to_string()))?;
     Ok(if text.is_empty() {

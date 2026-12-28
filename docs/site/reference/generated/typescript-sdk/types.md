@@ -1780,6 +1780,7 @@ One resolved motion or process segment in the Dry L2 IR.
 | `flow` | `number` | No | Declared in the public API. |
 | `tool` | `number` | No | Declared in the public API. |
 | `power` | `number` | No | Commanded spindle/laser power (`S`-word units); `0` is commanded off, absent is never commanded. |
+| `at_feed` | `boolean` | No | On a `travel`: commanded at a feedrate (an imported `G1`/`G2`/`G3`), so never output as a rapid. |
 | `dwell_s` | `number` | No | Declared in the public API. |
 | `manual_gcode` | `string` | No | Declared in the public API. |
 | `orientation` | `[number, number, number]` | No | Declared in the public API. |

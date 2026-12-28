@@ -697,6 +697,12 @@ jobs:
       # LinuxCNC agrees it describes real motion.
       - name: rs274 accepts the emitted CNC programs
         run: tools/linuxcnc_check.sh
+      # The goldens above say that LinuxCNC runs a program; this says that `rewrite-gcode` left its
+      # motion as it was. `cnc_rewrite_goldens.rs` keeps the rewritten files current.
+      - name: rewritten CNC programs move as their sources do
+        run: |
+          python3 -m unittest discover -s tools/tests -p 'test_linuxcnc_*.py'
+          python3 tools/linuxcnc_motion_diff.py
 
   krl:
     name: krl (external grammar accepts the robot goldens)
