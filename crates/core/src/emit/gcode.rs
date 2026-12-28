@@ -23,7 +23,7 @@ pub enum FirmwareFlavor {
     Heidenhain,
     /// Haas NextGen CNC dialect.
     Haas,
-    /// ABB RAPID robot program output.
+    /// ABB RAPID robot program output. **Disabled:** the name resolves, every emit entry point refuses.
     Rapid,
     /// IRBCAM robot toolpath (JSON format).
     Irbcam,
@@ -47,6 +47,10 @@ impl FirmwareFlavor {
     /// refuses elsewhere at emit; an unknown name is an error here for the same reason.
     ///
     /// Names match the CLI's `--format` values and their documented aliases.
+    ///
+    /// `rapid` still resolves although its output is disabled. The refusal belongs at emit:
+    /// [`crate::profile::Profile::emit_params`] answers an unresolvable flavor with Marlin, so
+    /// rejecting the name here would hand a robot profile printer g-code.
     pub fn named(name: &str) -> Result<Self, String> {
         match name.to_ascii_lowercase().as_str() {
             "marlin" | "gcode" => Ok(FirmwareFlavor::Marlin),
@@ -65,7 +69,7 @@ impl FirmwareFlavor {
             "otp" | "opentoolpath" => Ok(FirmwareFlavor::Otp),
             other => Err(format!(
                 "unknown firmware flavor: {other} (expected one of: marlin, klipper, duet, rs274, \
-                 grbl, krl, siemens, heidenhain, haas, rapid, irbcam, irbcam-csv, apt, otp)"
+                 grbl, krl, siemens, heidenhain, haas, irbcam, irbcam-csv, apt, otp)"
             )),
         }
     }
@@ -269,7 +273,8 @@ pub(super) fn write_line<W: std::io::Write>(
 /// write to a temporary path and rename only on `Ok`, or unlink on `Err`.
 ///
 /// [`FirmwareFlavor::RobotKrl`] is not a g-code dialect and is dispatched to [`crate::emit::krl`] before
-/// any word is formed; everything below is the RS-274/FFF family.
+/// any word is formed; everything below is the RS-274/FFF family. [`FirmwareFlavor::Rapid`] is disabled
+/// and always refused, with nothing written.
 pub fn emit_stream_to_writer<I, W>(
     segments: I,
     p: &EmitParams,
@@ -279,6 +284,11 @@ where
     I: IntoIterator<Item = Result<crate::ir::Segment, crate::codec::CodecError>>,
     W: std::io::Write,
 {
+    // Disabled, so refuse before looking at a segment. The RAPID half of the robot arm below is
+    // unreachable until this goes.
+    if p.flavor == FirmwareFlavor::Rapid {
+        return super::rapid::emit_rapid_to_writer(segments, p, writer);
+    }
     if p.flavor == FirmwareFlavor::Otp {
         super::otp::emit_otp_to_writer(segments, p, writer)?;
         return Ok(());

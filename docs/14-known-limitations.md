@@ -26,12 +26,10 @@ Do not rely on Dry for any of these today:
     the emitted coordinates ignore tool length until a real `$TOOL` is supplied. Full boundary:
     [`22-krl-emit.md`](22-krl-emit.md).
   - **The Phase 8 industrial dialects have had no controller contact at all.** Siemens Sinumerik
-    840D/ONE, Haas NextGen and Heidenhain TNC are covered by tests over their own output. ABB RAPID
-    additionally has a frozen structural golden covering `MoveL`, direction-sensitive `MoveC` and
-    `WaitTime`, but no independent RAPID parser or execution environment checks it. That remains
+    840D/ONE, Haas NextGen and Heidenhain TNC are covered by tests over their own output. That is
     weaker evidence than KRL has, since KRL is at least parsed by an external grammar. None of the
-    four has been loaded on a control. Only RS-274 is gated by a genuine external interpreter
-    (LinuxCNC `rs274`, CI job `linuxcnc`).
+    three has been loaded on a control. ABB RAPID output is [disabled](#disabled-outputs). Only RS-274
+    is gated by a genuine external interpreter (LinuxCNC `rs274`, CI job `linuxcnc`).
 - **A production robot kinematics solver.** `Robot6AxisModel::solve_ik` is a **five**-degree-of-freedom
   solve returned in a six-joint shape: `J6` is never determined and always reads `0.0`, because a TCP
   point plus a tool *direction* does not fix the roll about the tool axis and the signature takes no
@@ -56,6 +54,22 @@ Do not rely on Dry for any of these today:
   `docs/11-profiles-and-reports.md` — nothing more. A clean report means "none of these rules fired", not
   "safe to print unattended".
 
+## Disabled outputs
+
+Two outputs were unsafe and are switched off until they are properly fixed. Both fail closed.
+
+- **ABB RAPID** (`emit --format robot-rapid`, the `rapid` / `robot-rapid` flavor names in the SDKs and
+  in a profile's `firmware.flavor`). Every route refuses with an error and writes nothing. The emitter
+  wrote mm/min feedrates as mm/s `speeddata`, so programs ran 60 times too fast. A move without an
+  orientation got a tool-up pose, and splines and manual g-code were dropped without an error. Do not
+  run RAPID modules emitted by earlier versions. `robot-krl` is a separate emitter, not a
+  replacement for an ABB controller, and has its own limits above.
+- **Arc fitting** in `optimize` and `rewrite-gcode` (`--optimize` and every `--mode`), and in the SDKs'
+  optimized and balanced IR. The pass checked only that the vertices of a run lie on one circle, never
+  how far each chord lies from the arc, so a 20 mm square became a full circle that bulged 4.1 mm past
+  each side. Check any `G2`/`G3` in files rewritten by earlier versions against the original. Curves
+  authored or imported as arcs are unaffected; curves made of short lines now stay lines.
+
 ## Cross-target parity is not uniform
 
 Dry's SDKs do **not** all expose the same engine. The Python, wasm and TypeScript bindings carry the
@@ -69,7 +83,8 @@ additions are reachable only from `dry-core` and, in part, the CLI:
 | STEP single-solid slicing | yes | yes | yes | yes | yes |
 | Mesh heightfield 5-axis drape | yes | yes | yes | yes | yes |
 | Lathe turning / facing | yes | yes | yes | yes | yes |
-| Siemens / Haas / Heidenhain / ABB RAPID emit | yes | `--format` | yes | yes | yes |
+| Siemens / Haas / Heidenhain emit | yes | `--format` | yes | yes | yes |
+| ABB RAPID emit | **disabled** | **disabled** | **disabled** | **disabled** | **disabled** |
 | CNC machine preamble (`cnc_frame`) | yes | profile | yes | yes | yes |
 | 5-axis jerk-limited lookahead | yes | **no** | yes | yes | yes |
 | Machining physics | yes | **no** | yes | yes | yes |
@@ -85,11 +100,10 @@ absent fails too. Every absent cell carries a note saying why it is a reviewed g
 oversight. That gate exists because this table was previously a snapshot and was wrong in two cells
 the first time it was written — and the manifest's first run caught three more.
 
-**The binding gap is closed.** The lookahead optimiser, the physics simulator and all four Phase 8
-dialects reach Python, wasm and TypeScript. The CNC dialects accept `cnc_frame` for their machine
-preamble; RAPID refuses that CNC-only shape because ABB workobjects/tooldata need a distinct contract,
-and silently dropping it would put motion in the wrong frame. Python and TypeScript are cross-checked
-against *each other*:
+**The binding gap is closed.** The lookahead optimiser, the physics simulator and the three
+Phase 8 CNC dialects reach Python, wasm and TypeScript. They accept `cnc_frame` for their machine
+preamble. The fourth, ABB RAPID, is [disabled](#disabled-outputs) on every surface. Python and
+TypeScript are cross-checked against *each other*:
 `py/tests/test_physics_and_lookahead.py` and `sdk/ts/test/physics_and_lookahead.test.ts` assert the
 same physics numbers through two different FFI paths (native PyO3 and wasm), and they agree bit for
 bit.

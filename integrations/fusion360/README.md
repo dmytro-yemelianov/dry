@@ -10,8 +10,8 @@ Official Autodesk Fusion 360 integration tools for **Dry CAM Studio**.
    - Parametric TPMS Lattice generation inside selected solid CAD bodies.
    - Direct B-Rep / STEP solid export and multi-solid CSG slicing with 5-axis surface normals.
 2. **Autodesk CAM Post-Processor (`dry_fusion_postprocessor.cps`)**:
-   - Converts Fusion 360 2.5D, 3D, and 5-Axis Milling toolpaths into verified RS-274 / LinuxCNC / GRBL CNC code.
-   - Evaluates machine safety contracts and feeds pre-flight verification diagnostics.
+   - Converts Fusion 360 2.5D, 3D, and 5-Axis Milling toolpaths into RS-274 / LinuxCNC / GRBL CNC code.
+   - Does **not** verify its output or check machine limits. Run `dry review-gcode <file>` on it.
 
 ---
 

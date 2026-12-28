@@ -25,7 +25,7 @@ dry simulate model.dry.json
 # 3. Post-slicer G-code Review & Safety Verification
 dry review-gcode slicer_output.gcode --bounds 0,250,0,210,0,220 --max-feedrate 18000
 
-# 4. G-code Normalization & Optimization (S-Curves, Clothoids, Arc-Fitting)
+# 4. G-code Normalization & Optimization (merge collinear moves)
 dry rewrite-gcode raw.gcode --optimize -o optimized.gcode
 
 # 5. Machine Profile Resolution

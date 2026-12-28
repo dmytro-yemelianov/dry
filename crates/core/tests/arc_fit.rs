@@ -3,9 +3,14 @@
 //! consistent winding) and replaces it with a single G2/G3 arc — fewer segments and the same deposited
 //! material, with native-arc geometric length. This pass has no FullControl oracle: it is Dry's own
 //! well-specified transform, tested directly against constructed circular and non-circular cases.
+//!
+//! The pass is **deprecated and out of every pipeline**: it never bounds chord-to-arc deviation. These
+//! tests keep the preserved implementation honest, and `inscribed_square_shows_the_known_defect` records
+//! what a fix has to change. That no pipeline runs it is pinned by `tests/disabled_outputs.rs`.
 
 // These exercise the deprecated infallible `emit()` on purpose: it is still the entry point the
-// in-tree call sites use, and refusing the whole program is part of what is under test here.
+// in-tree call sites use, and refusing the whole program is part of what is under test here. The
+// deprecated `arc_fit` is the subject itself.
 #![allow(deprecated)]
 
 use dry_core::{arc_fit, emit, resolve, simulate, Design, EmitParams, ResolveParams, SegmentKind};
@@ -110,6 +115,28 @@ fn zigzag_is_not_fitted() {
     let opt = arc_fit(&tp);
     assert_eq!(opt.segments.len(), tp.segments.len());
     assert!(opt.segments.iter().all(|s| s.kind != SegmentKind::Arc));
+}
+
+/// The known defect, recorded rather than endorsed: four square sides become one full circle because
+/// only the corners are checked. When `arc_fit` learns to bound the deviation, invert this test.
+#[test]
+fn inscribed_square_shows_the_known_defect() {
+    let tp = resolve(
+        &polyline(
+            &[
+                (0.0, 0.0),
+                (20.0, 0.0),
+                (20.0, 20.0),
+                (0.0, 20.0),
+                (0.0, 0.0),
+            ],
+            0.2,
+        ),
+        &ResolveParams::default(),
+    );
+    let opt = arc_fit(&tp);
+    let arcs = opt.segments.iter().filter(|s| s.kind == SegmentKind::Arc);
+    assert_eq!(arcs.count(), 1);
 }
 
 #[test]

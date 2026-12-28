@@ -1,8 +1,8 @@
 //! The `safe` optimisation mode gate (`docs/11-profiles-and-reports.md`).
 //!
-//! `safe` runs only the geometry-canonicalisation subset (`merge_collinear` then `arc_fit`) and is
-//! *gated*: a rewritten span is only accepted when it introduces **no new error rule** relative to the
-//! input. Pre-existing errors do not block; warning-only new findings do not block. A rejected span is
+//! `safe` runs only the geometry-canonicalisation subset (`merge_collinear`) and is *gated*: a
+//! rewritten span is only accepted when it introduces **no new error rule** relative to the input.
+//! Pre-existing errors do not block; warning-only new findings do not block. A rejected span is
 //! returned verbatim. These tests pin that contract.
 
 use dry_core::{
@@ -58,9 +58,9 @@ fn tp(segments: Vec<Segment>) -> Toolpath {
 }
 
 /// Three line moves whose four endpoints lie exactly on a circle of radius 5 centred at (10, 0), swept
-/// counter-clockwise across the top of the circle. Every endpoint stays under y = 4.5, but the fitted
-/// arc bulges through its topmost point (10, 5). `arc_fit` therefore folds the run into one arc whose
-/// swept extreme leaves a y ≤ 4.5 build volume — the canonical "rewrite introduces a bounds violation".
+/// counter-clockwise across the top of the circle. Every endpoint stays under y = 4.5, but an arc through
+/// them bulges to (10, 5) and leaves a y ≤ 4.5 build volume. `safe` used to fit that arc and have the
+/// gate reject it; with `arc_fit` disabled it must leave the chords alone.
 fn arc_run_over_top() -> Vec<Segment> {
     let (cx, cy, r) = (10.0_f64, 0.0_f64, 5.0_f64);
     let pt = |deg: f64| {
@@ -71,7 +71,7 @@ fn arc_run_over_top() -> Vec<Segment> {
     vec![line(p[0], p[1]), line(p[1], p[2]), line(p[2], p[3])]
 }
 
-/// Bounds that admit every chord endpoint of [`arc_run_over_top`] but not the fitted arc's top point.
+/// Bounds that admit every chord endpoint of [`arc_run_over_top`] but not the top point of an arc through them.
 fn bounds_below_arc_top() -> Contracts {
     Contracts {
         bounds: Some([[0.0, 200.0], [0.0, 4.5], [0.0, 200.0]]),
@@ -97,7 +97,7 @@ fn safe_accepted_when_valid_and_no_contracts() {
 }
 
 #[test]
-fn safe_rejected_when_arc_fit_breaks_bounds() {
+fn safe_leaves_a_circular_chord_run_as_chords() {
     let input = tp(arc_run_over_top());
     let contracts = bounds_below_arc_top();
     // Sanity: the input itself is in-bounds (all chord endpoints have y ≤ 4.33).
@@ -108,19 +108,23 @@ fn safe_rejected_when_arc_fit_breaks_bounds() {
     assert!(baseline.evaluated(dry_core::RuleId::Bounds));
     let result = apply_safe_gated(&input, &contracts);
     assert!(
-        !result.accepted,
-        "an arc fit that leaves the build volume must be rejected"
+        result.accepted && result.new_error_rules.is_empty(),
+        "nothing is fitted, so nothing can leave the build volume: {:?}",
+        result.new_error_rules
     );
-    // a rejected span is returned verbatim (unchanged segment count, still plain lines).
     assert_eq!(result.toolpath, input);
     assert_eq!(result.toolpath.segments.len(), 3);
 }
 
+/// The reason the rejection mattered: the preserved `arc_fit` still breaks these bounds, so putting it
+/// back into `safe` would bring the violation back. (That the gate itself rejects, names the rule and
+/// returns the span verbatim is pinned with `balanced` and `max` in `rewrite_balanced_max_gate.rs`.)
 #[test]
-fn new_error_rules_correct_on_rejection() {
+#[allow(deprecated)]
+fn arc_fit_would_still_break_these_bounds() {
     let input = tp(arc_run_over_top());
-    let result = apply_safe_gated(&input, &bounds_below_arc_top());
-    assert_eq!(result.new_error_rules, vec!["bounds".to_string()]);
+    let report = dry_core::verify(&dry_core::arc_fit(&input), &bounds_below_arc_top());
+    assert!(report.findings.iter().any(|f| f.rule == "bounds"));
 }
 
 #[test]

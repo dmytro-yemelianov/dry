@@ -11,7 +11,7 @@ use dry_core::{
     trace_summary_with_analytics, verify, BatchFileResult, BatchStatus, CompareDelta, Contracts,
     ExplainBundle, ExplainReports, Feedrate, KinematicContracts, Length, LicenseStamp,
     OptimizeMode, Profile, Report, ReviewBatch, ReviewReport, RewriteReport, RewriteSpanResult,
-    Segment, SegmentKind, Toolpath, TraceAnalyticsOptions, TraceReport, Volume,
+    Segment, SegmentKind, Severity, Toolpath, TraceAnalyticsOptions, TraceReport, Volume,
     REFERENCE_FIVE_AXIS_LIMITS,
 };
 use std::collections::BTreeSet;
@@ -792,9 +792,37 @@ fn line_seg(start: [f64; 3], end: [f64; 3]) -> Segment {
     }
 }
 
+/// The `safe` gate as it was while `safe` still ran the now disabled `arc_fit`: accept unless the rewrite
+/// introduces a new error rule. Returns the kept toolpath and the rules that rejected it.
+#[allow(deprecated)]
+fn former_safe_gate(input: &Toolpath, contracts: &Contracts) -> (Toolpath, Vec<String>) {
+    let error_rules = |tp: &Toolpath| -> BTreeSet<String> {
+        verify(tp, contracts)
+            .findings
+            .iter()
+            .filter(|f| f.severity == Severity::Error)
+            .map(|f| f.rule.clone())
+            .collect()
+    };
+    let rewritten = dry_core::arc_fit(&dry_core::merge_collinear(input));
+    let new: Vec<String> = error_rules(&rewritten)
+        .difference(&error_rules(input))
+        .cloned()
+        .collect();
+    if new.is_empty() {
+        (rewritten, new)
+    } else {
+        (input.clone(), new)
+    }
+}
+
 /// Golden for `rewrite-gcode --json --mode safe`: a two-span case where span 0 (a collinear run) is
 /// accepted and canonicalised, and span 1 (a circular run whose fitted arc bulges out of the build
 /// volume) is rejected and passes through verbatim. Drift-gated like the other report goldens.
+///
+/// **`safe` can no longer produce this report**: with `arc_fit` disabled nothing bulges, so span 1 is
+/// accepted unchanged. The golden still pins the report shape for a rejected span, so it is kept and
+/// checked against [`former_safe_gate`]; the live gate is asserted alongside.
 #[test]
 fn rewrite_report_golden_matches_or_update() {
     let update = update_mode();
@@ -831,15 +859,23 @@ fn rewrite_report_golden_matches_or_update() {
     for (index, span) in [span0, span1].into_iter().enumerate() {
         let span_tp = tp(span);
         let before_count = span_tp.segments.len();
-        let result = apply_safe_gated(&span_tp, &contracts);
+        let live = apply_safe_gated(&span_tp, &contracts);
+        assert!(live.accepted, "span {index}: {:?}", live.new_error_rules);
+        assert!(live
+            .toolpath
+            .segments
+            .iter()
+            .all(|s| s.kind != SegmentKind::Arc));
+
+        let (kept, new_error_rules) = former_safe_gate(&span_tp, &contracts);
         before_segs.extend(span_tp.segments.iter().cloned());
-        after_segs.extend(result.toolpath.segments.iter().cloned());
+        after_segs.extend(kept.segments.iter().cloned());
         span_results.push(RewriteSpanResult {
             span_index: index,
-            accepted: result.accepted,
+            accepted: new_error_rules.is_empty(),
             segment_count_before: before_count,
-            segment_count_after: result.toolpath.segments.len(),
-            new_error_rules: result.new_error_rules,
+            segment_count_after: kept.segments.len(),
+            new_error_rules,
         });
     }
 

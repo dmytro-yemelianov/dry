@@ -11,7 +11,7 @@
     },
     "pythonSdk": {
       "path": "py/python/dry/__init__.py",
-      "sha256": "20bf31edde90824df56cf8465ebb210933fd12912ab7295270d89242519551ee"
+      "sha256": "9ae8a3ac0a33982793cacbf1765ea95e734b8b18d4fc0da4e5bc9216a993080a"
     },
     "examples": {
       "path": "docs/site/reference/source/examples.json",
@@ -23,11 +23,11 @@
     },
     "cliMain": {
       "path": "crates/cli/src/main.rs",
-      "sha256": "87f341eae63043322cb0e6617296a2e98f92752bb92b128a2260bef9f9e095d6"
+      "sha256": "dbff8bde6ffe92a629d898e3565475cc499ae108403aa3fd0788d2ab5fee4eb3"
     },
     "cliCookbook": {
       "path": "docs/15-cli-cookbook.md",
-      "sha256": "3e3c6a0b3963cdf51926a1bc7b4651d9ac384c4c6a5fb0d09f12643481ca57a5"
+      "sha256": "824b1c62e2751b0e898009419be4c31fd251c2c473466a1115c2a57ffe4270f6"
     },
     "irSpec": {
       "path": "docs/10-dry-ir-v0-spec.md",
@@ -35,17 +35,17 @@
     },
     "profilesReports": {
       "path": "docs/11-profiles-and-reports.md",
-      "sha256": "e3e621983b57f31762eccbe667cd3bd6042a8ec1c9e94f67e0ed82c2daff55f2"
+      "sha256": "6bc71d87737b96ae6115290562b0c4c7a7eb43beac6cad42396bf8cd3e8772f5"
     },
     "supportMatrix": {
       "path": "docs/16-support-matrix.md",
-      "sha256": "42ee974758836a7c1e07ef996e302077d552e0873015ae2d8bbdf4e0615875db"
+      "sha256": "97087d81f2bcb637e89495f8556c839fe1f8a14d29f854efe3d4b6fd567f02d5"
     }
   },
   "dynamic": {
     "cliHelp": {
       "command": "cargo run -q -p dry-cli -- --help",
-      "sha256": "af20099d1ce4130f51e298667df07fdc8346e5d90246e0574d36f653e00a3f75"
+      "sha256": "889d9e869d9f1d7de8a88c7ed87ba345ebfb39c3fd6e49879202ced2c70bbd10"
     }
   }
 }

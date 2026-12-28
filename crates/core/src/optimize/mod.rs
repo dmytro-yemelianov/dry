@@ -1,6 +1,8 @@
 //! L2 optimisation passes — IR→IR transforms (`docs/01-architecture.md` §4). Conservative passes such
-//! as `merge_collinear` preserve simulation metrics; shape-canonicalising passes such as `arc_fit` may
-//! replace chord polylines with native controller arcs and therefore recompute geometric length/time.
+//! as `merge_collinear` preserve simulation metrics.
+//!
+//! **Arc fitting is disabled.** No pipeline here runs `arc_fit`: it never checks how far a chord lies
+//! from the arc that replaces it, so it turned a square into a circle. See its own documentation.
 //!
 //! `merge_collinear` is the first: it coalesces consecutive collinear moves that share *all* process
 //! state (feedrate, bead, channels, orientation, travel/extrude) into one longer move — dropping the
@@ -30,6 +32,7 @@ pub use self::adaptive_speed::{
 pub(crate) use self::adaptive_speed::{
     get_tangents, junction_cos_half_angle, junction_velocity_limit_mm_s,
 };
+#[allow(deprecated)]
 pub use self::arc::arc_fit;
 pub use self::coasting::{coasting, coasting_with_dist};
 pub use self::engagement::{
@@ -50,7 +53,7 @@ pub use self::z_hop::{z_hop, z_hop_with_params};
 /// (`docs/11-profiles-and-reports.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptimizeMode {
-    /// Geometry canonicalisation only (`merge_collinear` then `arc_fit`), gated per span.
+    /// Geometry canonicalisation only (`merge_collinear`), gated per span.
     Safe,
     /// `Safe` plus conservative `adaptive_speed` shaping (junction/curvature feedrate scaling); no
     /// reordering, coasting or z-hop.
@@ -63,15 +66,15 @@ pub enum OptimizeMode {
 /// The standard L2 optimisation pipeline exposed by every adapter. It only runs geometry-local passes
 /// that do not reorder authored/source motion.
 pub fn optimize_pipeline(tp: &Toolpath) -> Toolpath {
-    arc_fit(&merge_collinear(tp))
+    merge_collinear(tp)
 }
 
-/// The `safe` optimisation pipeline: exactly the geometry-canonicalisation subset (`merge_collinear`
-/// then `arc_fit`). It is the body of [`optimize_pipeline`] under a name that pins its `safe`-mode role;
+/// The `safe` optimisation pipeline: exactly the geometry-canonicalisation subset (`merge_collinear`).
+/// It is the body of [`optimize_pipeline`] under a name that pins its `safe`-mode role;
 /// it deliberately excludes the adaptive-speed / coasting / travel-reorder / z-hop passes (reserved for
 /// `balanced`/`max`).
 pub fn safe_pipeline(tp: &Toolpath) -> Toolpath {
-    arc_fit(&merge_collinear(tp))
+    merge_collinear(tp)
 }
 
 /// The `balanced` optimisation pipeline: the [`safe_pipeline`] geometry subset followed by conservative
@@ -95,8 +98,8 @@ pub fn balanced_pipeline(tp: &Toolpath, kinematics: Option<&MachineKinematics>) 
 }
 
 /// The `max` optimisation pipeline: the full order-changing body
-/// (`merge_collinear` → `arc_fit` → `adaptive_speed` → `coasting` → `travel_reorder` → `z_hop`). This may
-/// reduce travel/segment count but can change thermal/seam/process sequencing, so it is only reached
+/// (`merge_collinear` → `adaptive_speed` → `coasting` → `travel_reorder` → `z_hop`). This may reduce
+/// travel/segment count but can change thermal/seam/process sequencing, so it is only reached
 /// through the per-span gate.
 pub fn max_pipeline(tp: &Toolpath) -> Toolpath {
     optimize_aggressive_pipeline(tp)
@@ -180,7 +183,6 @@ pub fn apply_safe_gated(tp: &Toolpath, contracts: &Contracts) -> GatedResult {
 /// sequencing, so callers should expose it as an explicit opt-in.
 pub fn optimize_aggressive_pipeline(tp: &Toolpath) -> Toolpath {
     let tp = merge_collinear(tp);
-    let tp = arc_fit(&tp);
     let tp = adaptive_speed(&tp);
     let tp = coasting(&tp);
     let tp = travel_reorder(&tp);

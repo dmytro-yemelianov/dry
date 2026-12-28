@@ -74,13 +74,25 @@ def test_balanced_ir_differs_from_optimized_ir_for_corner():
 
 def test_balanced_ir_without_kinematics_matches_safe_pipeline():
     """balanced_ir(kinematics=None) must match the safe_pipeline path (same as no-kinematics
-    balanced); it should still differ from optimized_ir only if the design has arcs/corners
-    that arc_fit would not merge — for a simple corner, safe == optimized."""
+    balanced), so for this corner safe == optimized."""
     safe_ir = _CORNER_DESIGN.balanced_ir(kinematics=None)
     opt_ir = _CORNER_DESIGN.optimized_ir()
-    # Both go through arc_fit + merge_collinear; for this non-collinear corner design
+    # Both go through merge_collinear only; for this non-collinear corner design
     # the segment count and geometry must be the same.
     assert len(safe_ir["segments"]) == len(opt_ir["segments"])
+
+
+def test_no_optimizer_pipeline_turns_a_square_into_an_arc():
+    """arc_fit checked vertices only, so a square became one full circle. It is out of every pipeline."""
+    square = dry.Design().geometry(0.6, 0.2).extruder(True)
+    for x, y in [(0, 0), (20, 0), (20, 20), (0, 20), (0, 0)]:
+        square = square.point(x, y, 0.2)
+    for ir in (
+        square.optimized_ir(),
+        square.balanced_ir(kinematics=None),
+        square.balanced_ir(kinematics={"max_acceleration_mm_s2": 3000}),
+    ):
+        assert [s["kind"] for s in ir["segments"]] == ["line"] * 5
 
 
 # ---------------------------------------------------------------------------

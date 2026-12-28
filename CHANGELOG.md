@@ -10,6 +10,26 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
 ## [Unreleased]
 
 ### Security
+- **ABB RAPID output is disabled.** The emitter wrote mm/min feedrates as mm/s `speeddata`, so
+  programs ran 60 times too fast. It also gave moves without an orientation a tool-up pose and
+  silently dropped splines and manual g-code. `dry emit --format robot-rapid`, profiles with
+  `firmware.flavor` set to `rapid`, the core API, Python, wasm and TypeScript now refuse with an
+  error before writing anything. Do not run RAPID modules emitted by earlier versions. `robot-krl`
+  is a separate emitter and is unchanged.
+- **Arc fitting is disabled in every optimisation pipeline.** `arc_fit` checked only the vertices of
+  a run against the fitted circle, so the four sides of a 20 mm square became one full circle, and
+  `rewrite-gcode --mode safe` accepted it. `dry optimize`, `rewrite-gcode` (`--optimize` and every
+  `--mode`), `upload --rewrite` and the SDK optimizers no longer turn lines into `G2`/`G3`; arcs
+  already in the input are kept. Check any arcs in files rewritten by earlier versions. The Rust
+  `arc_fit` function stays callable but is deprecated, with the defect documented.
+- **The Python safety hooks no longer report unchecked files as passed.** The slicer, Moonraker,
+  OctoPrint and LinuxCNC hooks called a verifier the Python package does not export, so every file
+  passed. They now refuse every file until that verifier exists; use `dry review-gcode` instead.
+  G-code stamped `Verified: PASSED` by an earlier slicer hook, and its `.dry.html` report, was never
+  checked: review those files again before running them. The OctoPrint hook does not block prints.
+- **The Cura script and `dry_postprocess.sh` no longer claim to optimize.** The Cura script only
+  ever added a header; the shell hook added one or failed. The shell hook now refuses and leaves the
+  file untouched, and the Studio slicer wizard no longer offers a command that cannot run.
 - **Dependencies with known advisories are updated in every build root.** This includes
   `ed25519-dalek` 2 to 3 (licence verification), `zip` 0.6 to 9.0.5 (tests only), rustls, quinn,
   serde_json, vite, undici and ws. `cargo audit` reports no vulnerabilities in any lockfile, and the

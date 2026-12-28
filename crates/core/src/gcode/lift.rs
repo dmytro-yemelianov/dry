@@ -275,12 +275,12 @@ impl ImportedGcode {
         span_toolpaths: &[Toolpath],
         params: &EmitParams,
     ) -> Result<Vec<Vec<String>>, GcodeImportError> {
+        if params.flavor == crate::emit::FirmwareFlavor::Rapid {
+            return Err(GcodeImportError::new(0, crate::emit::RAPID_DISABLED));
+        }
         let flavor_desc = match params.flavor {
             crate::emit::FirmwareFlavor::RobotKrl => {
                 Some("KRL: the KRL renderer emits a whole DEF/END module")
-            }
-            crate::emit::FirmwareFlavor::Rapid => {
-                Some("RAPID: the RAPID renderer emits a whole PROC/ENDPROC module")
             }
             crate::emit::FirmwareFlavor::Irbcam => {
                 Some("IRBCAM: the IRBCAM renderer emits a JSON targets document")

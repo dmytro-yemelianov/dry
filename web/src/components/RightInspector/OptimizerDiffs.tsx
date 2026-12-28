@@ -89,7 +89,7 @@ export const OptimizerDiffs: React.FC = () => {
             onClick={() => setOptMode('safe')}
           >
             <span style={{ fontWeight: 700 }}>Safe</span>
-            <span style={{ fontSize: '9.5px', opacity: 0.8 }}>Collinear + ArcWelder</span>
+            <span style={{ fontSize: '9.5px', opacity: 0.8 }}>Collinear merge</span>
           </button>
           <button
             className={`opt-mode-btn ${optMode === 'balanced' ? 'active' : ''}`}
@@ -141,12 +141,6 @@ export const OptimizerDiffs: React.FC = () => {
             <span className="check-icon pass">✓</span>
             <div>
               <b>Collinear Run Coalescing:</b> Merged redundant collinear chords into single straight moves.
-            </div>
-          </div>
-          <div className="check-item">
-            <span className="check-icon pass">✓</span>
-            <div>
-              <b>G2/G3 Arc Fitting:</b> Fitted smooth circular bi-arcs to curved hulls (reduced buffer stutter).
             </div>
           </div>
           <div className="check-item">

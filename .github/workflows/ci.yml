@@ -242,6 +242,8 @@ jobs:
       - name: pytest (the SDK reproduces the oracle, clean-room)
         working-directory: py
         run: ../.venv/bin/pytest tests/ -q
+      - name: pytest (integration hooks refuse what they cannot verify)
+        run: .venv/bin/pytest integrations scripts/slicers -q
 
   wasm:
     name: wasm binding (build + node reproduces the oracle)

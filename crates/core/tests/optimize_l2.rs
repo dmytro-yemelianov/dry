@@ -161,7 +161,7 @@ fn test_pipelines_preserve_total_extruded_volume() {
     let m_safe = simulate(&safe);
     let m_agg = simulate(&aggressive);
 
-    // Standard pipeline (merge_collinear + arc_fit) preserves volume exactly
+    // Standard pipeline (merge_collinear) preserves volume exactly
     assert!((m_orig.extruded_volume.value() - m_safe.extruded_volume.value()).abs() < 1e-9);
 
     // Aggressive pipeline includes coasting, which stops extrusion early.

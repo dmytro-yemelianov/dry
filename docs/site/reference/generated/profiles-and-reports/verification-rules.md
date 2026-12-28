@@ -59,9 +59,9 @@ the sharpest of them: the emitter writes endpoints only, so a gap produces **no 
 the machine cuts a straight line across it, along a path no other rule inspects.
 
 `bead-volume` is opt-in instead, because two `optimize` passes break `volume = length × width × height ×
-flow` by design (`coasting` zeroes volume on the tail of an extrusion run; `arc_fit` sums chord volumes
-against an arc length), and imported IR takes `volume` from `E` while the bead comes from a user-supplied
-constant.
+flow` by design (`coasting` zeroes volume on the tail of an extrusion run; the currently disabled
+`arc_fit` sums chord volumes against an arc length), and imported IR takes `volume` from `E` while the
+bead comes from a user-supplied constant.
 
 The three **rotary** rules are contract-gated for the same reason the kinematic pair is: each states a
 property of a *machine*, not of the IR. A toolpath that tilts the tool 180° or reaches 400 mm out is

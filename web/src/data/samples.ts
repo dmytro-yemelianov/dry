@@ -48,7 +48,7 @@ export const REAL_WORLD_SAMPLES: RealWorldSample[] = [
         // Travel to layer start
         ops.push(OFF, M(50 - bowLen / 2, 50, z), ON);
 
-        // Hull perimeter with dense chord moves (prime target for G2/G3 arc fitting)
+        // Hull perimeter with dense chord moves
         const segments = 48;
         for (let i = 0; i <= segments; i++) {
           const frac = i / segments;

@@ -152,6 +152,20 @@ fn fit_arc(segs: &[Segment]) -> Option<Segment> {
 /// Replace maximal runs of consecutive, same-state line moves that lie on a common circle with a single
 /// G2/G3 arc. Pure: returns a new toolpath. Non-fitting runs and arcs/dwells pass through unchanged.
 /// Because the emitted target motion becomes a native arc, simulated length/time can change.
+///
+/// # Known defect: this changes geometry — do not send its output to a machine
+///
+/// Only the *vertices* of a run are checked against the fitted circle. The deviation between each chord
+/// and the arc that replaces it is never measured, so any polyline inscribed in a circle qualifies
+/// however coarse it is: the four sides of a 20 mm square become one full circle of radius 14.1 mm,
+/// 4.1 mm outside the square at the middle of each side. The verifier accepts the result unless the bulge
+/// happens to break a contract such as `bounds`.
+///
+/// No optimisation pipeline runs this pass until it bounds that deviation. It stays callable so the
+/// implementation keeps its tests.
+#[deprecated(
+    note = "unsafe geometry: chord-to-arc deviation is not checked, so a square becomes a circle"
+)]
 pub fn arc_fit(tp: &Toolpath) -> Toolpath {
     let mut out: Vec<Segment> = Vec::with_capacity(tp.segments.len());
     let mut i = 0;

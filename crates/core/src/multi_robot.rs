@@ -161,6 +161,9 @@ pub fn emit_dual_robot_sync_krl(flag_id: u32, is_master: bool) -> Vec<String> {
 }
 
 /// Generates ABB RAPID MultiMove multi-task synchronization barrier commands.
+///
+/// Two lines to paste into an existing program; they carry no motion, speed or pose. RAPID *program*
+/// output is disabled, see [`crate::emit::emit_rapid_to_writer`].
 pub fn emit_dual_robot_sync_rapid(sync_id: &str, task_list: &[&str]) -> Vec<String> {
     let task_ids = if task_list.is_empty() {
         "tasks_all".to_string()

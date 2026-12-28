@@ -122,9 +122,11 @@ pub use multi_robot::{
     interpolate_dual_robot_waypoint, segment_to_segment_distance_3d, DualRobotCollisionResult,
     DualRobotWaypoint, WorkcellRobot,
 };
+#[allow(deprecated)]
+pub use optimize::arc_fit;
 pub use optimize::{
     adaptive_speed, adaptive_speed_with_kinematics, adaptive_speed_with_params,
-    apply_chip_thinning_compensation, apply_gated, apply_safe_gated, arc_fit, balanced_pipeline,
+    apply_chip_thinning_compensation, apply_gated, apply_safe_gated, balanced_pipeline,
     calculate_chip_thinning_multiplier, calculate_scurve_profile, coasting, coasting_with_dist,
     generate_trochoidal_corner_peel, generate_trochoidal_slot, max_pipeline, merge_collinear,
     optimize_aggressive_pipeline, optimize_constant_mrr, optimize_corner_feedrate,

@@ -1,4 +1,14 @@
-//! ABB RAPID Robot Program Emission.
+//! ABB RAPID Robot Program Emission — **disabled**.
+//!
+//! [`emit_rapid_to_writer`] refuses every program, and [`super::emit_stream_to_writer`] refuses the
+//! flavor before reading a segment. The renderer below is kept, tested and unreachable from outside
+//! this module until it is fixed. What is wrong with it:
+//!
+//! - `speeddata` is in mm/s but is written from the IR's mm/min feedrate, 60 times too fast;
+//! - a segment without an orientation gets a tool-up pose (`[1, 0, 0, 0]`);
+//! - splines and manual g-code are dropped without an error.
+//!
+//! The rest of this header describes the renderer.
 //!
 //! Generates modular, standard ABB RAPID code (`.mod`) with robtarget positions,
 //! quaternion orientations `[q1, q2, q3, q4]`, speeddata, zonedata,
@@ -111,12 +121,30 @@ fn circular_point(
     ])
 }
 
-/// Emits an ABB RAPID program from a stream of IR segments.
+/// Why every route to RAPID output refuses. One text, so the routes cannot drift apart.
+pub(crate) const RAPID_DISABLED: &str = "ABB RAPID output is disabled and nothing was written: the \
+     emitter writes mm/min feedrates as mm/s speeddata (60 times too fast), defaults to a tool-up \
+     pose, and silently drops splines and manual g-code. KUKA KRL (robot-krl) is a separate emitter \
+     and is not affected";
+
+/// **Disabled: always refuses, without reading `segments` or writing to `writer`.** See the module
+/// header for the defects.
 pub fn emit_rapid_to_writer<I, W>(
-    segments: I,
-    params: &EmitParams,
-    writer: &mut W,
+    _segments: I,
+    _params: &EmitParams,
+    _writer: &mut W,
 ) -> Result<(), CodecError>
+where
+    I: IntoIterator<Item = Result<Segment, CodecError>>,
+    W: Write,
+{
+    Err(CodecError::Other(RAPID_DISABLED.to_string()))
+}
+
+/// Renders an ABB RAPID program from a stream of IR segments. Reached only by this module's tests; the
+/// defects in the module header must be fixed before [`emit_rapid_to_writer`] calls it again.
+#[cfg_attr(not(test), allow(dead_code))]
+fn render_rapid<I, W>(segments: I, params: &EmitParams, writer: &mut W) -> Result<(), CodecError>
 where
     I: IntoIterator<Item = Result<Segment, CodecError>>,
     W: Write,
@@ -229,8 +257,13 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{emit_rapid_to_writer, quaternion_from_direction};
+    //! These pin the preserved renderer through [`render_rapid`], which no public route reaches. The
+    //! refusal itself is pinned by `tests/disabled_outputs.rs`.
+
+    use super::{quaternion_from_direction, render_rapid};
     use crate::emit::{CncFrame, EmitParams, FirmwareFlavor};
+    use crate::ir::{Segment, SegmentKind};
+    use crate::units::{Feedrate, Length, Volume};
 
     #[test]
     fn quaternion_for_aligned_direction_is_identity() {
@@ -266,8 +299,8 @@ mod tests {
             ..EmitParams::default()
         };
         let mut output = Vec::new();
-        let error = emit_rapid_to_writer(
-            std::iter::empty::<Result<crate::ir::Segment, crate::codec::CodecError>>(),
+        let error = render_rapid(
+            std::iter::empty::<Result<Segment, crate::codec::CodecError>>(),
             &params,
             &mut output,
         )
@@ -278,5 +311,240 @@ mod tests {
             output.is_empty(),
             "the refusal must precede the MODULE header"
         );
+    }
+
+    fn rapid_segment(kind: SegmentKind) -> Segment {
+        Segment {
+            start: [None, None, None],
+            end: [None, None, None],
+            travel: false,
+            speed: Feedrate(1200.0),
+            length: Length::ZERO,
+            volume: Volume::ZERO,
+            filament: Length::ZERO,
+            width: None,
+            height: None,
+            kind,
+            centre: None,
+            clockwise: false,
+            temperature: None,
+            fan: None,
+            flow: None,
+            tool: None,
+            dwell_s: None,
+            manual_gcode: None,
+            orientation: None,
+            control_points: None,
+            power: None,
+        }
+    }
+
+    fn mm(value: f64) -> Option<Length> {
+        Some(Length::mm(value))
+    }
+
+    fn rapid_program(segments: Vec<Segment>) -> Result<String, String> {
+        let params = EmitParams {
+            flavor: FirmwareFlavor::Rapid,
+            ..EmitParams::default()
+        };
+        let mut program = Vec::new();
+        render_rapid(segments.into_iter().map(Ok), &params, &mut program)
+            .map(|()| String::from_utf8(program).unwrap())
+            .map_err(|error| error.to_string())
+    }
+
+    fn rapid_reference_segments() -> Vec<Segment> {
+        vec![
+            Segment {
+                end: [mm(10.0), mm(0.0), mm(5.0)],
+                travel: true,
+                speed: Feedrate(3000.0),
+                orientation: Some([0.0, 0.0, 1.0]),
+                ..rapid_segment(SegmentKind::Line)
+            },
+            Segment {
+                start: [mm(10.0), mm(0.0), mm(5.0)],
+                end: [mm(20.0), mm(0.0), mm(5.0)],
+                orientation: Some([0.0, 0.0, 1.0]),
+                ..rapid_segment(SegmentKind::Line)
+            },
+            Segment {
+                start: [mm(20.0), mm(0.0), mm(5.0)],
+                end: [mm(30.0), mm(10.0), mm(5.0)],
+                centre: Some([Length::mm(20.0), Length::mm(10.0)]),
+                orientation: Some([0.6, 0.0, 0.8]),
+                ..rapid_segment(SegmentKind::Arc)
+            },
+            Segment {
+                dwell_s: Some(1.5),
+                ..rapid_segment(SegmentKind::Dwell)
+            },
+            Segment {
+                start: [mm(30.0), mm(10.0), mm(5.0)],
+                end: [mm(30.0), mm(20.0), mm(5.0)],
+                speed: Feedrate(600.0),
+                orientation: Some([0.0, -1.0, 0.0]),
+                ..rapid_segment(SegmentKind::Line)
+            },
+        ]
+    }
+
+    fn rapid_line_to(end: [f64; 3]) -> Segment {
+        Segment {
+            start: [mm(0.0), mm(0.0), mm(0.2)],
+            end: end.map(mm),
+            ..rapid_segment(SegmentKind::Line)
+        }
+    }
+
+    #[test]
+    fn rapid_program_has_a_module_wrapper_and_absolute_targets() {
+        let program = rapid_program(vec![Segment {
+            end: [mm(100.0), mm(200.0), mm(300.0)],
+            orientation: Some([0.0, 0.0, 1.0]),
+            ..rapid_segment(SegmentKind::Line)
+        }])
+        .unwrap();
+        for expected in [
+            "MODULE DryProgram",
+            "PROC main()",
+            "MoveL [[100.000, 200.000, 300.000]",
+            "ENDPROC",
+            "ENDMODULE",
+        ] {
+            assert!(program.contains(expected), "missing {expected}:\n{program}");
+        }
+    }
+
+    #[test]
+    fn rapid_dwell_and_arc_direction_are_emitted_as_waittime_and_distinct_circle_points() {
+        let mut ccw_segments = rapid_reference_segments();
+        let ccw = rapid_program(ccw_segments.clone()).unwrap();
+        assert!(ccw.contains("    WaitTime 1.500;\n"), "{ccw}");
+        assert!(
+            ccw.contains("MoveC [[27.071, 2.929, 5.000]"),
+            "the first MoveC target must be a point on the CCW arc, not its centre:\n{ccw}"
+        );
+
+        ccw_segments[2].clockwise = true;
+        let cw = rapid_program(ccw_segments).unwrap();
+        assert!(
+            cw.contains("MoveC [[12.929, 17.071, 5.000]"),
+            "the clockwise sweep must put CirPoint on the opposite side:\n{cw}"
+        );
+        assert_ne!(
+            ccw, cw,
+            "opposite arc directions must not emit the same MoveC"
+        );
+    }
+
+    #[test]
+    fn rapid_movec_uses_the_segments_explicit_start_for_its_circle_point() {
+        let segment = Segment {
+            start: [mm(10.0), mm(0.0), mm(0.0)],
+            end: [mm(0.0), mm(10.0), mm(0.0)],
+            centre: Some([Length::mm(0.0), Length::mm(0.0)]),
+            orientation: Some([0.0, 0.0, 1.0]),
+            ..rapid_segment(SegmentKind::Arc)
+        };
+
+        let program = rapid_program(vec![segment]).unwrap();
+        assert!(
+            program.contains("MoveC [[7.071, 7.071, 0.000]"),
+            "CirPoint must be derived from the segment's explicit start, not the previous modal position:\n{program}"
+        );
+    }
+
+    /// This is a structural drift oracle only: no ABB controller or RobotStudio instance runs in CI.
+    ///
+    /// **The golden encodes the known speed defect**: it is authored at 3000, 1200 and 600 mm/min and reads
+    /// `v3000`, `v1200` and `v600`, which RAPID takes as mm/s. It pins the preserved renderer's bytes, not
+    /// correct output, and no public route produces it. The speed fix must replace it, which is why there
+    /// is no `UPDATE_GOLDEN` path here.
+    #[test]
+    fn rapid_structural_golden_does_not_drift() {
+        let program = rapid_program(rapid_reference_segments()).unwrap();
+        let golden_path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../conformance/reports/robot/reference-rapid.mod"
+        );
+        let golden = std::fs::read_to_string(golden_path).expect("RAPID structural golden exists");
+        assert_eq!(
+            program, golden,
+            "RAPID output drifted from its structural golden"
+        );
+    }
+
+    #[test]
+    fn rapid_refuses_non_finite_motion_values() {
+        let mut endpoint = rapid_line_to([10.0, 0.0, 0.2]);
+        endpoint.end[0] = Some(Length(f64::NAN));
+
+        let mut speed = rapid_line_to([10.0, 0.0, 0.2]);
+        speed.speed = Feedrate(f64::INFINITY);
+
+        let mut orientation = rapid_line_to([10.0, 0.0, 0.2]);
+        orientation.orientation = Some([0.0, f64::NAN, 1.0]);
+
+        let mut centre = rapid_line_to([10.0, 10.0, 0.0]);
+        centre.kind = SegmentKind::Arc;
+        centre.centre = Some([Length(f64::NEG_INFINITY), Length::mm(10.0)]);
+
+        let dwell = Segment {
+            dwell_s: Some(f64::NAN),
+            ..rapid_segment(SegmentKind::Dwell)
+        };
+
+        for (segment, expected) in [
+            (dwell, "non-finite dwell"),
+            (endpoint, "end X"),
+            (speed, "speed"),
+            (orientation, "finite non-zero magnitude"),
+            (centre, "centre X"),
+        ] {
+            let error = rapid_program(vec![segment]).unwrap_err();
+            assert!(error.contains(expected), "{expected}: {error}");
+        }
+    }
+
+    #[test]
+    fn rapid_refuses_arc_shapes_that_movec_cannot_represent() {
+        let mut missing_centre = rapid_line_to([10.0, 10.0, 0.0]);
+        missing_centre.kind = SegmentKind::Arc;
+
+        let mut helix = rapid_line_to([10.0, 10.0, 1.0]);
+        helix.kind = SegmentKind::Arc;
+        helix.centre = Some([Length::mm(0.0), Length::mm(10.0)]);
+
+        let mut full_turn = rapid_line_to([0.0, 0.0, 0.2]);
+        full_turn.kind = SegmentKind::Arc;
+        full_turn.centre = Some([Length::mm(10.0), Length::mm(0.0)]);
+
+        let mut zero_radius = rapid_line_to([10.0, 0.0, 0.2]);
+        zero_radius.kind = SegmentKind::Arc;
+        zero_radius.centre = Some([Length::mm(0.0), Length::mm(0.0)]);
+
+        let mut missing_end_x = rapid_line_to([10.0, 10.0, 0.2]);
+        missing_end_x.kind = SegmentKind::Arc;
+        missing_end_x.end[0] = None;
+        missing_end_x.centre = Some([Length::mm(0.0), Length::mm(10.0)]);
+
+        let mut missing_end_y = rapid_line_to([10.0, 10.0, 0.2]);
+        missing_end_y.kind = SegmentKind::Arc;
+        missing_end_y.end[1] = None;
+        missing_end_y.centre = Some([Length::mm(0.0), Length::mm(10.0)]);
+
+        for (segment, expected) in [
+            (missing_centre, "missing its centre"),
+            (helix, "rises from Z"),
+            (full_turn, "full-turn"),
+            (zero_radius, "zero start radius"),
+            (missing_end_x, "explicit end X and Y"),
+            (missing_end_y, "explicit end X and Y"),
+        ] {
+            let error = rapid_program(vec![segment]).unwrap_err();
+            assert!(error.contains(expected), "{expected}: {error}");
+        }
     }
 }

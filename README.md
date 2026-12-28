@@ -21,7 +21,7 @@ Dry solves this by treating machine motion as a **formal compiler pipeline**:
 - **Multi-Level Dialects**: Progressive lowering from L0 Features $\rightarrow$ L1 Operations $\rightarrow$ L2 Kinematic Toolpaths $\rightarrow$ L3 Dialect Machine Code.
 - **Dimensional Type System**: Lengths, Speeds, Volumes, Flow Rates, Angles, and Temperatures are enforced at compile time.
 - **Formal Verification & Safety Contracts**: Lean 4 verified proofs for curvature continuity and singularity avoidance, paired with continuous bounding volume checks.
-- **Multi-Modal Motion**: Native support for Additive (FFF), High-Speed CNC Milling (Trochoidal/Helical), CNC Lathe Turning/Facing, 5-Axis Non-Planar Draping, and 6-Axis Industrial Robotics (KUKA KRL, ABB RAPID).
+- **Multi-Modal Motion**: Native support for Additive (FFF), High-Speed CNC Milling (Trochoidal/Helical), CNC Lathe Turning/Facing, 5-Axis Non-Planar Draping, and 6-Axis Industrial Robotics (KUKA KRL).
 
 ---
 
@@ -34,7 +34,7 @@ Dry solves this by treating machine motion as a **formal compiler pipeline**:
 │ • TypeScript / Wasm  │    │ L1: Ordered Ops (Arc/Clothoid)    │    │   Duet, RepRapFirmware            │
 │ • Rust Native API    │    │ L2: Kinematic Toolpaths & Physics │    │ • CNC Milling/Lathe: RS-274, GRBL │
 │ • AI MCP Agent Server│    │ L3: Optimizer & Verifier Engine   │    │ • Industrial Robotics: KUKA KRL,  │
-└──────────────────────┘    └───────────────────────────────────┘    │   ABB RAPID, STEP-NC AP238        │
+└──────────────────────┘    └───────────────────────────────────┘    │   STEP-NC AP238                   │
                                                                      └───────────────────────────────────┘
 ```
 
@@ -44,7 +44,7 @@ Dry solves this by treating machine motion as a **formal compiler pipeline**:
 | **High-Speed CNC Milling** | Rectangular/circular pockets, trochoidal milling, helical ramps, corner chip thinning | RS-274 / LinuxCNC, GRBL, ISO 14649 STEP-NC |
 | **CNC Lathe Turning** | Multi-pass facing, stepped outer-diameter (OD) roughing & finishing, spindle speed sync | RS-274, GRBL Lathe ($XZ$ plane) |
 | **5-Axis & Surface CAM** | Surface normal draping, tilted toolholder collision detection, table kinematics (AC/BC/AB) | 5-Axis G-code, ISO 14649 STEP-NC AP238 |
-| **Industrial Robotics** | Forward/Inverse kinematics, wrist singularity hold, synchronized multi-robot workcells | KUKA KRL, ABB RAPID |
+| **Industrial Robotics** | Forward/Inverse kinematics, wrist singularity hold, synchronized multi-robot workcells | KUKA KRL (ABB RAPID output is [disabled](docs/14-known-limitations.md#disabled-outputs)) |
 | **Cellular Metamaterials** | Triply Periodic Minimal Surfaces (Gyroid, Schwarz P/D, Lidinoid, Neovius, Fischer-Koch) | Direct contour slicing to G-code / IR |
 
 ---
@@ -63,7 +63,7 @@ cargo run -p dry-cli --bin dry -- simulate conformance/gcode/square.json
 # Pre-flight G-code verification against machine safety contracts
 cargo run -p dry-cli --bin dry -- review-gcode examples/part.gcode --bounds 0,250,0,210,0,220 --max-feedrate 18000
 
-# Optimize G-code (S-Curves, Clothoid blending, Arc fitting)
+# Optimize G-code (merge collinear moves)
 cargo run -p dry-cli --bin dry -- rewrite-gcode examples/part.gcode --optimize -o optimized.gcode
 ```
 

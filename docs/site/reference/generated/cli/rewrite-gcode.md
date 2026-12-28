@@ -32,7 +32,7 @@ Options:
       --reorder-travel
           Also reorder independent extrusion runs to reduce travel. Changes print order
       --mode <MODE>
-          Gated optimisation mode (`safe`|`balanced`|`max`). When set, each motion span is rewritten only if it introduces no new verifier error: `safe` canonicalises geometry, `balanced` adds adaptive-speed shaping, `max` also reorders travel and adds z-hop [possible values: safe, balanced, max]
+          Gated optimisation mode (`safe`|`balanced`|`max`). When set, each motion span is rewritten only if it introduces no new verifier error: `safe` merges collinear moves, `balanced` adds adaptive-speed shaping, `max` also reorders travel and adds z-hop [possible values: safe, balanced, max]
       --json
           Emit a `RewriteReport` as JSON to stdout (requires `--out` for the rewritten G-code)
   -o, --out <OUT>
