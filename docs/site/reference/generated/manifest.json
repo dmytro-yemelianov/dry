@@ -23,19 +23,19 @@
     },
     "cliMain": {
       "path": "crates/cli/src/main.rs",
-      "sha256": "dbff8bde6ffe92a629d898e3565475cc499ae108403aa3fd0788d2ab5fee4eb3"
+      "sha256": "d1eb2daad660b40d0eb6c5ed6c2ff099c619d4ed1d95165e233dced31233a58e"
     },
     "cliCookbook": {
       "path": "docs/15-cli-cookbook.md",
-      "sha256": "824b1c62e2751b0e898009419be4c31fd251c2c473466a1115c2a57ffe4270f6"
+      "sha256": "ead20ee890b4218ffe7d3f5b78f4b59ed74759ef4f20fdfed1bf01913de02ba1"
     },
     "irSpec": {
       "path": "docs/10-dry-ir-v0-spec.md",
-      "sha256": "702eca051ce84680aad25766a6a07683d5eb9c730a70a9e57e77c6a38d77b31c"
+      "sha256": "d59f0d81f76a8ca3c76ce298f7cc580c6bb7d4751a09d9e633874ed9a70f5b0e"
     },
     "profilesReports": {
       "path": "docs/11-profiles-and-reports.md",
-      "sha256": "6bc71d87737b96ae6115290562b0c4c7a7eb43beac6cad42396bf8cd3e8772f5"
+      "sha256": "2bfd1504da87937a1bba509b7ca84d5c2dc628aacc24aadd009c54ac189c57c6"
     },
     "supportMatrix": {
       "path": "docs/16-support-matrix.md",

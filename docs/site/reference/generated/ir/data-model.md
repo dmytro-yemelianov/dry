@@ -35,7 +35,7 @@ undefined before it is first set (e.g. the very first positioning move).
 |---|---|---|---|
 | `start` | `[number\|null; 3]` | always | absolute start `(x, y, z)` |
 | `end` | `[number\|null; 3]` | always | absolute end `(x, y, z)` |
-| `travel` | bool | always | non-extruding positioning move |
+| `travel` | bool | always | move that deposits nothing. A rapid, unless `at_feed` is set |
 | `speed` | number | always | feedrate (mm/min) |
 | `length` | number | always | true path length (arc length for arcs; `0` for a pure position) |
 | `volume` | number | always | deposited material volume (mm³) |
@@ -50,6 +50,7 @@ undefined before it is first set (e.g. the very first positioning move).
 | `flow` | number | omitted when unset | flow multiplier; default `1.0` is omitted |
 | `tool` | `u32` | omitted when unset | active tool index |
 | `power` | number | omitted when unset | commanded spindle/laser power, in the units the target controller's `S` word takes — RPM for a spindle, PWM counts for a laser. MUST be `≥ 0`; `0` means commanded off, which is distinct from absent (never commanded). No upper bound: the ceiling is a machine contract (GRBL `$30`, spindle max RPM), not a property of the IR |
+| `at_feed` | bool | omitted ⇒ `false` | qualifies `travel`: the source commanded the move at a feedrate (`G1`/`G2`/`G3`), and a consumer that outputs motion MUST NOT turn it into a rapid. G-code import sets it on every such move without an `E` word, which includes every CNC cut. No meaning when `travel` is `false`, since such a move is always at feed |
 | `dwell_s` | number | omitted when unset | dwell duration (s); present only for `dwell` |
 | `manual_gcode` | string | omitted when unset | verbatim g-code; present only for `manualgcode` (see §10) |
 | `orientation` | `[number; 3]` | omitted when unset | tool-direction unit vector `(i,j,k)`; `null`/absent ⇒ +Z (3-axis) |
