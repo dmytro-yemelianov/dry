@@ -39,6 +39,7 @@ fn cross_mag(a: [f64; 3], b: [f64; 3]) -> f64 {
 #[derive(PartialEq)]
 pub(super) struct ProcessState {
     pub(super) travel: bool,
+    pub(super) at_feed: bool,
     pub(super) speed: Feedrate,
     pub(super) width: Option<Length>,
     pub(super) height: Option<Length>,
@@ -57,6 +58,7 @@ pub(super) fn process_state(s: &Segment) -> ProcessState {
         start: _,
         end: _,
         travel,
+        at_feed,
         speed,
         // Additive/derived quantities: summed by the merge, recomputed by the arc fit.
         length: _,
@@ -81,6 +83,7 @@ pub(super) fn process_state(s: &Segment) -> ProcessState {
     } = s;
     ProcessState {
         travel: *travel,
+        at_feed: *at_feed,
         speed: *speed,
         width: *width,
         height: *height,

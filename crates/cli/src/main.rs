@@ -13,10 +13,10 @@ use dry_core::{
     trace_summary_with_analytics, trace_summary_with_sources, try_pocket_design, try_tpms_ops,
     verify, verify_stream, AngleUnit, AptFrame, AptImportLimits, AptImportParams, AptUnits,
     BatchFileResult, Contracts, CutMode, Design, DwellPolicy, EmitParams, ExtrusionCarry,
-    FirmwareFlavor, GcodeImportParams, IrbcamEmitStats, IrbcamFrame, IrbcamLayout, Kinematics,
-    KrlFrame, OptimizeMode, OtpEmitStats, PocketOptions, PocketShape, Profile, RapidEncoding,
-    ReviewBatch, RewriteReport, RewriteSpanResult, Toolpath, TpmsOptions, TraceAnalyticsOptions,
-    UnknownMajorWordPolicy, REFERENCE_FIVE_AXIS_MACHINE,
+    FirmwareFlavor, GatedResult, GcodeImportParams, IrbcamEmitStats, IrbcamFrame, IrbcamLayout,
+    Kinematics, KrlFrame, OptimizeMode, OtpEmitStats, PocketOptions, PocketShape, Profile,
+    RapidEncoding, ReviewBatch, RewriteReport, RewriteSpanResult, Toolpath, TpmsOptions,
+    TraceAnalyticsOptions, UnknownMajorWordPolicy, REFERENCE_FIVE_AXIS_MACHINE,
 };
 use std::fs;
 use std::io::Write;
@@ -3070,16 +3070,8 @@ fn run(cli: Cli) -> ExitCode {
             let imported = import_gcode_reader_with_map(input, &params)
                 .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
             // cnc_frame is intentionally left None (not wired from `profile`) here: this path calls
-            // `emit_source_preserving_spans`, which emits each span in isolation to line up with a
-            // separately-emitted flattened reference (see `emit_normalized_span_lines` in
-            // dry-core's gcode/lift.rs) to recover per-span line offsets. If cnc_frame were set,
-            // every span — not just the first — would grow its own copy of the G21/G54/T../S../M3
-            // preamble, which would either desync that line-count accounting (corrupting the
-            // splice) or, if accounting happened to survive, duplicate the frame once per span and
-            // strand `emit`'s M30 postamble mid-file instead of at the true end. Wiring this
-            // correctly needs a design decision in dry-core (e.g. an internal frame-suppression
-            // knob for non-leading spans), tracked as follow-up, not blindly copied from the `Emit`
-            // arm's fix.
+            // `emit_source_preserving_spans`, which splices motion between source lines and never
+            // writes a program frame. The source keeps its own preamble and postamble.
             let emit_params = EmitParams {
                 relative_e: !absolute_e,
                 travel_g1_e0: false,
@@ -3098,11 +3090,15 @@ fn run(cli: Cli) -> ExitCode {
                 otp_frame: Default::default(),
             };
 
-            let span_tp = |range: std::ops::Range<usize>| Toolpath {
-                version: imported.toolpath.version,
-                meta: imported.toolpath.meta.clone(),
-                segments: imported.toolpath.segments[range].to_vec(),
-            };
+            let spans = imported.rewrite_spans();
+            let kept = spans.iter().filter(|span| span.verbatim).count();
+            if kept > 0 {
+                eprintln!(
+                    "rewrite-gcode: {kept} of {} motion spans kept as written, because they start \
+                     from a position or extruder state the file does not establish",
+                    spans.len()
+                );
+            }
 
             if let Some(mode) = mode {
                 // gated optimisation: rewrite each motion span only if it introduces no new verifier
@@ -3124,10 +3120,18 @@ fn run(cli: Cli) -> ExitCode {
                 let mut before_segs = Vec::new();
                 let mut after_segs = Vec::new();
                 let mut span_results = Vec::new();
-                for (index, span) in imported.motion_spans().into_iter().enumerate() {
-                    let span_toolpath = span_tp(span.segment_range());
+                for (index, span) in spans.into_iter().enumerate() {
+                    let span_toolpath = span.toolpath;
                     let segment_count_before = span_toolpath.segments.len();
-                    let result = apply_gated(&span_toolpath, &contracts, mode, kinematics);
+                    let result = if span.verbatim {
+                        GatedResult {
+                            toolpath: span_toolpath.clone(),
+                            accepted: true,
+                            new_error_rules: Vec::new(),
+                        }
+                    } else {
+                        apply_gated(&span_toolpath, &contracts, mode, kinematics)
+                    };
                     before_segs.extend(span_toolpath.segments.iter().cloned());
                     after_segs.extend(result.toolpath.segments.iter().cloned());
                     span_results.push(RewriteSpanResult {
@@ -3191,12 +3195,11 @@ fn run(cli: Cli) -> ExitCode {
                 ExitCode::SUCCESS
             } else {
                 // No mode: passthrough, or the legacy ungated `--optimize` geometry pipeline.
-                let span_toolpaths = imported
-                    .motion_spans()
+                let span_toolpaths = spans
                     .into_iter()
                     .map(|span| {
-                        let span_toolpath = span_tp(span.segment_range());
-                        if optimize {
+                        let span_toolpath = span.toolpath;
+                        if optimize && !span.verbatim {
                             if reorder_travel {
                                 optimize_aggressive_pipeline(&span_toolpath)
                             } else {
@@ -4219,10 +4222,7 @@ fn run_upload(args: UploadArgs, license: &LicenseResolution) -> std::process::Ex
         let imported = import_gcode_reader_with_map(input, &params)
             .unwrap_or_else(|e| die(format!("cannot import {}: {e}", args.file)));
         // cnc_frame is intentionally left None here for the same reason as the `RewriteGcode` arm:
-        // this path also calls `emit_source_preserving_spans`, which emits each span in isolation
-        // to recover per-span line offsets against a separately-emitted flattened reference. Setting
-        // cnc_frame would desync that accounting (or duplicate the preamble per span and strand the
-        // M30 postamble mid-file). Needs a dry-core design decision, tracked as follow-up.
+        // the source keeps its own preamble and postamble.
         let emit_params = EmitParams {
             relative_e: true,
             travel_g1_e0: false,
@@ -4242,13 +4242,12 @@ fn run_upload(args: UploadArgs, license: &LicenseResolution) -> std::process::Ex
         };
         let kinematics = profile.as_ref().and_then(|p| p.machine.kinematics.as_ref());
         let mut span_toolpaths = Vec::new();
-        for span in imported.motion_spans() {
-            let span_tp = Toolpath {
-                version: imported.toolpath.version,
-                meta: imported.toolpath.meta.clone(),
-                segments: imported.toolpath.segments[span.segment_range()].to_vec(),
-            };
-            span_toolpaths.push(apply_gated(&span_tp, &contracts, mode, kinematics).toolpath);
+        for span in imported.rewrite_spans() {
+            span_toolpaths.push(if span.verbatim {
+                span.toolpath
+            } else {
+                apply_gated(&span.toolpath, &contracts, mode, kinematics).toolpath
+            });
         }
         let lines = imported
             .emit_source_preserving_spans(&span_toolpaths, &emit_params)

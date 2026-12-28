@@ -70,6 +70,34 @@ Two outputs were unsafe and are switched off until they are properly fixed. Both
   each side. Check any `G2`/`G3` in files rewritten by earlier versions against the original. Curves
   authored or imported as arcs are unaffected; curves made of short lines now stay lines.
 
+## Rewriting an existing program
+
+`rewrite-gcode` and `upload --rewrite` replace motion and copy every other line. They rely only on
+what the file itself establishes:
+
+- **A line that may move the machine or its origin makes positions unknown.** That covers `G28` (with
+  or without axes: all three are forgotten), `G30`, `G53`-`G59`, `G43`/`G49`, `G92`, tool changes and
+  every command Dry does not know. The next move states its axes again instead of leaving them out.
+- **A move that needs an unknown position is copied, not rewritten.** Examples are a relative move
+  before any absolute one, and an arc straight after homing. The CLI reports how many spans it kept,
+  and those spans are not optimized.
+- **Copied lines run in their own units and modes.** `G20`, `G91`, `M82`/`M83`, the extruder coordinate,
+  the flow factor and the feedrate are put back after each rewritten span.
+- **What a macro does inside itself stays unknown.** If a printer macro leaves the controller in other
+  units or another distance mode, the file does not say so and Dry cannot tell. Macros with named
+  parameters (`PRINT_START BED=60`) are still refused at import.
+- **Only the first command of a line with several is modelled** in most cases, so `M8` or `S` on a motion
+  line is lost when that line is rewritten. Rotary words are not kept either.
+
+A `G1`/`G2`/`G3` without an `E` word is a non-depositing travel in the IR, for slicer files and mills
+alike. It carries `at_feed`, and no output turns it into a rapid. Two consequences remain:
+
+- **`verify` does not judge such a move against a machine feedrate range.** Speed and flow rules cover
+  depositing moves only, so a clean report says nothing about CNC feeds.
+- **Some outputs refuse it.** Plasma and laser output need to know whether the beam is on, which import
+  does not recover, and `reverse` has no design operation for it. A version of Dry older than the marker
+  refuses it in `DRY0` and `DRY1`, but ignores it in JSON, where it would output a rapid again.
+
 ## Cross-target parity is not uniform
 
 Dry's SDKs do **not** all expose the same engine. The Python, wasm and TypeScript bindings carry the
@@ -149,7 +177,7 @@ flag set here covers yet.
 - **A depositing travel is reported, not refused.** `travel-extrudes` is always-on but a **warning**, so
   IR whose `travel` flag disagrees with its own `volume` still passes `verify` and still exits `0`. The
   finding is located and counted; it just does not gate. The reason is that `travel` is a *classification*
-  and, for imported G-code, an *inferred* one — "`G0`, or no `E` word" — while Marlin, Klipper and
+  and, for imported G-code, an *inferred* one — "`G0`, or no `E` word" (`at_feed` tells the two apart) — while Marlin, Klipper and
   RepRapFirmware all execute `G0` as an ordinary move that honours an `E` word, which is exactly how
   OrcaSlicer's stock start G-code writes purge/prime lines (Bambu X1C and Prusa MK4 profiles alike). As an
   error the rule failed `dry review-gcode` on every stock file tried while nothing unsafe was commanded. What is genuinely lost is

@@ -307,7 +307,7 @@ where
         }
 
         let speed = segment.speed.value();
-        let velocity = if segment.travel {
+        let velocity = if segment.is_rapid() {
             match params.irbcam_frame.rapid {
                 RapidEncoding::MinusOne => -1.0,
                 RapidEncoding::Explicit => {

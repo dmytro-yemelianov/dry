@@ -85,6 +85,7 @@ fn to_segment(fixture: &FixtureSegment) -> Segment {
         flow: None,
         tool: None,
         power: None,
+        at_feed: false,
         dwell_s: fixture.dwell_seconds.as_ref().map(NumberOrRational::to_f64),
         manual_gcode: None,
         orientation: None,

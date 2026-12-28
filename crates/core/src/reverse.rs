@@ -79,6 +79,16 @@ pub fn reverse(toolpath: &Toolpath) -> Result<Design, ReverseError> {
             }
         }
 
+        // L1 has one kind of non-extruding move, and `resolve` lowers it to a rapid.
+        if seg.travel && seg.at_feed && seg.kind != SegmentKind::Dwell {
+            return Err(ReverseError {
+                message: format!(
+                    "segment[{idx}] is a non-extruding move at feed (an imported G1/G2/G3 with no \
+                     E word); a design cannot state one, and would turn it into a rapid"
+                ),
+            });
+        }
+
         // Extruder state
         let is_extruding = !seg.travel || matches!(seg.kind, SegmentKind::Deposit);
         if current_extruder_on != Some(is_extruding) {

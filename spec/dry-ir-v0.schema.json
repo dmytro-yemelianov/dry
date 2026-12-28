@@ -111,6 +111,10 @@
           "minimum": 0,
           "description": "commanded spindle/laser power in the target's S-word units (RPM for a spindle, PWM counts for a laser); 0 means commanded off. No upper bound: the ceiling is a machine contract."
         },
+        "at_feed": {
+          "type": "boolean",
+          "description": "with travel true: the source commanded this move at a feedrate (G1/G2/G3), so it must not be output as a rapid. Absent => false."
+        },
         "dwell_s": { "type": "number", "description": "dwell duration (s); kind 'dwell' only." },
         "manual_gcode": {
           "type": "string",

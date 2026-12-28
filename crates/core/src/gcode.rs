@@ -5,12 +5,14 @@
 //! full Dry [`crate::Toolpath`].
 
 mod lift;
+mod rewrite;
 
 pub use lift::{
     import_gcode, import_gcode_reader, import_gcode_reader_with_map, import_gcode_with_map,
     import_parsed_gcode, import_parsed_gcode_with_map, GcodeImportError, GcodeImportParams,
     GcodeMotionSpan, ImportedGcode,
 };
+pub use rewrite::GcodeRewriteSpan;
 
 use std::io::{BufRead, BufReader, Read};
 

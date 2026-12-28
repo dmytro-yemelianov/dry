@@ -63,16 +63,19 @@ fn beam_off(entering: Option<f64>) -> Option<f64> {
 /// follows (`after`) left behind. Copying it off an arbitrary original travel reinstates a machine state
 /// from a point in the program that no longer exists.
 ///
-/// Three fields are deliberately *not* continued:
-/// * `travel` — it is a rapid, whatever the run before it was doing.
+/// Four fields are deliberately *not* continued:
+/// * `travel` — it is a travel, whatever the run before it was doing.
+/// * `at_feed` — like `speed`, it follows the travels of this toolpath: a program whose travels were
+///   commanded as `G1` gets no rapids it did not ask for.
 /// * `speed` — a travel moves at the travel feedrate (`travel_speed`, taken from a real travel of this
 ///   toolpath); continuing the extrusion feedrate would crawl every regenerated rapid.
 /// * `flow` — it deposits nothing, so there is no deposition to scale.
 ///
 /// and `power` is replaced by [`beam_off`], not continued.
-fn connecting_state(after: &Segment, travel_speed: Feedrate) -> ProcessState {
+fn connecting_state(after: &Segment, travel_speed: Feedrate, at_feed: bool) -> ProcessState {
     let mut st = process_state(after);
     st.travel = true;
+    st.at_feed = at_feed;
     st.speed = travel_speed;
     st.flow = None;
     st.power = beam_off(st.power);
@@ -88,6 +91,7 @@ fn connecting_state(after: &Segment, travel_speed: Feedrate) -> ProcessState {
 fn make_travel(from: [Option<Length>; 3], to: [Option<Length>; 3], state: ProcessState) -> Segment {
     let ProcessState {
         travel,
+        at_feed,
         speed,
         width,
         height,
@@ -116,6 +120,7 @@ fn make_travel(from: [Option<Length>; 3], to: [Option<Length>; 3], state: Proces
         flow,
         tool,
         power,
+        at_feed,
         dwell_s: None,
         manual_gcode: None,
         orientation,
@@ -184,6 +189,10 @@ pub fn travel_reorder(tp: &Toolpath) -> Toolpath {
         .find_map(|r| r.lead_travel.as_ref().map(|t| t.speed))
         .unwrap_or(runs[0].segs[0].speed);
 
+    let at_feed = runs
+        .iter()
+        .any(|r| r.lead_travel.as_ref().is_some_and(|t| t.at_feed));
+
     // Greedy nearest-neighbour over the runs after the first. The first run is fixed.
     let mut remaining: Vec<Run> = runs.split_off(1);
     let first = runs.pop().expect("exactly one run before split");
@@ -224,7 +233,7 @@ pub fn travel_reorder(tp: &Toolpath) -> Toolpath {
                 .segs
                 .last()
                 .expect("a run holds at least one segment");
-            let state = connecting_state(prev, travel_speed);
+            let state = connecting_state(prev, travel_speed, at_feed);
             out.push(make_travel(prev.end, run.start(), state));
         }
         out.extend(run.segs.iter().cloned());

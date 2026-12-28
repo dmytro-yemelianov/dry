@@ -92,7 +92,8 @@ pub fn emit_grbl_laser(
     let mut last_power = -1.0;
 
     for (index, seg) in toolpath.segments.iter().enumerate() {
-        let is_rapid = seg.travel || seg.speed <= crate::units::Feedrate::ZERO;
+        let is_rapid =
+            seg.is_rapid() || (!seg.at_feed && seg.speed <= crate::units::Feedrate::ZERO);
 
         let [Some(ex), Some(ey), _] = [seg.end[0], seg.end[1], seg.end[2]] else {
             continue;

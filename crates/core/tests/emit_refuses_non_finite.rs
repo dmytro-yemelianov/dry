@@ -47,6 +47,7 @@ fn segment_with(x: f64, speed: f64) -> Toolpath {
             flow: None,
             tool: None,
             power: Some(50.0),
+            at_feed: false,
             dwell_s: None,
             manual_gcode: None,
             orientation: None,

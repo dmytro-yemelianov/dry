@@ -145,7 +145,7 @@ where
             continue;
         }
 
-        if seg.travel {
+        if seg.is_rapid() {
             writeln!(writer, "RAPID")?;
         } else {
             let speed = seg.speed.value();

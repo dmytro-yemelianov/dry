@@ -202,6 +202,27 @@
     },
     {
       "artifacts": {
+        "expected.dry0": "0c2ae25f830bbdfc8052f15152e6d75f0052c671827026c5821e3946db3ff62e",
+        "expected.dry1": "2a738df38ae3579f95c6e5947eb54a820694545f1068971fd6d0be778f6fcf28",
+        "expected.gcode": "c97e00763b5035999f6268cb0b67a1c298bcb890e62f12455fdbb1ab69b8a333",
+        "input.json": "6500cd55c2f1d1ccc1b84d4cc54fd22853a790d4258b2bb6febd887beae2eb60",
+        "metrics.json": "09b0b48cef28ec1509639b7b01512938494cd27a007de277ab29d56859854d39",
+        "vector.json": "d5e6cf537ebcebfb2bbd231cff7b075c477e5f5774e85f981b4099f295cd135e"
+      },
+      "description": "A rapid approach, then a cut that deposits nothing: `travel` with `at_feed`, as g-code import lifts a G1 without an E word. Exercises the DRY0 enc_ver 4 bitmap (which follows `power`), DRY1 flag bit 23, and G1 instead of G0.",
+      "feature_tags": [
+        "travel",
+        "at-feed",
+        "rs274",
+        "enc-ver-4"
+      ],
+      "frozen": true,
+      "has_gcode": true,
+      "ir_version": 0,
+      "name": "feed_travel"
+    },
+    {
+      "artifacts": {
         "expected.dry0": "ba18b8d006e2299dce11aecaf8dc73a6e48cb55bc8f2e11dadf49980d4266b9c",
         "expected.dry1": "f3b8f8a1c2a8a8e6c480f159243ab65a3f3545dc7325997534ffb5fea9478e90",
         "expected.gcode": "f2bbaf5984f5a4e46c83beee5a5f5daff4bc97c3b554ca261c8a47bde27c5f6b",

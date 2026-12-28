@@ -46,6 +46,7 @@ fn line_to(end: [f64; 3]) -> Segment {
         flow: None,
         tool: None,
         power: None,
+        at_feed: false,
         dwell_s: None,
         manual_gcode: None,
         orientation: None,
@@ -170,6 +171,7 @@ fn non_finite_dwell_is_refused() {
     ] {
         let segment = Segment {
             kind: SegmentKind::Dwell,
+            at_feed: false,
             dwell_s: Some(f64::NAN),
             ..line_to([10.0, 0.0, 0.2])
         };

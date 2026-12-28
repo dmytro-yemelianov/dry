@@ -42,6 +42,7 @@ fn seg(kind: SegmentKind) -> Segment {
         fan: None,
         flow: None,
         tool: None,
+        at_feed: false,
         dwell_s: None,
         manual_gcode: None,
         orientation: None,
@@ -93,6 +94,7 @@ fn reference_program_segments() -> Vec<Segment> {
             ..seg(SegmentKind::Arc)
         },
         Segment {
+            at_feed: false,
             dwell_s: Some(1.5),
             ..seg(SegmentKind::Dwell)
         },
@@ -362,6 +364,7 @@ fn apo_and_c_dis_appear_together_or_not_at_all() {
 
     // Dwell-only: no motion instruction at all.
     let dwell_only = blended(vec![Segment {
+        at_feed: false,
         dwell_s: Some(1.0),
         ..seg(SegmentKind::Dwell)
     }]);
@@ -555,6 +558,7 @@ fn dwell_is_wait_sec() {
                 ..seg(SegmentKind::Line)
             },
             Segment {
+                at_feed: false,
                 dwell_s: Some(2.0),
                 ..seg(SegmentKind::Dwell)
             },

@@ -42,6 +42,7 @@ fn line(start: [f64; 3], end: [f64; 3]) -> Segment {
         flow: None,
         tool: None,
         power: None,
+        at_feed: false,
         dwell_s: None,
         manual_gcode: None,
         orientation: None,

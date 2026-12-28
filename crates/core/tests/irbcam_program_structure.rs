@@ -38,6 +38,7 @@ fn make_seg(
         width: None,
         height: None,
         tool: Some(1),
+        at_feed: false,
         dwell_s: None,
         centre: None,
         clockwise: false,

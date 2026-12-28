@@ -105,6 +105,9 @@ pub fn export_3mf_xml(toolpath: &Toolpath) -> Result<String, ThreeMfError> {
             "      <tp:segment id=\"{}\" type=\"{}\" travel=\"{}\"",
             idx, kind_str, seg.travel
         ));
+        if seg.at_feed {
+            xml.push_str(" at_feed=\"true\"");
+        }
 
         if let Some(x) = seg.end[0] {
             xml.push_str(&format!(" x=\"{:.4}\"", x.0));
@@ -171,6 +174,7 @@ pub fn import_3mf_xml(xml: &str) -> Result<Toolpath, ThreeMfError> {
         let trimmed = line.trim();
         if trimmed.starts_with("<tp:segment") {
             let travel = trimmed.contains("travel=\"true\"");
+            let at_feed = trimmed.contains("at_feed=\"true\"");
             let x = parse_length_attr(trimmed, "x=")?;
             let y = parse_length_attr(trimmed, "y=")?;
             let z = parse_length_attr(trimmed, "z=")?;
@@ -278,6 +282,7 @@ pub fn import_3mf_xml(xml: &str) -> Result<Toolpath, ThreeMfError> {
                 flow: None,
                 tool: None,
                 power: None,
+                at_feed,
                 dwell_s,
                 manual_gcode: None,
                 orientation,
@@ -370,6 +375,7 @@ mod tests {
                 flow: None,
                 tool: None,
                 power: None,
+                at_feed: false,
                 dwell_s: None,
                 manual_gcode: None,
                 orientation: None,

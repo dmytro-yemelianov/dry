@@ -201,7 +201,8 @@ impl DexelGrid {
             ));
         }
         for seg in &toolpath.segments {
-            if !seg.travel {
+            // A marked travel is an imported `G1` with no `E`: on a mill, that is the cut.
+            if !seg.is_rapid() {
                 let start_pt = [
                     seg.start[0].map(|l| l.value()).unwrap_or(0.0),
                     seg.start[1].map(|l| l.value()).unwrap_or(0.0),

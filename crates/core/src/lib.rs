@@ -101,8 +101,8 @@ pub use gcode::{
     import_gcode, import_gcode_reader, import_gcode_reader_with_map, import_gcode_with_map,
     import_parsed_gcode, import_parsed_gcode_with_map, parse_gcode_lines, DistanceMode,
     ExtrusionMode, GcodeImportError, GcodeImportParams, GcodeModalState, GcodeMotionSpan,
-    GcodeParseError, GcodeParser, GcodeRecord, GcodeWord, ImportedGcode, MotionMode, MotionRecord,
-    ParsedGcodeLine, ProcessCommand, StateCommand, UnitMode,
+    GcodeParseError, GcodeParser, GcodeRecord, GcodeRewriteSpan, GcodeWord, ImportedGcode,
+    MotionMode, MotionRecord, ParsedGcodeLine, ProcessCommand, StateCommand, UnitMode,
 };
 pub use generate::{
     drape_design, drape_ops, generate_chamfer_ops, generate_corner_rest_machining_ops,
