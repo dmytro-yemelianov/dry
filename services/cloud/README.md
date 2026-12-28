@@ -68,7 +68,8 @@ Container/Durable Object binding. Replace placeholder binding IDs, configure Tur
 Worker secrets, and configure the GitHub `staging` and `production` environments with Cloudflare
 credentials plus `DRY_CLOUD_BASE_URL`.
 
-The workflow deploys staging on `main` and production on a version tag. Its `/healthz` smoke proves
+The workflow deploys production on a version tag and staging only from a manual run; the automatic
+staging deploy on `main` is paused (#380). Its `/healthz` smoke proves
 only control-plane liveness. Before calling the service deployed, run an authenticated staging job
 through submission, queue processing and report retrieval, then record an executed rollback drill.
 

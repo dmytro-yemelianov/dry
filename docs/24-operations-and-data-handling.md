@@ -63,8 +63,9 @@ production-like infrastructure before launch.
 
 ## Deployment and rollback
 
-The workflow validates both named Wrangler environments and can deploy staging from `main` or
+The workflow validates both named Wrangler environments and can deploy staging from a manual run or
 production from a version tag when the protected environment supplies credentials and resource ids.
+The automatic staging deploy on `main` is paused (#380).
 A configured deploy must pass the exact control-plane health response.
 
 Rollback is not proven by documentation. Before launch, deploy two distinguishable staging
