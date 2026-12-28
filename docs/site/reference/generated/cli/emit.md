@@ -38,7 +38,7 @@ Options:
           - siemens:     Emit Siemens Sinumerik 840D / ONE CNC format
           - heidenhain:  Emit Heidenhain TNC conversational CNC format
           - haas:        Emit Haas NextGen CNC format
-          - robot-rapid: Emit ABB RAPID robot module format
+          - robot-rapid: DISABLED: ABB RAPID is refused with an error (speeds 60 times too fast, tool-up pose, dropped moves). `robot-krl` is a separate emitter
           - irbcam:      Emit IRBCAM target list in JSON format
           - irbcam-csv:  Emit IRBCAM target list in CSV format
           - apt:         Emit ISO 4343 APT-CL format

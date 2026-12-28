@@ -4370,3 +4370,138 @@ fn emit_opentoolpath_stdout_and_step_nc() {
     let _ = std::fs::remove_file(&step_nc_path);
     let _ = std::fs::remove_file(&step_nc_stdout);
 }
+
+/// `arc_fit` is out of every pipeline: it checked vertices only, so the four sides of a square became
+/// one full-circle `G3 X0 Y0 I10 J10`, and `--mode safe` accepted it.
+#[test]
+fn rewrite_gcode_and_optimize_never_turn_a_square_into_an_arc() {
+    let input = temp_path("square_no_arc.gcode");
+    std::fs::write(
+        &input,
+        concat!(
+            "M83\n",
+            "G1 X0 Y0 Z0.2 F1000\n",
+            "G1 X20 Y0 E1\n",
+            "G1 X20 Y20 E1\n",
+            "G1 X0 Y20 E1\n",
+            "G1 X0 Y0 E1\n",
+        ),
+    )
+    .unwrap();
+    for flags in [
+        &["--mode", "safe"][..],
+        &["--mode", "balanced"],
+        &["--mode", "max"],
+        &["--optimize"],
+        &["--optimize", "--reorder-travel"],
+    ] {
+        let out = Command::new(bin())
+            .args(["rewrite-gcode", input.to_str().unwrap()])
+            .args(flags)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{flags:?}");
+        let gcode = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            !gcode
+                .lines()
+                .any(|l| l.starts_with("G2 ") || l.starts_with("G3 ")),
+            "{flags:?} emitted an arc:\n{gcode}"
+        );
+        assert!(
+            gcode.contains("X20") && gcode.contains("Y20"),
+            "{flags:?} lost the square:\n{gcode}"
+        );
+    }
+    std::fs::remove_file(&input).unwrap();
+
+    let optimized = temp_path("square_no_arc.json");
+    let out = Command::new(bin())
+        .args([
+            "optimize",
+            fixture("gcode", "square").to_str().unwrap(),
+            "-o",
+            optimized.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let ir: Toolpath = serde_json::from_str(&std::fs::read_to_string(&optimized).unwrap()).unwrap();
+    assert!(ir.segments.iter().all(|s| s.kind != SegmentKind::Arc));
+    std::fs::remove_file(&optimized).unwrap();
+}
+
+/// ABB RAPID output is disabled. Every CLI route to it exits non-zero with nothing on stdout and
+/// nothing at (or beside) the paths it was asked to write.
+#[test]
+fn every_route_to_robot_rapid_refuses_and_writes_nothing() {
+    let ir = fixture("gcode", "square");
+    let ir = ir.to_str().unwrap();
+    let profile = temp_path("rapid_profile.json");
+    std::fs::write(
+        &profile,
+        r#"{"version": 1, "firmware": {"flavor": "rapid"}}"#,
+    )
+    .unwrap();
+    let profile = profile.to_str().unwrap();
+    let gcode = temp_path("rapid_rewrite.gcode");
+    std::fs::write(&gcode, "G1 X0 Y0 Z0.2 F1000\nG1 X10 Y0 E1\n").unwrap();
+    let gcode = gcode.to_str().unwrap();
+    let step_nc = temp_path("rapid_refused.stpnc");
+    let step_nc = step_nc.to_str().unwrap();
+    let program = temp_path("rapid_refused.mod");
+    std::fs::write(&program, "previous program\n").unwrap();
+    let program = program.to_str().unwrap();
+
+    for args in [
+        &["emit", ir, "--format", "robot-rapid"][..],
+        &["emit", ir, "--format", "rapid"],
+        &["emit", ir, "--flavor", "robot-rapid"],
+        &["emit", ir, "--profile", profile],
+        &["emit", ir, "--format", "robot-rapid", "-o", program],
+        &["emit", ir, "--format", "robot-rapid", "--step-nc", step_nc],
+        &[
+            "emit",
+            ir,
+            "--format",
+            "robot-rapid",
+            "--step-nc",
+            step_nc,
+            "-o",
+            program,
+        ],
+        &["rewrite-gcode", gcode, "--profile", profile, "-o", program],
+        &[
+            "rewrite-gcode",
+            gcode,
+            "--profile",
+            profile,
+            "--mode",
+            "safe",
+        ],
+    ] {
+        let out = Command::new(bin()).args(args).output().unwrap();
+        assert!(!out.status.success(), "{args:?} must fail");
+        assert!(out.stdout.is_empty(), "{args:?} wrote to stdout");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("ABB RAPID output is disabled") && stderr.contains("robot-krl"),
+            "{args:?}: {stderr}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(program).unwrap(),
+            "previous program\n",
+            "{args:?} touched the destination"
+        );
+        assert!(!std::path::Path::new(step_nc).exists(), "{args:?}");
+        for path in [program, step_nc] {
+            assert!(
+                !std::path::Path::new(&format!("{path}.dry-partial")).exists(),
+                "{args:?} left a partial file"
+            );
+        }
+    }
+    for path in [profile, gcode, program] {
+        std::fs::remove_file(path).unwrap();
+    }
+}

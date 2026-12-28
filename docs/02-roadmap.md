@@ -256,7 +256,7 @@ proof build, numeric profiles, boundary inventory and claim registry.
 
 **Goal:** Expand multi-axis post-processing flavors, physical digital twin simulation, natural language generative planning, and interactive 3D WebGL telemetry.
 
-* **Industrial CNC & Robot Post-Processors**: Dedicated emitters for Siemens Sinumerik 840D/ONE (`TRAORI`), Haas NextGen CNC (`G187 P2 E0.025` HSM), Heidenhain TNC (`BEGIN PGM` / `TOOL CALL`), and ABB RAPID robotics (`MoveL`/`MoveC` robtargets with quaternions).
+* **Industrial CNC & Robot Post-Processors**: Dedicated emitters for Siemens Sinumerik 840D/ONE (`TRAORI`), Haas NextGen CNC (`G187 P2 E0.025` HSM), Heidenhain TNC (`BEGIN PGM` / `TOOL CALL`), and ABB RAPID robotics (`MoveL`/`MoveC` robtargets with quaternions; output since [disabled](14-known-limitations.md#disabled-outputs)).
 * **Digital Twin Physics & Thermal Simulator**: Real-time analytical cutting force estimation ($F_t = k_c a_p f_z$), cantilever tool deflection ($\delta = \frac{F_t L^3}{3 E I}$), adiabatic shear zone temperature rise, Taylor tool wear life, and chatter stability boundaries.
 * **Natural Language Generative Assistant**: Heuristic and LLM prompt-to-design planner producing structured L1 operations and machining parameters.
 * **Interactive 3D Digital Twin Visualizer**: WebGL 2.0 / Three.js 3D toolpath viewer with timeline scrubbing, 5-axis orientation normal vectors, stepped toolholder models, and dynamic physics telemetry.

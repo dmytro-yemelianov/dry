@@ -117,18 +117,16 @@ def test_industrial_flavors_are_reachable_from_python():
         ("siemens", "TRAORI", True),
         ("heidenhain", "BEGIN PGM", False),
         ("haas", "G187", False),
-        ("rapid", "MODULE DryProgram", False),
     ]:
-        cnc_frame = None if flavor == "rapid" else FRAME
-        lines = _square().gcode(
-            flavor=flavor, five_axis=five_axis, cnc_frame=cnc_frame
-        )
+        lines = _square().gcode(flavor=flavor, five_axis=five_axis, cnc_frame=FRAME)
         assert any(marker in line for line in lines), f"{flavor}: no {marker} in {lines[:8]}"
 
 
-def test_rapid_refuses_a_cnc_only_frame_instead_of_dropping_it():
-    with pytest.raises(ValueError, match="RAPID emit cannot carry cnc_frame"):
-        _square().gcode(flavor="rapid", cnc_frame=FRAME)
+def test_rapid_is_disabled_with_or_without_a_cnc_frame():
+    for flavor in ("rapid", "robot-rapid", "robotrapid"):
+        for cnc_frame in (None, FRAME):
+            with pytest.raises(ValueError, match="ABB RAPID output is disabled.*robot-krl"):
+                _square().gcode(flavor=flavor, cnc_frame=cnc_frame)
 
 
 def test_the_machine_preamble_needs_a_cnc_frame():

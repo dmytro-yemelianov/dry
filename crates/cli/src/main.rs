@@ -51,7 +51,8 @@ enum EmitOutputFormat {
     Heidenhain,
     /// Emit Haas NextGen CNC format.
     Haas,
-    /// Emit ABB RAPID robot module format.
+    /// DISABLED: ABB RAPID is refused with an error (speeds 60 times too fast, tool-up pose, dropped
+    /// moves). `robot-krl` is a separate emitter.
     #[value(alias = "rapid")]
     RobotRapid,
     /// Emit IRBCAM target list in JSON format.
@@ -863,7 +864,7 @@ enum Cmd {
         #[arg(long)]
         reorder_travel: bool,
         /// Gated optimisation mode (`safe`|`balanced`|`max`). When set, each motion span is rewritten
-        /// only if it introduces no new verifier error: `safe` canonicalises geometry, `balanced` adds
+        /// only if it introduces no new verifier error: `safe` merges collinear moves, `balanced` adds
         /// adaptive-speed shaping, `max` also reorders travel and adds z-hop.
         #[arg(long, value_enum)]
         mode: Option<OptimizeModeArg>,
@@ -874,7 +875,7 @@ enum Cmd {
         #[arg(short, long)]
         out: Option<String>,
     },
-    /// Optimise a Dry IR file (merge collinear, fit arcs) and report the before/after.
+    /// Optimise a Dry IR file (merge collinear moves) and report the before/after.
     Optimize {
         file: String,
         /// Also reorder independent extrusion runs to reduce travel. Changes print order.

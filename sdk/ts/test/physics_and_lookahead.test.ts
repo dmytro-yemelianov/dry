@@ -95,17 +95,14 @@ describe('Industrial dialects from TypeScript', () => {
   const square = () =>
     new Design().geometry(0.4, 0.2).point(0, 0, 0.2).point(10, 0, 0.2).point(10, 10, 0.2);
 
-  it('reaches every Phase 8 dialect', () => {
+  it('reaches every enabled Phase 8 dialect', () => {
     const cases: [Parameters<Design['gcode']>[0], string][] = [];
     for (const [flavor, marker, fiveAxis] of [
       ['siemens', 'TRAORI', true],
       ['heidenhain', 'BEGIN PGM', false],
       ['haas', 'G187', false],
-      ['rapid', 'MODULE DryProgram', false],
     ] as const) {
-      const lines = square().gcode(
-        flavor === 'rapid' ? { flavor, fiveAxis } : { flavor, fiveAxis, cncFrame: frame }
-      );
+      const lines = square().gcode({ flavor, fiveAxis, cncFrame: frame });
       assert.ok(
         lines.some((l) => l.includes(marker)),
         `${flavor}: no ${marker} in ${lines.slice(0, 8).join(' | ')}`
@@ -114,11 +111,10 @@ describe('Industrial dialects from TypeScript', () => {
     void cases;
   });
 
-  it('refuses a CNC-only frame on RAPID instead of silently dropping it', () => {
-    assert.throws(
-      () => square().gcode({ flavor: 'rapid', cncFrame: frame }),
-      /RAPID emit cannot carry cnc_frame/
-    );
+  it('refuses ABB RAPID, which is disabled, with or without a cncFrame', () => {
+    for (const options of [{ flavor: 'rapid' }, { flavor: 'rapid', cncFrame: frame }] as const) {
+      assert.throws(() => square().gcode(options), /ABB RAPID output is disabled.*robot-krl/);
+    }
   });
 
   it('emits no machine preamble without a cncFrame', () => {

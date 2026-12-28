@@ -3,7 +3,10 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent))
+import dry_robodk_bridge
 from dry_robodk_bridge import vector_to_euler_zyx, convert_toolpath_to_robodk_targets, check_dual_robot_clearance
 
 
@@ -39,6 +42,12 @@ def test_check_dual_robot_clearance():
     collisions = check_dual_robot_clearance(r1, r2, min_clearance_mm=25.0)
     assert len(collisions) == 1
     assert abs(collisions[0]["distance_mm"] - 10.0) < 1e-4
+
+
+def test_clearance_without_dry_is_not_reported_as_clear(monkeypatch):
+    monkeypatch.setattr(dry_robodk_bridge, "dry", None)
+    with pytest.raises(RuntimeError, match="NOT checked"):
+        check_dual_robot_clearance([([0.0] * 3, [1.0] * 3)], [([0.0] * 3, [1.0] * 3)])
 
 
 if __name__ == "__main__":

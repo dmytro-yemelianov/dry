@@ -4,7 +4,8 @@ Adds a Dry CAM panel into Autodesk Fusion 360 (Design & Manufacture Workspaces)
 for:
 1. Direct STEP/B-Rep extraction and multi-solid CSG slicing with 5-axis normals.
 2. Parametric TPMS minimal surface lattice generation inside solid CAD bodies.
-3. Pre-flight toolpath safety verification and 5-axis collision checking.
+
+The add-in does not verify toolpaths or check collisions.
 """
 
 import json

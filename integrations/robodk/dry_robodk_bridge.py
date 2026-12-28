@@ -14,13 +14,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 try:
     import dry
-except ImportError:
-    repo_root = Path(__file__).resolve().parents[2]
-    py_pkg = repo_root / "py" / "python"
-    if py_pkg.exists():
-        sys.path.insert(0, str(py_pkg))
+except Exception:
+    # Fall back to the in-tree package; a broken install means "not verified", not a crash.
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "py" / "python"))
         import dry
-    else:
+    except Exception:
         dry = None
 
 
@@ -77,7 +76,8 @@ def check_dual_robot_clearance(
     """Check continuous 3D swept-volume clearance between two robots."""
     collisions = []
     if dry is None:
-        return collisions
+        # An empty list means "clear", so it must not stand in for "not checked".
+        raise RuntimeError("clearance NOT checked: the dry Python package is not importable")
 
     for i, (p1, p2) in enumerate(robot1_segments):
         for j, (q1, q2) in enumerate(robot2_segments):

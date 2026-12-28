@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """LinuxCNC & Machinekit RS-274 G-Code Pre-Filter.
 
+DISABLED: the dry Python package has no G-code verifier yet, so this filter refuses every program
+(exit 1, nothing on stdout). Use `dry review-gcode <file>` to check G-code.
+
 Configured in LinuxCNC INI file under [FILTER] section:
     [FILTER]
     PROGRAM_EXTENSION = .ngc, .nc, .tap Dry Safety Filter
@@ -10,34 +13,68 @@ Configured in LinuxCNC INI file under [FILTER] section:
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 try:
     import dry
-except ImportError:
-    repo_root = Path(__file__).resolve().parents[2]
-    py_pkg = repo_root / "py" / "python"
-    if py_pkg.exists():
-        sys.path.insert(0, str(py_pkg))
+except Exception:
+    # Fall back to the in-tree package; a broken install means "not verified", not a crash.
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "py" / "python"))
         import dry
-    else:
+    except Exception:
         dry = None
+
+REVIEW_HINT = (
+    "Use `dry review-gcode <file>` instead (add --profile, --max-flow or --bounds for limits)."
+)
+
+
+class NotVerified(Exception):
+    """No trustworthy verification result exists for the file."""
+
+
+def _run_verifier(content: str, contracts: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Return the verifier's findings; raise NotVerified for anything short of a sound report."""
+    verify = getattr(getattr(dry, "_native", None), "verify_gcode_to_report_wasm", None)
+    if verify is None:
+        reason = "the dry Python package is not importable" if dry is None else (
+            "the installed dry Python package has no G-code verifier"
+        )
+        raise NotVerified(f"{reason}. {REVIEW_HINT}")
+    try:
+        report = json.loads(verify(content, json.dumps(contracts)))
+        findings = report["findings"]
+        if not isinstance(findings, list) or any(
+            f["severity"] not in ("error", "warning") for f in findings
+        ):
+            raise ValueError("unexpected findings")
+        if report.get("segments_inspected", 1) == 0:
+            raise ValueError("no segments were inspected")
+    except Exception as e:
+        raise NotVerified(f"verification failed ({type(e).__name__}: {e}). {REVIEW_HINT}") from e
+    return findings
+
+
+class VerificationError(Exception):
+    """The program must not be loaded: it was rejected or could not be verified."""
 
 
 def filter_linuxcnc_gcode(
     gcode_text: str,
     max_feedrate: float = 5000.0,
 ) -> str:
-    """Filter, verify, and format RS-274 G-code for LinuxCNC."""
-    if dry and hasattr(dry._native, "verify_gcode_to_report_wasm"):
-        contracts = {"speed_range": [0.0, max_feedrate]}
-        rep = json.loads(dry._native.verify_gcode_to_report_wasm(gcode_text, json.dumps(contracts)))
-        findings = rep.get("findings", [])
-        errors = [f for f in findings if f.get("severity") == "error"]
+    """Return the program with a header if it passed verification, else raise VerificationError."""
+    # Bytes that are not UTF-8 survive in the output; the verifier sees replacement characters.
+    checked = gcode_text.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+    try:
+        findings = _run_verifier(checked, {"speed_range": [0.0, max_feedrate]})
+    except NotVerified as e:
+        raise VerificationError(f"NOT VERIFIED: {e}") from e
 
-        if errors:
-            err_msg = f"(DRY FILTER ERROR: {errors[0].get('message', 'Contract violation')})\n"
-            return err_msg + gcode_text
+    errors = [f for f in findings if f["severity"] == "error"]
+    if errors:
+        raise VerificationError(f"REJECTED: {errors[0].get('message', 'Contract violation')}")
 
     header = "(Filtered with Dry LinuxCNC Safety Filter v0.7.0)\n"
     return header + gcode_text
@@ -46,12 +83,16 @@ def filter_linuxcnc_gcode(
 def main() -> None:
     if len(sys.argv) < 2:
         # Read from stdin
-        gcode = sys.stdin.read()
+        data = sys.stdin.buffer.read()
     else:
-        gcode = Path(sys.argv[1]).read_text(encoding="utf-8", errors="ignore")
+        data = Path(sys.argv[1]).read_bytes()
 
-    output = filter_linuxcnc_gcode(gcode)
-    sys.stdout.write(output)
+    try:
+        output = filter_linuxcnc_gcode(data.decode("utf-8", "surrogateescape"))
+    except VerificationError as e:
+        print(f"[Dry LinuxCNC Filter] {e}", file=sys.stderr)
+        sys.exit(1)
+    sys.stdout.buffer.write(output.encode("utf-8", "surrogateescape"))
 
 
 if __name__ == "__main__":

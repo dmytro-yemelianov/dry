@@ -1,6 +1,8 @@
 # Dry LinuxCNC / Machinekit Pre-Filter
 
-Pre-flight G-code verification filter for **LinuxCNC** (AXIS, Gmoccapy, QtPyVCP) and **Machinekit**.
+> **Disabled.** The dry Python package has no G-code verifier yet, so this filter refuses every
+> program. If you configure it, **LinuxCNC will not load any file with these extensions.** To check
+> a file, run `dry review-gcode <file>`.
 
 ---
 
@@ -19,7 +21,5 @@ nc = /usr/bin/python3 /path/to/dry/integrations/linuxcnc/dry_linuxcnc_filter.py
 
 ## 2. Behavior
 
-When an operator opens any `.ngc` file in LinuxCNC AXIS:
-1. Dry automatically scans the file against machine kinematic limits and safety contracts.
-2. If safe, the file loads instantly with a verification header.
-3. If an error is detected, an explicit error banner is prepended to warn the machinist before cycle start.
+The filter writes the program to stdout only if a verifier ran and found no errors. If the program
+is rejected or cannot be verified, it writes the reason to stderr, emits no program and exits `1`.

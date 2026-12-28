@@ -1,6 +1,10 @@
-# Dry Slicer Post-Processing Engine
+# Dry Slicer Post-Processing Hook
 
-Automated pre-flight verification, diagnostic telemetry, and kinematic optimization for **OrcaSlicer**, **PrusaSlicer**, **BambuStudio**, and **SuperSlicer**.
+> **Disabled.** The dry Python package has no G-code verifier yet, so this hook refuses every file:
+> it exits `1` and leaves the G-code untouched. Do not add it to a slicer profile expecting a
+> safety check. To check a file, run `dry review-gcode <file>`.
+
+For **OrcaSlicer**, **PrusaSlicer**, **BambuStudio**, and **SuperSlicer**.
 
 ---
 
@@ -26,8 +30,13 @@ Automated pre-flight verification, diagnostic telemetry, and kinematic optimizat
 
 ---
 
-## 2. Capabilities
+## 2. Behavior
 
-- **Pre-Flight Safety Verification**: Flags out-of-envelope moves, cold extrusion risks, excessive volumetric flow, and extreme junction velocities before code reaches hardware.
-- **Diagnostic HTML Report**: Automatically writes `[filename].dry.html` beside the sliced G-code file with visual pass/fail indicators and finding descriptions.
-- **Fail-Closed Safety**: Returns exit code `1` on unhandled errors, stopping automatic upload if configured in slicer queues.
+| Situation | Exit | G-code | `[filename].dry.html` |
+|---|---|---|---|
+| Not verified (always, today) | 1 | untouched | NOT VERIFIED |
+| Verifier ran, found errors | 1 | untouched | REJECTED |
+| Verifier ran, no errors | 0 | header prepended, replaced atomically | VERIFIED SAFE |
+| `--no-verify` | 0 | unchanged (copied as is with `--output`) | NOT VERIFIED |
+
+`--no-report` suppresses the report. `--arc-fit` is not implemented and is refused.

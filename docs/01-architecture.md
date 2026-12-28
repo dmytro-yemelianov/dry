@@ -95,7 +95,7 @@ without changing the meaning of L2 v0.
 **Passes** are the unit of transformation. Each declares: input dialect, output dialect, **preconditions**,
 **invariants preserved**, and ordering constraints. Categories:
 - *Lowering* (L0→L1→L2→L3): `expand_features`, `resolve` (deposition/state), `to_target`.
-- *Optimisation* (within L2, semantics-preserving unless intended): `merge_collinear`, `arc_fit`,
+- *Optimisation* (within L2, semantics-preserving unless intended): `merge_collinear`, `arc_fit` (disabled),
   `simplify` (RDP), `travel_reorder` (TSP), `adaptive_speed`, `coasting`, `z_hop`, `retract_on_travel`.
   (Reimplemented; oracle = the fork's `ir/passes.py` + `gcode_engine/passes/`.)
 - *Analysis* (no transform): `simulate`, `verify`, `reverse`.
@@ -154,7 +154,7 @@ L3 lowering is target-specific and pluggable:
   `rust_kernel/src/gcode.rs` (byte-identical Marlin is the first parity gate).
 - **CNC** — RS-274; optionally **STEP-NC (ISO 14649)** intent export (carry features/working-steps).
 - **Laser** — GRBL.
-- **Robot** — per-vendor motion (KRL/RAPID) from the toolframe + IK.
+- **Robot** — per-vendor motion (KRL; RAPID is disabled) from the toolframe + IK.
 - **Interchange** — import/export **3MF Toolpath** (the strategic standard target), import **mesh**
   (STL/3MF) for hybrid design. (The fork's `ir/threemf.py` is the prototype.)
 
