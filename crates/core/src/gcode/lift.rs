@@ -334,7 +334,8 @@ where
     let mut segment_source_lines = Vec::new();
     let mut source_line_segments = Vec::new();
     let mut unmodeled_commands = Vec::new();
-    let mut context = SourceContext::new(initial_state(params));
+    let lines: Vec<ParsedGcodeLine> = lines.into_iter().collect();
+    let mut context = SourceContext::new(initial_state(params), &lines);
 
     for line in lines {
         source_lines.push(line.raw.clone());
@@ -377,6 +378,9 @@ where
                     if let Some(slot) = source_line_segments.last_mut() {
                         *slot = Some(segment_idx);
                     }
+                } else {
+                    // A dwell whose time is not in `S` or `P` (`G4 X2`).
+                    unmodeled_commands.push(unmodeled(&line, 'G', 4.0));
                 }
             }
             GcodeRecord::State(StateCommand::SetPosition) => apply_g92(&line, &mut state)?,

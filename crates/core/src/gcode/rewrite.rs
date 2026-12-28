@@ -60,11 +60,15 @@ fn is_modal_setting(tenths: i32) -> bool {
     )
 }
 
-/// Which modes outside [`GcodeModalState`] are the ones this parser assumes.
+/// Which modes are known to be the ones this parser assumes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Assumed {
     /// `G20`/`G21`, not `G70`/`G71`.
     units: bool,
+    /// `G90`/`G91` as last stated in the file.
+    distance: bool,
+    /// `M82`/`M83` as last stated in the file.
+    extrusion: bool,
     /// `G17`.
     plane: bool,
     /// `G94`: `F` is a distance per minute.
@@ -74,10 +78,27 @@ struct Assumed {
     /// Axis words are plain coordinates. Cleared for good by a `G` code that is not on the list in
     /// [`Assumed::apply`]: it may be polar coordinates, diameter programming or a modal macro.
     coordinates: bool,
+    /// No cutter compensation. LinuxCNC refuses the `G21` of a span while it is on.
+    path: bool,
 }
 
 impl Assumed {
+    /// The defaults of a program that states nothing.
+    const DEFAULT: Assumed = Assumed {
+        units: true,
+        distance: true,
+        extrusion: true,
+        plane: true,
+        feed: true,
+        centres: true,
+        coordinates: true,
+        path: true,
+    };
+
     fn apply(&mut self, line: &ParsedGcodeLine) {
+        for word in line.words.iter().filter(|word| word.letter == 'M') {
+            self.extrusion |= matches!(tenths(word.value), 820 | 830);
+        }
         for word in line.words.iter().filter(|word| word.letter == 'G') {
             match tenths(word.value) {
                 200 | 210 => self.units = true,
@@ -88,8 +109,11 @@ impl Assumed {
                 930 | 950 => self.feed = false,
                 911 => self.centres = true,
                 901 => self.centres = false,
+                900 | 910 => self.distance = true,
+                400 => self.path = true,
+                410 | 411 | 420 | 421 => self.path = false,
                 code if replaces_motion(code) || is_modal_setting(code) => {}
-                // Motion, homing, offsets, tool compensation, spindle modes, and the levelling and
+                // Motion, homing, offsets, tool length, spindle modes, and the levelling and
                 // calibration commands of printer firmware.
                 0
                 | 10
@@ -102,8 +126,6 @@ impl Assumed {
                 | 320
                 | 340
                 | 390..=399
-                | 410
-                | 420
                 | 430
                 | 431
                 | 490
@@ -123,6 +145,79 @@ impl Assumed {
     }
 }
 
+/// How a program leaves the order of its lines. Import reads it top to bottom, so what it knows about
+/// the machine ends wherever control arrives from, or returns from, somewhere else.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ControlFlow {
+    /// Some line jumps or calls, so any `N` or `O` label may be a target.
+    jumps: bool,
+    /// The program may start again from its own end.
+    loops: bool,
+    /// The modes at such a place. Units, distance mode, extruder mode and plane are unknown until the
+    /// file states them. The rarer ones are unknown if the file changes them anywhere.
+    entered: Assumed,
+}
+
+impl ControlFlow {
+    fn scan(lines: &[ParsedGcodeLine]) -> Self {
+        let mut flow = ControlFlow {
+            jumps: false,
+            loops: false,
+            entered: Assumed::DEFAULT,
+        };
+        let mut starts = true;
+        for line in lines.iter().filter(|line| !line.words.is_empty()) {
+            // A program number at the top labels the whole file.
+            flow.jumps |= transfers_control(line) || (is_program_label(line) && !starts);
+            flow.loops |= has_m_code(line, &[470, 990]);
+            starts = false;
+
+            let mut stated = Assumed::DEFAULT;
+            stated.apply(line);
+            flow.entered.feed &= stated.feed;
+            flow.entered.centres &= stated.centres;
+            flow.entered.coordinates &= stated.coordinates;
+            flow.entered.path &= stated.path;
+        }
+        flow.entered.units = false;
+        flow.entered.distance = false;
+        flow.entered.extrusion = false;
+        flow.entered.plane = false;
+        flow
+    }
+
+    fn is_target(&self, line: &ParsedGcodeLine) -> bool {
+        // Read from the text: a line that scans only in part keeps no `N` word.
+        self.jumps && (is_program_label(line) || line.raw.trim_start().starts_with(['N', 'n']))
+    }
+}
+
+fn has_m_code(line: &ParsedGcodeLine, codes: &[i32]) -> bool {
+    line.words
+        .iter()
+        .any(|word| word.letter == 'M' && codes.contains(&tenths(word.value)))
+}
+
+fn first_word(line: &ParsedGcodeLine) -> Option<&super::GcodeWord> {
+    line.words.iter().find(|word| word.letter != 'N')
+}
+
+fn is_program_label(line: &ParsedGcodeLine) -> bool {
+    first_word(line).is_some_and(|word| word.letter == 'O')
+}
+
+/// Whether other lines may run between this one and the next: `M96`-`M99`, `M198`, `M47`, a Siemens
+/// `L100`, and the lathe cycles that name a block of lines (`G71 P10 Q20`).
+fn transfers_control(line: &ParsedGcodeLine) -> bool {
+    has_m_code(line, &[470, 960, 970, 980, 990, 1980])
+        || first_word(line).is_some_and(|word| word.letter == 'L' && word.value != 0.0)
+        || (word(line, 'P').is_some()
+            && word(line, 'Q').is_some()
+            && line.words.iter().any(|word| {
+                word.letter == 'G' && matches!(tenths(word.value), 700 | 710 | 720 | 730)
+            }))
+}
+
 /// Which of the importer's running values the source has actually established.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Known {
@@ -130,6 +225,15 @@ struct Known {
     e: bool,
     flow: bool,
     feed: bool,
+}
+
+impl Known {
+    const NOTHING: Known = Known {
+        pos: [false; 3],
+        e: false,
+        flow: false,
+        feed: false,
+    };
 }
 
 /// The source program's own state between two lines.
@@ -167,6 +271,7 @@ struct LineTraits {
 /// Per-line context recorded by the import; one more state than there are lines.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct SourceContext {
+    flow: ControlFlow,
     states: Vec<SourceState>,
     lines: Vec<LineTraits>,
 }
@@ -212,27 +317,29 @@ fn only_words(line: &ParsedGcodeLine, letters: &[char]) -> bool {
 
 /// The line is an `M` command that takes axis letters, `F` or `T` as parameters or as text.
 fn owns_its_parameters(line: &ParsedGcodeLine) -> bool {
-    line.words
-        .iter()
-        .find(|word| word.letter != 'N')
-        .is_some_and(|first| {
-            first.letter == 'M'
-                && matches!(
-                    tenths(first.value),
-                    730 | 1050
-                        | 1100
-                        | 1150
-                        | 1170
-                        | 1180
-                        | 2010
-                        | 2030
-                        | 2040
-                        | 2050
-                        | 5720
-                        | 5930
-                        | 9000
-                )
-        })
+    first_word(line).is_some_and(|first| {
+        first.letter == 'M'
+            && matches!(
+                tenths(first.value),
+                730 | 1040
+                    | 1050
+                    | 1060
+                    | 1070
+                    | 1090
+                    | 1100
+                    | 1150
+                    | 1170
+                    | 1180
+                    | 2010
+                    | 2030
+                    | 2040
+                    | 2050
+                    | 2210
+                    | 5720
+                    | 5930
+                    | 9000
+            )
+    })
 }
 
 /// The parser kept the command and gave up on the rest of the line.
@@ -255,8 +362,7 @@ fn effect_of(line: &ParsedGcodeLine) -> Effect {
     let owned = owns_its_parameters(line);
     let mut effect = Effect::default();
     // Homing names its axes without numbers (`G28 X`), and has parameters of its own.
-    let first = line.words.iter().find(|word| word.letter != 'N');
-    if first.is_some_and(|first| first.letter == 'G' && tenths(first.value) == 280) {
+    if first_word(line).is_some_and(|first| first.letter == 'G' && tenths(first.value) == 280) {
         effect.position = true;
         return effect;
     }
@@ -309,7 +415,8 @@ fn effect_of(line: &ParsedGcodeLine) -> Effect {
                 | 5720
                 | 5930
                 | 9000 => {}
-                2210 if states_any(line, &['S']) => {}
+                // With a `T` it is the factor of that tool, which need not be the active one.
+                2210 if states_any(line, &['S']) && !states_any(line, &['T']) => {}
                 _ => return Effect::EVERYTHING,
             },
             'T' if !owned => return Effect::EVERYTHING,
@@ -385,24 +492,23 @@ pub(super) fn dropped_word(line: &ParsedGcodeLine) -> Option<super::GcodeWord> {
 }
 
 impl SourceContext {
-    pub(super) fn new(modes: GcodeModalState) -> Self {
+    pub(super) fn new(modes: GcodeModalState, lines: &[ParsedGcodeLine]) -> Self {
+        let flow = ControlFlow::scan(lines);
         SourceContext {
+            flow,
             states: vec![SourceState {
                 modes,
-                assumed: Assumed {
-                    units: true,
-                    plane: true,
-                    feed: true,
-                    centres: true,
-                    coordinates: true,
+                assumed: if flow.loops {
+                    flow.entered
+                } else {
+                    Assumed::DEFAULT
                 },
                 // A job starts with the extruder at 0 and the flow at 100 %. Where the axes are, and
                 // how fast they last moved, is up to whatever ran before.
                 known: Known {
-                    pos: [false; 3],
-                    e: true,
-                    flow: true,
-                    feed: false,
+                    e: !flow.loops,
+                    flow: !flow.loops,
+                    ..Known::NOTHING
                 },
                 e_mode_is_later: false,
                 e: 0.0,
@@ -430,7 +536,12 @@ impl SourceContext {
         feedrate: Option<f64>,
         flow: f64,
     ) {
-        let before = self.states[self.states.len() - 1];
+        let mut before = self.states[self.states.len() - 1];
+        let target = self.flow.is_target(line);
+        if target {
+            before.assumed = self.flow.entered;
+            before.known = Known::NOTHING;
+        }
         let mut assumed = before.assumed;
         assumed.apply(line);
         let mut known = before.known;
@@ -471,6 +582,11 @@ impl SourceContext {
                 let modelled = assumed.units
                     && assumed.feed
                     && assumed.coordinates
+                    && assumed.distance
+                    && assumed.path
+                    && (assumed.extrusion || !states_e)
+                    // The label has to stay.
+                    && !target
                     && (!arc || (assumed.plane && assumed.centres));
                 (modelled
                     && only_words(line, words)
@@ -527,6 +643,15 @@ impl SourceContext {
             } else if matches!(line.record, GcodeRecord::Process(ProcessCommand::Flow(_))) {
                 known.flow = true;
             }
+        }
+
+        if transfers_control(line) {
+            assumed = self.flow.entered;
+            known = Known::NOTHING;
+        }
+        if target || transfers_control(line) {
+            traits.moves = true;
+            traits.resets_feed = true;
         }
 
         let mut e_mode_is_later = before.e_mode_is_later;
@@ -591,7 +716,8 @@ impl ImportedGcode {
     fn rewritable_lines(&self) -> Vec<bool> {
         let scales_flow = self.scales_flow();
         let read = self.context.extruder_is_read();
-        self.context
+        let mut rewritable: Vec<bool> = self
+            .context
             .lines
             .iter()
             .enumerate()
@@ -604,7 +730,23 @@ impl ImportedGcode {
                     line.states_e && !state.known.e && state.flow != 1.0 && read[index + 1];
                 line.plain && !unclear_flow && !unclear_shift
             })
-            .collect()
+            .collect();
+
+        // A copied `X5 I1 J0 M8` continues the arc before it. A span that ended in that arc could not
+        // hand over its motion command, because no word restores one without moving.
+        let mut continued = false;
+        for (index, line) in self.context.lines.iter().enumerate().rev() {
+            let motion = self.context.states[index + 1].modes.motion;
+            if continued && motion.is_some_and(is_arc) {
+                rewritable[index] = false;
+            }
+            if rewritable[index] || line.states_motion {
+                continued = false;
+            } else if line.continues_motion {
+                continued = true;
+            }
+        }
+        rewritable
     }
 
     /// The spans a rewrite may replace, ready to be optimised and given to
@@ -745,6 +887,23 @@ impl ImportedGcode {
                 ));
             }
         }
+        // The copied lines after the span run from wherever it ends.
+        let start = rewrite.toolpath.segments[0].start;
+        let source = end_of(start, &rewrite.toolpath.segments);
+        let written = end_of(start, &given.segments);
+        let same = source.iter().zip(written).all(|pair| match pair {
+            (Some(a), Some(b)) => (a.value() - b.value()).abs() <= END_TOLERANCE_MM,
+            (a, b) => a.is_none() && b.is_none(),
+        });
+        if !same {
+            return Err(GcodeImportError::new(
+                rewrite.span.last_source_line,
+                format!(
+                    "the replacement for motion span {index} ends at another position than the source, \
+                     and the lines after it depend on that position"
+                ),
+            ));
+        }
         Ok(&given.segments)
     }
 
@@ -811,6 +970,15 @@ impl ImportedGcode {
         writer.copy(next..self.source_lines.len())?;
         Ok(writer.out)
     }
+}
+
+/// Two ends closer than this are written as the same words.
+const END_TOLERANCE_MM: f64 = 1e-6;
+
+/// Where a machine at `start` is after `segments`. A segment that does not know an axis does not write
+/// it, but its successors no longer say where the axis is.
+fn end_of(start: [Option<Length>; 3], segments: &[Segment]) -> [Option<Length>; 3] {
+    segments.last().map_or(start, |last| last.end)
 }
 
 /// Clear what `segment` claims beyond what the source has established around it.
@@ -926,10 +1094,18 @@ impl SpanWriter<'_> {
             ));
         }
 
-        let has_extruder = self.params.flavor.has_extruder();
         let extrudes = segments
             .iter()
             .any(|segment| segment.filament != Length::ZERO);
+        if extrudes && !before.assumed.extrusion {
+            return Err(GcodeImportError::new(
+                span.first_source_line,
+                "this span was altered to extrude, and the file does not establish an extruder mode \
+                 to return to",
+            ));
+        }
+        // An unknown extruder mode could not be put back, so such a span leaves it alone.
+        let has_extruder = self.params.flavor.has_extruder() && before.assumed.extrusion;
         // Absolute `E` words need a coordinate. Where the file establishes none, setting one would
         // change what the copied lines after it mean.
         let params = EmitParams {

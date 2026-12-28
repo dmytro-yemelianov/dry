@@ -397,7 +397,7 @@ fn arc_fit_does_not_swallow_a_power_change() {
     );
 }
 
-/// Three laser islands, each lit only while it cuts: every rapid between them is authored dark
+/// Four laser islands, each lit only while it cuts: every rapid between them is authored dark
 /// (`power 0` before the non-extruding move). Reordering them may not change that.
 fn dark_rapid_islands() -> Design {
     design(
@@ -412,7 +412,11 @@ fn dark_rapid_islands() -> Design {
             {"op":"power","level":0},
             {"op":"extruder","on":false},{"op":"move","x":30,"y":0,"z":0.2},
             {"op":"power","level":300},
-            {"op":"extruder","on":true},{"op":"move","x":40,"y":0,"z":0.2}]"#,
+            {"op":"extruder","on":true},{"op":"move","x":40,"y":0,"z":0.2},
+            {"op":"power","level":0},
+            {"op":"extruder","on":false},{"op":"move","x":70,"y":0,"z":0.2},
+            {"op":"power","level":300},
+            {"op":"extruder","on":true},{"op":"move","x":80,"y":0,"z":0.2}]"#,
     )
 }
 
@@ -465,6 +469,7 @@ fn travel_reorder_leaves_a_dark_rapid_dark() {
     let beam_offs = |l: &[String]| l.iter().filter(|x| x.as_str() == "M5").count();
 
     let opt = dry_core::travel_reorder(&tp);
+    assert_ne!(opt, tp, "nothing was reordered, so nothing is tested");
     let after = grbl_lines(&opt);
     assert!(
         lit_rapids(&after).is_empty(),

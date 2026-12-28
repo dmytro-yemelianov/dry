@@ -939,7 +939,7 @@ fn generated_programs_survive_a_safe_rewrite() {
     }
     let mut random = Random(0x9e37_79b9_7f4a_7c15);
     let (mut compared, mut refused, mut plain) = (0, 0, 0);
-    for case in 0..2500 {
+    for case in 0..3200 {
         let extruding = case % 2 == 0;
         let mut program = vec![
             ["G21 G90", "G20", "G91", "G21"][random.below(4) as usize].to_string(),
@@ -1110,17 +1110,18 @@ fn same_print_on(
         let written = &after[from_got..got.events];
         (from, from_got) = (want.events, got.events);
 
-        // Coasting stops the flow over the last 0.3 mm of a run, or half of a shorter one.
+        // Coasting stops the flow over the last 0.3 mm of a run, or half of a shorter one. Merging
+        // spreads the filament of collinear moves evenly, so that length may hold up to the run's densest.
         let (mut total, mut coasted) = (0.0, 0.0);
         for run in source.split(|event| event.extruded == 0.0) {
             let length = |event: &Event| distance(event.from, event.to);
-            let mut rest = (0.5 * run.iter().map(length).sum::<f64>()).min(0.3);
-            for event in run.iter().rev() {
-                total += event.extruded;
-                let share = (rest / length(event)).min(1.0);
-                coasted += event.extruded * share;
-                rest -= length(event) * share;
-            }
+            let stopped = (0.5 * run.iter().map(length).sum::<f64>()).min(0.3);
+            let densest = run
+                .iter()
+                .map(|e| e.extruded / length(e))
+                .fold(0.0, f64::max);
+            total += run.iter().map(|e| e.extruded).sum::<f64>();
+            coasted += stopped * densest;
         }
         let extruded: f64 = written.iter().map(|event| event.extruded).sum();
         let slack = 1e-5 * (1 + written.len()) as f64;

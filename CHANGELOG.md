@@ -25,6 +25,18 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
   next rapid crossed at Z-1. Holes after `G81` became rapids, `G18`/`G19` arcs became XY arcs, `M3`,
   `M8` and `S` words on a move were deleted, and `G93` moves lost their `F`. All of these are now kept
   as written. Do not run CNC programs rewritten by earlier versions that contain any of them.
+- **Travel reordering no longer changes where a toolpath ends.** `--mode max` and `--reorder-travel` could
+  print another run last, so the next kept line extruded in a straight line across the part. They could
+  also print a higher layer before a lower one. The first and last run now keep their places, runs only
+  trade places within a layer, and an order that is not shorter is not used. `rewrite-gcode` refuses any
+  replacement that ends elsewhere than the source. Check files written by earlier versions with either
+  option.
+- **`rewrite-gcode` handles programs with jumps and subprograms.** It deleted the line numbers that `M97`
+  jumps to, and wrote a subprogram called under `G91` in absolute coordinates. Labelled lines are now
+  copied, and modes and position are unknown after a call or label until the file states them again.
+  Motion under `G41`/`G42` is copied as well.
+- **Text and parameters of printer commands are no longer read as moves or modes.** `M117 G91` switched
+  import to relative moves, `M106 P0 S1 X0.8` became a move to X0.8, and `M109 S200 B230` failed the import.
 - **`import-gcode` says what it leaves out.** Spindle and coolant words, canned cycles, offsets and arcs
   outside `G17` are not part of the IR, and a program emitted from it lacks them. They are now listed on
   stderr and by `review-gcode`. `Z5 M9` and `G90 X10` are imported as the moves they are, a hole after

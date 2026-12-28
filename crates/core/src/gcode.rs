@@ -286,7 +286,11 @@ fn parse_line(
     // [`line_dialect`] is evaluated only when the scan fails, which is equivalent to running it
     // first: on a line that scans, the strict word list is what a lenient scan would have produced
     // anyway, and no dialect widens what the scanner accepts.
-    let words = match parse_words(source_line, code) {
+    let words = match free_text_command(code) {
+        Some(command) => Ok(vec![command]),
+        None => parse_words(source_line, code),
+    };
+    let words = match words {
         Ok(words) => words,
         Err(failure) => match recovered_command(line_dialect(code), &failure) {
             Some(command) => vec![command],
@@ -305,6 +309,18 @@ fn parse_line(
         words,
         state_after: *state,
         record,
+    })
+}
+
+/// The command of a line whose remainder is a message, a file name or a stored macro. `M117 G91` shows
+/// "G91"; it does not switch to relative moves.
+fn free_text_command(code: &str) -> Option<GcodeWord> {
+    leading_command(code).filter(|command| {
+        command.letter == 'M'
+            && matches!(
+                rounded_code(command.value),
+                Some(16 | 20 | 23 | 28 | 30 | 32 | 36 | 38 | 117 | 118 | 550 | 810..=819 | 928)
+            )
     })
 }
 
@@ -683,23 +699,25 @@ fn classify_record(
                     process_record = Some(ProcessCommand::NozzleTemperature(temp));
                 } else {
                     other.get_or_insert(('M', word.value));
-                    owned = true;
                 }
+                owned = true;
             }
             ('M', Some(106)) => {
                 let speed = word_value(words, 'S').map_or(1.0, fan_ratio_from_s);
                 process_record = Some(ProcessCommand::Fan(speed));
+                owned = true;
             }
             ('M', Some(107)) => {
                 process_record = Some(ProcessCommand::Fan(0.0));
+                owned = true;
             }
             ('M', Some(221)) => {
                 if let Some(percent) = word_value(words, 'S') {
                     process_record = Some(ProcessCommand::Flow(flow_ratio_from_percent(percent)));
                 } else {
                     other.get_or_insert(('M', word.value));
-                    owned = true;
                 }
+                owned = true;
             }
             ('T', Some(tool)) if tool >= 0 => {
                 process_record = Some(ProcessCommand::Tool(tool as u32));

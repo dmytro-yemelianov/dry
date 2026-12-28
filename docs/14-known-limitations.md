@@ -80,7 +80,15 @@ reports how many motion lines it kept.
 - **Copied, not rewritten:** a move with any other word on its line (`M8`, `S`, rotary words, `G90 X10`),
   every line of a canned cycle, arcs outside `G17` or with absolute centres (`G90.1`), all motion under
   `G93`/`G95` or `G70`/`G71`, dwells, `G0` with an `E` word, relative moves and arcs from an unknown
-  position, and all motion after a `G` code that is not on Dry's list.
+  position, motion under cutter compensation (`G41`/`G42`), and all motion after a `G` code that is not on
+  Dry's list.
+- **Subprograms and jumps are not followed.** After `M96`-`M99`, `M198`, `M47` or a Siemens `L` call, and at
+  every `N` or `O` label of a file that has one, position, units, distance mode, extruder mode and plane
+  are unknown until the file states them again. Labelled lines in such a file are copied, because a jump
+  may name them. Import reads the file from top to bottom, so its IR holds a subprogram once, where it is
+  written, however often it is called.
+- **Fanuc lathe dialects are not supported.** With G-code system A, `G90`, `G92` and `G94` are cutting
+  cycles and `X` is a diameter. Dry reads them as modes and an origin reset. Do not rewrite such files.
 - **A copied line makes unknown what it may change.** `G28` (with or without axes), `G30`, `G53`-`G59`,
   tool-length offsets, `G92`, and moves with other words on the line make every position unknown. Tool
   changes and unknown commands also make the extruder coordinate, flow and feedrate unknown. The next
@@ -88,13 +96,22 @@ reports how many motion lines it kept.
 - **Copied lines run in their own units and modes.** `G20`, `G91`, `M82`/`M83`, the extruder coordinate,
   the flow factor, the feedrate and the motion command are put back after each rewritten span.
 - **Modes changed inside a macro or subprogram stay unknown.** After an unknown `M` or `T` command Dry
-  forgets positions but still assumes the units, distance mode and plane the file last stated. Macros
+  forgets positions but still assumes the units, distance mode and plane the file last stated. The same
+  holds for a called subprogram in another file that changes `G93`, `G68`, `G90.1` or `G41`. Macros
   with named parameters (`PRINT_START BED=60`) are refused at import.
 - **`G90`/`G91` are read as not affecting `E`.** Marlin 2 lets them switch the extruder mode too. A file
   that relies on that, stating `G90` after `M83` and then absolute `E` values, is misread.
 - **`--mode max` lifts CNC cuts.** Its z-hop pass raises every move that deposits nothing, which on a
   mill is every cut, and the safety gate accepts the result. `--optimize --reorder-travel` changes such
   moves too. Use `safe` for CNC programs.
+- **`--mode max` and `--optimize --reorder-travel` drop retractions.** Coasting removes the extrusion from
+  the end of a run, and a retraction there (`G1 E-0.8`) has no length and goes with it. The `G1 E0.8` that
+  follows stays, so the nozzle oozes on the travel and over-extrudes after it. Do not use either on files
+  that retract with `E` words.
+- **Merging spreads filament evenly.** Two collinear moves with different amounts of `E` per millimetre
+  become one move with the same total, in every mode.
+- **A `T` word on a heater, fan or flow command is read as a tool change.** After `M104 S200 T1` the IR names
+  tool 1 and does not have the temperature. The line itself is copied.
 
 A `G1`/`G2`/`G3` without an `E` word is a non-depositing travel in the IR, for slicer files and mills
 alike. It carries `at_feed`, and no output turns it into a rapid. Two consequences remain:
@@ -113,7 +130,7 @@ program lacks them**: spindle and coolant words, canned cycles and the holes tha
 outside `G17`, tool-length and work offsets, and every command Dry does not know. `import-gcode` lists
 the affected lines on stderr and `review-gcode` reports them as `unmodeled-gcode`. The library and SDK
 import functions return only the toolpath, without that list; in Rust, `import_gcode_with_map` has it.
-A left-out arc also leaves a gap that `verify` reports as `continuity`. Feedrates under `G93`/`G95` are
+A dwell whose time is in `X` or `U` (`G4 X2`) is listed too. A left-out arc also leaves a gap that `verify` reports as `continuity`. Feedrates under `G93`/`G95` are
 read as mm/min, coordinates under `G70` as the units last stated, and `G4 P` always as milliseconds. To
 change a program and keep its other commands, use `rewrite-gcode`.
 
