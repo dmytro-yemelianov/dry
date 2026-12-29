@@ -5,7 +5,7 @@ Demonstrates:
 - Importing and parsing 3D surface meshes (OBJ / STL).
 - Accelerating ray-mesh projection via Bounding Volume Hierarchy (BVH).
 - Conformal non-planar toolpath generation with exact surface normal orientations (i, j, k).
-- Emitting 5-axis G-code with rotary toolhead/table kinematics (A, B, C rotary words).
+- Emitting 3-axis G-code: output with rotary words is disabled (#386).
 """
 import sys
 import os
@@ -76,10 +76,10 @@ def main():
     metrics = d.simulate()
     print(f"✓ Simulated: {metrics['segment_count']} segments, {metrics['total_time_s']:.2f}s total duration.")
 
-    # 5. Emit 5-axis rotary G-code
-    gcode = d.gcode(five_axis=True, rotary_axes="ab")
-    print(f"✓ Emitted {len(gcode)} lines of 5-axis G-code.")
-    print("--- Sample 5-axis G-code Output ---")
+    # 5. Emit 3-axis G-code, which leaves the orientations out
+    gcode = d.gcode()
+    print(f"✓ Emitted {len(gcode)} lines of G-code.")
+    print("--- Sample G-code Output ---")
     for line in gcode[10:18]:
         print("  ", line)
 

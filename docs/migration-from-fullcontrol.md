@@ -89,4 +89,4 @@ const metrics = design.simulate();
 
 - **Clothoid Corner Blends**: `design.clothoid(corner_x, corner_y, blend, x, y, z)` generates Euler-spiral continuous curvature transitions.
 - **Parametric Infill & Pockets**: Native `dry.tpms_gcode()` for minimal surface infill and `dry.pocket_gcode()` for CNC pocket clearing.
-- **5-Axis True Orientations**: `design.orient(i, j, k)` maps tool surface normals directly onto 5-axis machine kinematics (`ab`; G-code for `ac` and `bc` is [disabled](14-known-limitations.md#disabled-outputs)).
+- **5-Axis True Orientations**: `design.orient(i, j, k)` maps tool surface normals directly onto 5-axis machine kinematics (`ab`, `ac`, `bc`; G-code for them is [disabled](14-known-limitations.md#disabled-outputs)).

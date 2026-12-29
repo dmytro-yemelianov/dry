@@ -36,8 +36,8 @@ dry emit conformance/gcode/square.json
 # G1 Y10 E0.498902
 # …
 ```
-Flags: `--absolute-e`, `-o FILE`, and `--five-axis --rotary-axes ab`, which is experimental. `--five-axis` with
-`bc`, the default, or `ac` is [disabled](14-known-limitations.md#disabled-outputs) for G-code.
+Flags: `--absolute-e`, `-o FILE`. The output is 3-axis; `--five-axis` is
+[disabled](14-known-limitations.md#disabled-outputs) for G-code.
 
 ### `optimize` — merge collinear moves
 ```sh

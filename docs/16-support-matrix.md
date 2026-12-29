@@ -44,8 +44,8 @@ Prusa start g-code imports (`docs/14-known-limitations.md` states what still fai
 | Target | Level |
 |---|---|
 | FFF g-code (3-axis) | Supported |
-| 5-axis G-code for B/C and A/C rotary axes | Disabled, frozen (X, Y and Z are wrong wherever the tool is tilted; use 3-axis output, #386) |
-| 5-axis G-code for A/B rotary axes, non-planar toolframe | Experimental, frozen (no kinematics/collision validation; the sign of `A` is reversed under ISO 841) |
+| 5-axis G-code (rotary words) | Disabled, frozen (B/C and A/C: X, Y and Z are wrong wherever the tool is tilted; A/B: the sign of `A` is wrong; use 3-axis output, #386) |
+| Non-planar toolframe in the IR | Experimental, frozen (no kinematics/collision validation) |
 | Lathe facing and turning (`dry generate lathe-facing`, `lathe-turning`) | Disabled, frozen (every cut came out as a `G0` rapid, #386) |
 | Pocket with `--helical-entry true` | Disabled, deferred (the helix cuts into the wall; use the plain entry, #386) |
 | TPMS infill (`dry generate tpms`) | Experimental, frozen |

@@ -40,7 +40,7 @@ END-ISO-10303-21;
     metrics = design.simulate()
     print(f"✓ Simulated: {metrics['segment_count']} segments, {metrics['total_time_s']:.2f}s total duration.")
 
-    # 3-axis output: 5-axis output for a B/C table is disabled (#386).
+    # 3-axis output: G-code with rotary words is disabled (#386).
     gcode = design.gcode()
     print(f"✓ Emitted {len(gcode)} lines of G-code.")
 

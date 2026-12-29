@@ -43,7 +43,7 @@ Dry solves this by treating machine motion as a **formal compiler pipeline**:
 | **Additive Manufacturing** | Helical vase, continuous perimeter, retraction kinematics, volumetric flow clamping | Marlin, Klipper, Duet, Bambu Lab, Prusa |
 | **High-Speed CNC Milling** | Rectangular/circular pockets, trochoidal milling, corner chip thinning | RS-274 / LinuxCNC, GRBL, ISO 14649 STEP-NC |
 | **CNC Lathe Turning** | [Disabled](docs/14-known-limitations.md#disabled-outputs): every cut came out as a rapid | None |
-| **5-Axis & Surface CAM** | Surface normal draping, tilted toolholder collision detection, A/B head kinematics | 5-Axis G-code for A/B ([B/C and A/C are disabled](docs/14-known-limitations.md#disabled-outputs)), ISO 14649 STEP-NC AP238 |
+| **5-Axis & Surface CAM** | Surface normal draping, tilted toolholder collision detection | ISO 14649 STEP-NC AP238, 3-axis G-code ([5-axis G-code is disabled](docs/14-known-limitations.md#disabled-outputs)) |
 | **Industrial Robotics** | Forward/Inverse kinematics, wrist singularity hold, synchronized multi-robot workcells | KUKA KRL (ABB RAPID output is [disabled](docs/14-known-limitations.md#disabled-outputs)) |
 | **Cellular Metamaterials** | Triply Periodic Minimal Surfaces (Gyroid, Schwarz P/D, Lidinoid, Neovius, Fischer-Koch) | Direct contour slicing to G-code / IR |
 

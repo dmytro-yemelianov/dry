@@ -22,7 +22,7 @@ Paths without a folder are in `crates/core/src`.
 | F8 | test | Fewer programs are reordered in the generated-print test (126 of 1000, was 166 of 600) | `crates/core/tests/gcode_feed_and_homing.rs` | measured | open, #391 |
 | F9 | test | No test covers the run-wide filament limit when merging | `optimize/merge.rs` | shown by mutation | open, #391 |
 | F10 | gap | Lines such as `G21 G90 G17 (SETUP)` or a move with a comment are refused or stop rewriting | [limitations](14-known-limitations.md) | reproduced | open, #391 |
-| F11 | defect | `max` and `--optimize --reorder-travel` lift CNC cuts by 0.4 mm; `balanced` does not | `optimize/` | reproduced | refused for CNC programs in #403; repair deferred, #382 |
+| F11 | defect | `max` and `--optimize --reorder-travel` lift CNC cuts by 0.4 mm; `balanced` and `--optimize` do not | `optimize/` | reproduced | refused for CNC programs in #403; repair deferred, #382 |
 | F12 | defect | Tool holder collision checks only the ends of a move | `verify/collision.rs:133` | read in code | deferred |
 | F13 | defect | Helical pocket entry cuts 3 mm into the wall | `generate/pocket.rs` | reproduced | disabled in #403 |
 | F14 | defect | Lathe cuts are emitted as `G0` | `generate/lathe.rs` | reproduced | disabled in #403 |
@@ -49,6 +49,6 @@ Paths without a folder are in `crates/core/src`.
 | F35 | defect | One of two commands on one line can be lost without notice, a heater or tool change included: after `M104 S200`, both `G90 M104 S20` and `M104 S20 M106 S255` leave 200 °C, so cold extrusion passes `--min-temp`; `G90 T1` and `M6 T1 M104 S20` lose the tool | `gcode.rs`, `classify_record` | reproduced | open |
 | F36 | gap | The new use of the 1e-6 mm tolerance, in `monotonic-z` for splines, has no entry of its own in `proofs/verify-numeric-boundaries-v0.toml`, whose header still counts four predicates | `verify.rs` | read in code | open |
 | F37 | defect | In hand-edited IR, a spline whose last control point differs from its end (0.5 against 0.4) emits `Z0.5` and then `Z0.4` on the next line, and `verify` reports nothing; `resolve` cannot produce this | `verify.rs`, `emit/spline.rs` | reproduced | open |
-| F38 | defect | 5-axis A/B output has the sign of `A` reversed for a head that follows the right-hand rule (ISO 841): a tilt towards +Y comes out towards -Y. The `five_axis` vectors fix it as it is | `emit/kinematics.rs` | reproduced | frozen |
-| F39 | defect | The rotary travel and envelope rules of `verify` use the same wrong B/C and A/C coordinates | `verify.rs` | read in code | frozen |
-| F40 | defect | `optimize --reorder-travel` on a generated pocket leaves the last 0.3 mm of a ring uncut, because coasting takes the cut for an extrusion | `optimize/` | reproduced | deferred |
+| F38 | defect | 5-axis A/B output has the wrong sign of `A` under the right-hand rule (ISO 841): a tilt towards +Y comes out towards -Y. The `five_axis` vectors fix it as it is | `emit/kinematics.rs` | reproduced | disabled in #403 |
+| F39 | defect | The rotary envelope and travel rules of `verify` use the wrong B/C and A/C coordinates: for the tool (0.6, 0, 0.8) at X10 Y0 Z5, B/C is judged at machine Z-2 instead of Z10, so an envelope of Z 0 to 50 fails and one of -5 to 0 passes | `verify.rs`, `emit/kinematics.rs` | reproduced | frozen; the rules still run, [limitations](14-known-limitations.md) |
+| F40 | not a defect | `optimize --reorder-travel` on a generated pocket seemed to leave the last 0.3 mm of a ring uncut. Coasting only splits the move: `G1 Y3.3` is followed by `G1 Y3` | `optimize/coasting.rs` | every cut point is reached, tested in #403 | closed |

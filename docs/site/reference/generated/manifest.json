@@ -3,15 +3,15 @@
   "sources": {
     "tsIndex": {
       "path": "sdk/ts/src/index.ts",
-      "sha256": "fc16761ddbda46b033d6c4a2238b4de056467e194175cc09803dd76ce9344a00"
+      "sha256": "4ee96a02a2a29fb334abe03a197f9935d160a94618507102eb876c0682ca037d"
     },
     "tsDesign": {
       "path": "sdk/ts/src/design.ts",
-      "sha256": "7e8389e3dc7a063e4f48a3d23462fdd11e42d19e033fbc29c834b3586b662ca1"
+      "sha256": "320ecc322dd0057cd66f4336d5da75343104fb4fef56ee1304802424ef81f824"
     },
     "pythonSdk": {
       "path": "py/python/dry/__init__.py",
-      "sha256": "dde7f0d3fac60ac56b7b112d31abceb6366b6fe828c34d9d1897304c4d310220"
+      "sha256": "411519168ef033c3b4edc5ee46e7b2501c3c803c07f0678720364972d5bf1c04"
     },
     "examples": {
       "path": "docs/site/reference/source/examples.json",
@@ -23,11 +23,11 @@
     },
     "cliMain": {
       "path": "crates/cli/src/main.rs",
-      "sha256": "cc4ad79b40706ee0e7e11dca9c2fb1ef00a958f396c19392b468195df25b73e1"
+      "sha256": "12b401bf6de5d27142436867dbb671298b6a11cbfcb8460388506c25d9a0d879"
     },
     "cliCookbook": {
       "path": "docs/15-cli-cookbook.md",
-      "sha256": "9104b490dcaf4c401a6511f116c9c1ef6bfaa75aa2c07b99b5d4570954e4c748"
+      "sha256": "da83a333b10a6747566ea9237fa698587659906ff437132488fef8c3c7170ebd"
     },
     "irSpec": {
       "path": "docs/10-dry-ir-v0-spec.md",
@@ -35,17 +35,17 @@
     },
     "profilesReports": {
       "path": "docs/11-profiles-and-reports.md",
-      "sha256": "6c082acdc76694c79fe62d65735a8889358f9beeb1fdee754844039782bdd8e5"
+      "sha256": "1af1a08a404f1fb50628c87a788bcb14e6b39d8bea13b0ec76cb55c005b5ff4b"
     },
     "supportMatrix": {
       "path": "docs/16-support-matrix.md",
-      "sha256": "1209affc8e78156f58e850374c93d384e22ac396e48929ddf15e409f213206dc"
+      "sha256": "512a220f3c3a5826daac287e749b2d97699542b6183a3c13f87ec559bcf09a31"
     }
   },
   "dynamic": {
     "cliHelp": {
       "command": "cargo run -q -p dry-cli -- --help",
-      "sha256": "63b7f299907e14dfc0d37637e6564d2d7ed7164c372c2772eaed7cc58c258a1a"
+      "sha256": "c80c288bba487d02a1f82e8161079d83fa3674fa1b88e2ca62b4eb65988b6110"
     }
   }
 }

@@ -120,7 +120,7 @@ solid = dry.BrepSolid.parse_step_iso10303(step_content)
 # slice_to_l1_ops(z_start, z_end, layer_height, samples_per_slice, feedrate)
 ops = solid.slice_to_l1_ops(0.0, 50.0, 0.20, 64, 1800.0)
 
-# 3. Resolve and emit 3-axis machine code (5-axis B/C output is disabled, #386)
+# 3. Resolve and emit 3-axis machine code (5-axis output is disabled, #386)
 design = dry.Design()
 design.ops.extend(ops)
 gcode = design.gcode(flavor="rs274")

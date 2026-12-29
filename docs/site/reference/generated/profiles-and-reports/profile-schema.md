@@ -20,7 +20,7 @@ schema validates the canonical names.
 | `machine` | `feedrate_range` | `[min,max]` mm/min | `speed_range` | extruding moves |
 | `machine` | `kinematics.max_acceleration_mm_s2` | mm/s² > 0 | — | drives the `balanced` arc centripetal limit |
 | `machine` | `kinematics.max_junction_velocity_mm_s` | mm/s > 0 | — | square-corner velocity: caps the `balanced` per-junction feedrate and drives `junction-velocity` |
-| `machine` | `five_axis` | `"ab"` / `"ac"` / `"bc"`, or an object with `type` + `pivot_offset` + `rotary_offset` | — | how a toolframe orientation maps onto two rotary words; absent ⇒ the reference B/C machine |
+| `machine` | `five_axis` | `"ab"` / `"ac"` / `"bc"`, or an object with `type` + `pivot_offset` + `rotary_offset` | — | how a toolframe orientation maps onto two rotary words; absent ⇒ the reference B/C machine. Used by import and `verify`; G-code for all three is refused (`14-known-limitations.md#disabled-outputs`) |
 | `machine` | `rotary.travel_deg` | `{a?,b?,c?}` of `[min,max]` degrees | — | per-axis rotary travel; an absent axis is unconstrained |
 | `machine` | `rotary.max_feed_deg_min` | deg/min > 0 | — | maximum rate for any rotary axis |
 | `machine` | `rotary.envelope_mm` | `[[x_lo,x_hi],[y_lo,y_hi],[z_lo,z_hi]]` mm | — | reachable workspace in **machine** coordinates (not the build volume) |

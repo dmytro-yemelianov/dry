@@ -21,13 +21,14 @@ and in every SDK. Do not run programs that earlier versions made with them (#386
   `lathe_turning_ops` / `latheTurningOps`. Every cut came out as a `G0` rapid. There is no replacement.
 - **Helical pocket entry:** `dry generate pocket --helical-entry true` and `helicalEntry: true`. The helix cut into
   the wall of the pocket. Leave the option out for a straight plunge.
-- **5-axis G-code for B/C and A/C rotary axes.** X, Y and Z were wrong wherever the tool is tilted. `bc` is the
-  default of the CLI, so `dry emit --five-axis` alone now fails. Use 3-axis output. KRL, APT, IRBCAM and
-  OpenToolpath output, and A/B, still work; A/B is experimental.
+- **5-axis G-code, with any rotary axes** (`dry emit --five-axis`, `five_axis=True`, `fiveAxis: true`). For B/C and
+  A/C, X, Y and Z were wrong wherever the tool is tilted. For A/B, the default of the SDKs, the sign of `A` was
+  wrong. Use 3-axis output, which leaves the tilt out. KRL, APT, IRBCAM and OpenToolpath output still works.
 - **`rewrite-gcode --mode max`, `--optimize --reorder-travel` and `upload --rewrite max` on CNC programs.** They
   raised every cut by 0.4 mm. Use `--mode safe`. Printer files are rewritten as before. A file that could be
   either is rewritten with a warning, and `optimize --reorder-travel` warns when the feed moves of its input
-  deposit nothing. `explain --llm` no longer runs `max` on a CNC program (#382).
+  deposit nothing. `explain --llm` no longer runs `max` on such files, and lists the reason under
+  `advisories` in its JSON (#382).
 
 ### Changed
 - In Rust, `dry_llm::generate_offline_cam_from_prompt` returns a `Result`, because lathe prompts are refused (#386).

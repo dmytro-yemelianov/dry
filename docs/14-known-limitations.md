@@ -46,8 +46,9 @@ Do not rely on Dry for any of these today:
   has happened, and should be checked before reading either field as a prediction.
 - **A complete non-planar / 5-axis workflow.** The toolframe orientation is a first-class IR property and
   5-axis rotary emission exists, but there is no kinematics validation, collision/singularity handling, or
-  real-machine gating. For B/C and A/C axes the output is wrong and [disabled](#disabled-outputs). For A/B
-  it is experimental: under the right-hand rule (ISO 841) the sign of its `A` word is reversed.
+  real-machine gating. G-code with rotary words is wrong and [disabled](#disabled-outputs).
+  The `rotary-travel` and `orientation-reachability` rules of `verify` use the same wrong B/C and A/C
+  coordinates, so do not rely on them: they can fail a good toolpath and pass a bad one.
 - **A frozen external IR standard.** Dry IR v0 is published and conformance-gated
   (`docs/10-dry-ir-v0-spec.md`), but it is **v0** — expect evolution under the documented compatibility
   policy, not an immutable standard.
@@ -79,10 +80,12 @@ earlier versions made with them.
 - **Helical pocket entry** (`dry generate pocket --helical-entry true`, `helicalEntry` in the SDKs). The helix
   could leave the pocket: with a 6 mm tool in a 20 mm square it cut 3 mm into the wall. Leave the option out
   for the plain entry, a straight plunge at the plunge feed (#386).
-- **5-axis G-code for rotary tables** (`emit --five-axis` with the `bc` or `ac` rotary axes; `bc` is the CLI's
-  default). With `bc`, a tool tilted by 37 degrees at X10 Y0 Z5 was sent to a place where its tip is at
-  X7.6 Z-8.2 of the part. `ac` also tilts the tool in the wrong direction. Use 3-axis output (without
-  `--five-axis`). KRL, APT, IRBCAM and OpenToolpath output does not use these coordinates (#386).
+- **5-axis G-code** (`emit --five-axis`, `five_axis` / `fiveAxis` in the SDKs), for all three rotary models.
+  With `bc`, the default of the CLI, a tool tilted by 37 degrees at X10 Y0 Z5 was sent to a place where its
+  tip is at X7.6 Z-8.2 of the part. `ac` also tilts the tool in the wrong direction. `ab`, the default of the
+  SDKs, wrote `A` with the opposite sign of the right-hand rule (ISO 841), so a tilt towards +Y became one
+  towards -Y. What remains is 3-axis output (without `--five-axis`), which leaves the tilt out. KRL, APT,
+  IRBCAM and OpenToolpath output has no rotary words and is not affected (#386).
 - **Rewriting a CNC program with `--mode max`**, `--optimize --reorder-travel` or `upload --rewrite max`. Use
   `--mode safe`; the [next section](#rewriting-an-existing-program) has the details (#382).
 
@@ -129,14 +132,20 @@ reports how many motion lines it kept.
   that relies on that, stating `G90` after `M83` and then absolute `E` values, is misread.
 - **`--mode max` and `--optimize --reorder-travel` refuse CNC programs.** Their z-hop pass raises every
   straight move that deposits nothing by 0.4 mm, which on a mill is every cut, and the safety gate accepts
-  the result. A program counts as CNC if it has no `E` word and no heater command, and either the profile's
-  firmware has no extruder (`rs274`, `grbl`, `haas`, ...) or the file has a spindle, coolant or tool change
-  command (`M3`-`M9`), `G40`, `G41`, `G43`, `G49`, `G64`, `G93`-`G97`, or a canned cycle with `Z` and `R`.
-  Use `safe` there; `balanced` and `--optimize` alone give the same output as `safe` on a CNC program.
-- **Some programs do not say what they are for.** A file without extrusion, heaters or any of those commands,
-  or with both kinds, is **not refused**: `max` rewrites it and warns on stderr that moves without extrusion
-  are raised. If any of them cuts, do not run the result. `dry optimize --reorder-travel` cannot tell at
-  all, because the IR does not keep spindle commands, so it warns whenever feed moves deposit nothing.
+  the result. Use `safe` there; `balanced` and `--optimize` give the same output as `safe` on a CNC program.
+  `--reorder-travel` without `--optimize` or a mode has no effect: moves are written again, but not merged.
+- **How a program is recognised.** Two things speak for a mill: a profile whose firmware has no extruder
+  (`rs274`, `grbl`, `haas`, ...), and a command for a spindle, coolant or tool change (`M3`-`M9`, `M13`,
+  `M14`), `G40`, `G41`, `G43`, `G49`, `G64`, `G93`-`G97`, or a canned cycle with `Z` and `R`. Three speak for a
+  printer: a profile whose firmware has an extruder, an `E` word outside threading (`G32`, `G33`, `G76`), and
+  an extruder mode or heater command (`M82`, `M83`, `M104`, `M109`, `M140`, `M190`). The last does not count in
+  a file that starts a spindle, because Haas uses some of these codes for other things. A program is refused
+  only if something speaks for a mill and nothing for a printer.
+- **Some programs do not say what they are for.** A file with neither kind of evidence, or with both, is
+  **not refused**: `max` rewrites it and warns on stderr that moves without extrusion are raised. If any of
+  them cuts, do not run the result. A mill program reviewed with a printer's profile is such a file. `explain
+  --llm` does not try `max` on it. `dry optimize --reorder-travel` cannot tell at all, because the IR does
+  not keep spindle commands, so it warns whenever feed moves deposit nothing.
 - **`M221` scales extrusion but not retraction.** Import applies the flow factor to positive `E` only, so
   under `M221 S90` a rewrite retracts 0.8 mm for `E-0.8` and primes 0.72 mm for `E0.8`. Firmware may well
   scale both; this has not been tested on a machine. Compare the primes in a rewritten file that uses

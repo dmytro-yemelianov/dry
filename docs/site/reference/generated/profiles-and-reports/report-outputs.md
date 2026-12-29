@@ -211,6 +211,7 @@ results. The `--json` envelope is:
       "value": null
     }
   ],
+  "advisories": [{ "title": "…", "reason": "…" }],
   "results": [
     {
       "title": "…",

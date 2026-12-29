@@ -36,7 +36,7 @@ python3 examples/python/02_tpms_gyroid.py
 
 * **File**: `examples/python/03_five_axis_drape.py`
 * **Focus**: Toolframe orientation vector field $(i, j, k)$ and multi-axis kinematic lowering.
-* **Output**: Emits rotary $A$ and $B$ words dynamically synchronized with linear moves.
+* **Output**: 3-axis moves. Output with rotary words is disabled, because it was wrong.
 
 ```bash
 python3 examples/python/03_five_axis_drape.py

@@ -63,8 +63,8 @@ pocket_ops = dry.pocket_ops(
 ```
 
 ### Disabled features
-`lathe_facing_ops`, `lathe_turning_ops`, the pocket option `helicalEntry` and 5-axis G-code for the `ac` and
-`bc` rotary axes raise `ValueError`, because their output was wrong
+`lathe_facing_ops`, `lathe_turning_ops`, the pocket option `helicalEntry` and 5-axis G-code (`five_axis=True`)
+raise `ValueError`, because their output was wrong
 ([details](../docs/14-known-limitations.md#disabled-outputs)).
 
 ### 5-Axis Multi-Axis Toolframe Drape
