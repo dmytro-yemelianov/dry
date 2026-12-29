@@ -1,6 +1,7 @@
 """tools/metrics.py must compute the same figures from the same files, and refuse records that disagree."""
 
 import copy
+import base64
 import importlib.util
 import io
 import tempfile
@@ -36,7 +37,7 @@ def data():
         "github": {"collected_at": "2026-12-29T10:00Z", "required_checks": ["core"],
                    "main_ci": {"commit": "a", "jobs": {"core": "success", "klipper (x)": "success", "z": "skipped"}},
                    "pull_requests": {"11": {"opened": "2026-12-29T01:00:00Z", "merged": "2026-12-29T01:25:00Z",
-                                            "first_commit": "2026-12-29T00:45:00Z", "added": 10, "removed": 5,
+                                            "first_commit": "2026-12-29T00:45:00Z", "added": 10, "removed": 5, "open_defects": 2,
                                             "runs": [run("CI", 5), run("image", 22)]}}}}
 
 
@@ -57,6 +58,45 @@ class Figures(unittest.TestCase):
         self.assertEqual(figure(data(), "Pull request open"), ("25 min", "10 min", False))
         self.assertEqual(figure(data(), "First commit")[0], "40 min")
         self.assertEqual(figure(data(), "Slowest")[0], "image, 22 min")
+
+    def six(self):
+        """An old, slow, large card, then five quick ones, recorded newest first."""
+        d = data()
+        prs, old = d["github"]["pull_requests"], d["github"]["pull_requests"]["11"]
+        for n in range(20, 25):
+            prs[str(n)] = old | {"opened": "2026-12-30T01:00:00Z", "first_commit": "2026-12-30T00:50:00Z",
+                                 "merged": f"2026-12-30T01:0{[2, 2, 6, 8, 8][n - 20]}:00Z", "added": [1, 1, 5, 9, 9][n - 20],
+                                 "removed": 0, "runs": [run("CI", n - 15)], "review_rounds": 1, "open_defects": n - 20}
+            d["cards"].insert(0, {"issue": n, "pr": n, "escaped": []})
+        return d
+
+    def test_pace_and_review_follow_the_latest_cards(self):
+        d = self.six()   # with the old card every median lies between the third and the fourth value
+        self.assertEqual(figure(d, "Pull request open"), ("6 min", "10 min", True))
+        self.assertEqual(figure(d, "First commit")[0], "16 min")
+        self.assertEqual(figure(d, "Lines changed")[0], "5")
+        self.assertEqual(figure(d, "Cards accepted in the first")[0], "5 of 5")
+        self.assertEqual(figure(d, "Slowest")[0], "CI, 9 min")   # 23 and 24 merged together: the higher number is later
+
+    def test_unknown_rounds_do_not_pull_in_an_older_card(self):
+        d = self.six()
+        d["github"]["pull_requests"]["24"]["review_rounds"] = None
+        self.assertEqual(figure(d, "Cards accepted in the first")[0], "4 of 4")
+
+    def test_the_change_of_open_defects(self):
+        d = self.six()
+        old = d["github"]["pull_requests"]["11"]
+        for before, want in ((2, ("-1", "below 0", True)), (1, ("+0", "below 0", False)), (0, ("+1", "below 0", False))):
+            old["open_defects"] = before
+            self.assertEqual(figure(d, "Change of that"), want)
+        d["findings"], old["open_defects"] = [], 0
+        self.assertEqual(figure(d, "Change of that"), ("+0", "below 0", True))   # none left is good as well
+
+    def test_a_card_row(self):
+        self.assertIn("| #10 | #11 | 15 | 2 | 40 min | 25 min | 2 |", metrics.render(data()))
+
+    def test_no_change_is_claimed_without_enough_cards(self):
+        self.assertFalse([f for f in metrics.figures(data()) if f[1].startswith("Change of that")])
 
     def test_a_job_that_does_not_block_is_named_and_a_skipped_one_is_not(self):
         self.assertEqual(figure(data(), "Jobs of ci.yml"), ("1: klipper (x)", "0", False))
@@ -126,6 +166,9 @@ class Collect(unittest.TestCase):
     def test_a_known_pull_request_is_kept_and_a_new_one_is_read(self):
         def gh(*args):
             url = args[1]
+            if args[0] == "pr" and args[-1] == "mergeCommit":   # only for an entry without its count
+                self.assertEqual(args[2], "10")
+                return {"mergeCommit": {"oid": "c12"}}
             if args[0] == "pr":
                 if args[2] == "14":
                     return {"mergedAt": "x", "headRefName": "busy", "body": ""}
@@ -134,7 +177,10 @@ class Collect(unittest.TestCase):
                 self.assertEqual(args[2], "12")   # 11 is not fetched again
                 return {"createdAt": "2026-12-29T01:00:00Z", "mergedAt": "2026-12-29T01:09:00Z", "additions": 1, "deletions": 2,
                         "commits": [{"authoredDate": "2026-12-29T00:50:00Z"}, {"authoredDate": "2026-12-29T00:30:00Z"}],
-                        "headRefName": "x", "body": "text\n\nReview-rounds: 2\n"}
+                        "headRefName": "x", "body": "text\n\nReview-rounds: 2\n", "mergeCommit": {"oid": "c12"}}
+            if "/contents/" in url:
+                self.assertTrue(url.endswith("?ref=c12"))
+                return {"content": base64.b64encode(FINDINGS.encode()).decode()}
             if url.endswith("/rulesets"):
                 return [{"id": 1, "enforcement": "active"}, {"id": 2, "enforcement": "disabled"}]
             if url.endswith("/rulesets/1"):
@@ -144,11 +190,13 @@ class Collect(unittest.TestCase):
             return {"workflow_runs": [FirstAttempt.RUN | {"id": 7} | ({"status": "in_progress"} if "busy" in url else {})]}
         real, metrics.gh = metrics.gh, gh
         try:
-            got = metrics.collect([{"pr": n} for n in (14, 13, 12, 11)], {"11": {"kept": True}})
+            got = metrics.collect([{"pr": n} for n in (14, 13, 12, 11)], {"11": {"kept": True, "open_defects": 4}, "10": {"kept": True}})
         finally:
             metrics.gh = real
-        self.assertEqual(list(got["pull_requests"]), ["11", "12"])
-        self.assertEqual(got["pull_requests"]["11"], {"kept": True})
+        self.assertEqual(list(got["pull_requests"]), ["10", "11", "12"])
+        self.assertEqual(got["pull_requests"]["10"], {"kept": True, "open_defects": 1})
+        self.assertEqual(got["pull_requests"]["11"], {"kept": True, "open_defects": 4})
+        self.assertEqual(got["pull_requests"]["12"]["open_defects"], 1)
         new = got["pull_requests"]["12"]
         self.assertEqual((new["first_commit"], new["review_rounds"], len(new["runs"])), ("2026-12-29T00:30:00Z", 2, 1))
         self.assertEqual(got["required_checks"], ["core"])
@@ -181,6 +229,7 @@ class Problems(unittest.TestCase):
         self.one(lambda d: d["board"].append(dict(d["board"][0])), "on the board twice")
         self.one(lambda d: d["findings"][0].update(kind="Defect"), "unknown kind")
         self.one(lambda d: d["cards"].extend({"issue": i, "pr": i} for i in (20, 21)), "lacks #20, #21")
+        self.one(lambda d: d["cards"].append(d["cards"][0] | {"issue": 9}), "two cards")
         self.one(lambda d: d["cards"][0].pop("review_rounds"), "without its review rounds")
 
     def test_one_card_may_be_missing_from_the_github_data(self):

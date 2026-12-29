@@ -8,10 +8,11 @@
 
 Every figure comes from files in the repository: docs/findings.md, docs/status.md, the slicer corpus
 manifest, docs/metrics/records.json (one entry a card) and docs/metrics/github.json. `collect` adds merged
-pull requests and never changes one it already has, so an old figure cannot move.
+pull requests and never changes a value it already has, so an old figure cannot move.
 Same files, same output. A missed target is shown and never fails `check`: writing down a defect must
 stay free. Exit: 0 ok, 1 a check failed, 2 usage or environment error.
 """
+import base64
 import json
 import re
 import statistics
@@ -25,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FINDINGS, STATUS, PAGE = "docs/findings.md", "docs/status.md", "docs/metrics.md"
 RECORDS, GITHUB = "docs/metrics/records.json", "docs/metrics/github.json"
 CORPUS = "conformance/slicer-corpus/MANIFEST.json"
+LAST = 5   # pace and review are read over the latest cards, so that an old habit does not hide a change
 STATES = ("open", "deferred", "frozen", "disabled", "fixed")
 KINDS = ("defect", "gap", "test", "unknown")
 CARD_STATES = ("done", "next", "running", "waits", "blocked")
@@ -117,6 +119,7 @@ def problems(d):
     issues = [c["issue"] for c in d["board"]]
     out += [f"card #{i} is on the board twice" for i in sorted({i for i in issues if issues.count(i) > 1})]
     recorded = [(c["issue"], c["pr"]) for c in d["cards"]]
+    out += [f"#{p} is the pull request of two cards" for p in sorted({p for i, p in set(recorded) if len({j for j, q in recorded if q == p}) > 1})]
     out += [f"card #{i} is recorded twice for #{p}" for i, p in sorted(set(recorded)) if recorded.count((i, p)) > 1]
     for c in d["board"]:
         if c["state"] == "done" and c["pr"] and (c["issue"], c["pr"]) not in recorded:
@@ -137,6 +140,11 @@ def problems(d):
     return out
 
 
+def open_defects(log):
+    """The defects the milestone counts: known, reproduced and still open."""
+    return [f["id"] for f in log if f["kind"] == "defect" and f["state"] == "open" and is_reproduced(f)]
+
+
 def minutes(a, b):
     t = [datetime.fromisoformat(x.replace("Z", "+00:00")) for x in (a, b)]
     return (t[1] - t[0]).total_seconds() / 60
@@ -149,17 +157,20 @@ def median(values):
 def figures(d):
     """-> [(group, name, value, target, met)]; met is None when there is no target or no data."""
     gh, prs = d["github"], d["github"]["pull_requests"]
-    cards = [c for c in d["cards"] if str(c["pr"]) in prs]
+    cards = sorted((c for c in d["cards"] if str(c["pr"]) in prs), key=lambda c: (prs[str(c["pr"])]["merged"], c["pr"]))
     merged = [prs[str(c["pr"])] for c in cards]
+    recent, n = merged[-LAST:], f"last {min(LAST, len(merged))} cards"
     out = []
 
     def add(group, name, value, target="", met=None):
         out.append((group, name, value, target, met))
 
-    bad = [f["id"] for f in d["findings"]
-           if f["kind"] == "defect" and f["state"] == "open" and is_reproduced(f)]
+    bad = open_defects(d["findings"])
     add("Quality", "Known, reproduced, still open defects", f"{len(bad)}" + (f" ({', '.join(bad)})" if bad else ""),
         "0", not bad)
+    if len(merged) > LAST:   # against the state just before the latest cards
+        change = len(bad) - merged[-LAST - 1]["open_defects"]
+        add("Quality", f"Change of that number over the {n}", f"{change:+d}", "below 0", change < 0 or not bad)
     unproved = [f["id"] for f in d["findings"] if f["state"] == "open" and f["id"] not in bad]
     add("Quality", "Other open findings (gaps, tests, not reproduced)", str(len(unproved)))
     add("Quality", "Fixed findings", str(sum(f["state"] == "fixed" for f in d["findings"])))
@@ -176,27 +187,23 @@ def figures(d):
     loose = sorted(n for n, c in jobs.items() if n not in gh["required_checks"] and c != "skipped")
     add("Quality", "Jobs of ci.yml that do not block a merge", f"{len(loose)}" + (f": {'; '.join(loose)}" if loose else ""),
         "0", not loose)
-    known = [r for r in (rounds(c, gh) for c in d["cards"]) if r]
-    add("Quality", "Cards accepted in the first review", f"{known.count(1)} of {len(known)}")
-    add("Quality", "Review rounds a card, average", f"{sum(known) / len(known):.1f}" if known else "no data")
+    known = [r for r in (rounds(c, gh) for c in cards[-LAST:]) if r]
+    add("Quality", f"Cards accepted in the first review, {n}", f"{known.count(1)} of {len(known)}")
+    add("Quality", f"Review rounds a card, average, {n}", f"{sum(known) / len(known):.1f}" if known else "no data")
     escaped = [f for c in d["cards"] for f in c.get("escaped", [])]
     add("Quality", "Recorded defects that a finished card brought in", str(len(escaped)), "0", not escaped)
 
     days = {p["merged"][:10] for p in merged}
     add("Pace", "Cards merged", f"{len(merged)} on {len(days)} day{'s' * (len(days) != 1)}")
-    add("Pace", "First commit to merge, median", f"{median([minutes(p['first_commit'], p['merged']) for p in merged])} min")
-    wait = median([minutes(p["opened"], p["merged"]) for p in merged])
-    add("Pace", "Pull request open to merge, median", f"{wait} min", "10 min", None if wait is None else wait <= 10)
-    slow = {}
-    for p in merged:
-        for r in p["runs"]:
-            slow.setdefault(r["workflow"], []).append(r["seconds"] / 60)
-    if slow:
-        name = max(sorted(slow), key=lambda n: statistics.median(slow[n]))
-        add("Pace", "Slowest workflow on a pull request, median", f"{name}, {median(slow[name])} min")
+    add("Pace", f"First commit to merge, median, {n}", f"{median([minutes(p['first_commit'], p['merged']) for p in recent])} min")
+    wait = median([minutes(p["opened"], p["merged"]) for p in recent])
+    add("Pace", f"Pull request open to merge, median, {n}", f"{wait} min", "10 min", None if wait is None else wait <= 10)
+    if recent and recent[-1]["runs"]:
+        slow = max(recent[-1]["runs"], key=lambda r: (r["seconds"], r["workflow"]))
+        add("Pace", "Slowest workflow on the latest pull request", f"{slow['workflow']}, {round(slow['seconds'] / 60)} min")
     clean = [p for p in merged if all(r["conclusion"] != "failure" for r in p["runs"])]
     add("Pace", "Pull requests with no failed CI run", f"{len(clean)} of {len(merged)}", "all", len(clean) == len(merged))
-    add("Pace", "Lines changed a card, median", str(median([p["added"] + p["removed"] for p in merged])))
+    add("Pace", f"Lines changed a card, median, {n}", str(median([p["added"] + p["removed"] for p in recent])))
     waiting = [f"#{c['pr']}" for c in d["cards"] if str(c["pr"]) not in prs]
     add("Pace", "Cards not in the GitHub data yet", ", ".join(waiting) or "0")
     return out
@@ -212,12 +219,13 @@ def render(d):
             lines += ["", f"## {g}", "", "| Figure | Now | Target | Met |", "|---|---|---|---|"]
             group = g
         lines.append(f"| {name} | {value} | {target} | {'' if met is None else 'yes' if met else '**no**'} |")
-    lines += ["", "## Cards", "", "| Card | Pull request | Review rounds | First commit to merge | Open to merge |",
-              "|---|---|---|---|---|"]
+    lines += ["", "## Cards", "", "| Card | Pull request | Lines changed | Review rounds | First commit to merge | Open to merge | Open defects after it |",
+              "|---|---|---|---|---|---|---|"]
     for c in d["cards"]:
         p = d["github"]["pull_requests"].get(str(c["pr"]))
         times = [f"{round(minutes(p[k], p['merged']))} min" for k in ("first_commit", "opened")] if p else ["", ""]
-        lines.append(f"| #{c['issue']} | #{c['pr']} | {rounds(c, d['github']) or 'not known'} | {times[0]} | {times[1]} |")
+        size, left = (p["added"] + p["removed"], p["open_defects"]) if p else ("", "")
+        lines.append(f"| #{c['issue']} | #{c['pr']} | {size} | {rounds(c, d['github']) or 'not known'} | {times[0]} | {times[1]} | {left} |")
     return "\n".join(lines) + "\n"
 
 
@@ -242,9 +250,13 @@ def first_attempt(run, jobs):
 def collect(cards, known):
     api = "repos/{owner}/{repo}"
 
+    def defects_at(commit):
+        text = base64.b64decode(gh("api", f"{api}/contents/{FINDINGS}?ref={commit}")["content"]).decode("utf-8")
+        return len(open_defects(findings(text)))
+
     def one(n):
         try:
-            p = gh("pr", "view", str(n), "--json", "createdAt,mergedAt,additions,deletions,commits,headRefName,body")
+            p = gh("pr", "view", str(n), "--json", "createdAt,mergedAt,additions,deletions,commits,headRefName,body,mergeCommit")
         except RuntimeError as e:
             if "Could not resolve to a PullRequest" in str(e):   # the card's own, before it is opened
                 return None
@@ -257,11 +269,15 @@ def collect(cards, known):
         return {
             "opened": p["createdAt"], "merged": p["mergedAt"], "added": p["additions"], "removed": p["deletions"],
             "first_commit": min(c["authoredDate"] for c in p["commits"]),
+            "open_defects": defects_at(p["mergeCommit"]["oid"]),
             "review_rounds": int(said[1]) if (said := re.search(r"(?m)^Review-rounds: ([1-9]\d*)\s*$", p["body"])) else None,
             "runs": sorted((first_attempt(r, gh("api", f"{api}/actions/runs/{r['id']}/jobs?filter=all&per_page=100")["jobs"])
                             for r in runs), key=lambda r: (r["workflow"], r["commit"], r["conclusion"], r["seconds"]))}
 
     numbers = sorted({c["pr"] for c in cards} - {int(n) for n in known})
+    for n, p in known.items():
+        if "open_defects" not in p:   # saved before this figure existed
+            p["open_defects"] = defects_at(gh("pr", "view", n, "--json", "mergeCommit")["mergeCommit"]["oid"])
     with ThreadPoolExecutor(6) as pool:
         prs = known | {str(n): p for n, p in zip(numbers, pool.map(one, numbers)) if p}
     prs = {n: prs[n] for n in sorted(prs, key=int)}
