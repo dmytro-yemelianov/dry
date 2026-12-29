@@ -10,7 +10,7 @@ pocket option `helicalEntry`, `latheFacingOps` and `latheTurningOps`. `dry emit 
 refuse the same.
 `sliceStepSolid`, `sliceBrepAssembly` and `sliceBrepAssemblyCsg` throw too: STEP part placement was ignored (#402).
 
-The package is not published. Build it from a checkout (needs Rust and `wasm-bindgen`), then install the folder:
+The package is not published. Build it from a checkout (needs Rust and the `wasm-bindgen` CLI, exactly version 0.2.123), then install the folder:
 
 ```bash
 cd sdk/ts && npm ci && npm run build

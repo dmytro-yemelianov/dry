@@ -203,7 +203,7 @@ test('studio exports every built-in sample and refuses the wrong macros (#402)',
   await tab('Export');
   for (const format of ['gcode', 'gcode-macros']) {
     await page.locator('#exportFormat').selectOption(format);
-    await expect(page.locator('.export-refusal')).toContainText('purge line');
+    await expect(page.locator('.export-refusal')).toContainText('Adaptive Purge Line');
     await expect(download).toBeDisabled();
   }
 });

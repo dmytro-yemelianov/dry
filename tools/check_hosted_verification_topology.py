@@ -60,6 +60,23 @@ def forbid_retired_pages_routes(functions_root: Path) -> None:
         )
 
 
+# Ways of asking a registry for a package: the @dry/ packages are not published to one.
+UNPUBLISHED_FETCH = re.compile(
+    r"""(?:\b(?:npx|bunx)\b|\b(?:npm|pnpm|yarn|bun) +(?:install|i|add|dlx|exec)\b)[^\n]*@dry/|"(?:npx|bunx)"[^}]*@dry/"""
+)
+PAGES = ("*.md", "*.html", "docs/**/*.md", "sdk/*/*.md", "py/*.md", "web/*.html", "web/src/**/*.tsx",
+         "integrations/**/*.md", "integrations/**/*.html", "examples/**/*.md", "examples/**/*.html")
+
+
+def forbid_unpublished_fetch(root: Path) -> None:
+    for page in (page for pattern in PAGES for page in root.glob(pattern)):
+        relative = page.relative_to(root)
+        if "node_modules" in relative.parts or "superpowers" in relative.parts or page.name == "CHANGELOG.md":
+            continue
+        found = UNPUBLISHED_FETCH.search(page.read_text(encoding="utf-8"))
+        assert not found, f"{relative} offers an unpublished package: {found.group(0)!r}"
+
+
 def main() -> None:
     require("services/cloud/src/index.ts", 'url.pathname === "/v1/jobs/verify"')
     require("services/cloud/src/index.ts", 'request.method !== "POST"')
@@ -89,15 +106,7 @@ def main() -> None:
     require("web/api.html", "sdk/mcp/dist/index.js")
     require("web/src/components/RightInspector/ApiPortal.tsx", "sdk/mcp/dist/index.js")
 
-    # The @dry/ packages are not published to npm, so no page may offer to fetch one from there.
-    fetch = re.compile(r"""(npx|npm (install|i|add))[^\n]*@dry/|"npx"[^}]*@dry/""")
-    for page in [*ROOT.glob("*.md"), *ROOT.glob("docs/**/*.md"), *ROOT.glob("sdk/*/*.md"), *ROOT.glob("py/*.md"),
-                 *ROOT.glob("web/*.html"), *ROOT.glob("web/src/**/*.tsx")]:
-        parts = page.relative_to(ROOT).parts
-        if "node_modules" in parts or "superpowers" in parts or page.name == "CHANGELOG.md":
-            continue
-        found = fetch.search(page.read_text(encoding="utf-8"))
-        assert not found, f"{page.relative_to(ROOT)} offers an unpublished package: {found.group(0)!r}"
+    forbid_unpublished_fetch(ROOT)
 
     archived = (ROOT / "crates/cloud/src/lib.rs").read_text(encoding="utf-8")
     assert '"/spike/verify"' in archived, "archived Worker spike route is missing"

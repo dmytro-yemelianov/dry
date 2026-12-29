@@ -103,7 +103,9 @@ jobs:
       - name: hosted verification has one public ingress
         id: hosted_topology
         continue-on-error: true
-        run: python3 tools/check_hosted_verification_topology.py
+        run: |
+          python3 tools/check_hosted_verification_topology.py
+          python3 -m unittest discover -s tools/tests -p 'test_check_hosted_verification_topology.py'
       # An ordering comparison is false for NaN, so a guard written as one fails open. This review
       # found that shape seven times, three of them in safety checks.
       - name: NaN-permeable ordering guards

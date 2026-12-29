@@ -1,9 +1,11 @@
 // @vitest-environment node
+import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_MACRO_OPTIONS,
   buildExportText,
   exportRefusal,
+  injectMacro,
   type ExportContext,
 } from '../../../web/src/data/exporters';
 import { MACRO_LIBRARY } from '../../../web/src/data/macros';
@@ -37,10 +39,12 @@ describe('Studio export refuses to mix absolute mode with relative extrusion (#4
     expect(exportRefusal(context({ macros: options({ header: false }) }))).toMatch(/#402/);
   });
 
-  it('exports with Relative E, and without any declaration', () => {
+  it('exports with Relative E, and refuses start macros that declare no mode', () => {
     expect(buildExportText(context({ macros: options({ relativeE: true }) }))).toContain('M83');
-    const bare = options({ header: false, primeLine: false });
-    expect(buildExportText(context({ macros: bare }))).not.toContain('M82');
+    for (const relativeE of [false, true]) {
+      const bare = options({ header: false, primeLine: false, relativeE });
+      expect(exportRefusal(context({ macros: bare }))).toMatch(/#402/);
+    }
   });
 
   it('leaves imported G-code that declares its own mode alone', () => {
@@ -51,7 +55,7 @@ describe('Studio export refuses to mix absolute mode with relative extrusion (#4
   it('refuses imported G-code that declares no mode, in either setting', () => {
     for (const relativeE of [false, true]) {
       const ctx = context({ imported: true, macros: options({ relativeE }) });
-      expect(exportRefusal(ctx)).toMatch(/neither M82 nor M83.*#402/s);
+      expect(exportRefusal(ctx)).toMatch(/before the first mode word.*#402/s);
     }
   });
 
@@ -71,42 +75,126 @@ describe('Studio export reads every word of a line (#402)', () => {
     },
   );
 
-  it.each(['G21 G90 ; M83', 'G90 (M83)', 'M117 use M83', 'G1 X1 ; E5'])('finds no mode in "%s"', (first) => {
-    expect(exportRefusal(loaded(first))).toMatch(/neither M82 nor M83/);
+  it.each(['G21 ; M83', '(M83)', 'M117 use M83', 'RESPOND MSG="M83"', 'G1 X1 ; E5'])('finds no mode in "%s"', (first) => {
+    expect(exportRefusal(loaded(first))).toMatch(/before the first mode word/);
   });
 
   it('sees an extruding move in lower case and without G', () => {
-    for (const move of ['g1x30e1', 'G90 G1 X30 E1', 'X30 E1']) {
-      expect(exportRefusal(context({ imported: true, gcodeLines: [move] }))).toMatch(/neither/);
+    for (const move of ['g1x30e1', 'G21 G1 X30 E1', 'X30 E1']) {
+      expect(exportRefusal(context({ imported: true, gcodeLines: [move] }))).toMatch(/before the first mode word/);
     }
   });
 });
 
-describe('Studio export refuses the purge line next to other E values (#402)', () => {
-  const macro = MACRO_LIBRARY.find((m) => m.id === 'adaptive_purge_line')!.generateGcode({}, 'marlin').split('\n');
-  const design = ['G1 F1000 X30 E0.748353'];
+type Firmware = 'marlin' | 'klipper';
 
-  for (const format of ['gcode', 'gcode-macros'] as const) {
-    for (const relativeE of [false, true]) {
-      it(`refuses it in a design: ${format}, relativeE ${relativeE}`, () => {
-        for (const gcodeLines of [[...macro, ...design], [...design, ...macro]]) {
-          const ctx = context({ format, gcodeLines, macros: options({ relativeE }) });
-          expect(exportRefusal(ctx)).toMatch(/purge line.*#402/s);
-          expect(() => buildExportText(ctx)).toThrow(/#402/);
-        }
-      });
+/**
+ * Filament pushed by each E move, as the firmware would read the text. Written apart from the code under
+ * test: M82/M83 set the mode, on Marlin so do G90/G91, and G92 E sets the position.
+ */
+function pushes(text: string, firmware: Firmware, relative = true): number[] {
+  let position = 0;
+  const out: number[] = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.split(';')[0].trim();
+    const command = line.split(/\s+/)[0];
+    const e = /(?:^|\s)E([-+]?[\d.]+)/.exec(line);
+    if (command === 'M82') relative = false;
+    else if (command === 'M83') relative = true;
+    else if (command === 'G90' && firmware === 'marlin') relative = false;
+    else if (command === 'G91' && firmware === 'marlin') relative = true;
+    else if (command === 'G92' && e) position = Number(e[1]);
+    else if (e && !command.startsWith('M')) {
+      const push = relative ? Number(e[1]) : Number(e[1]) - position;
+      position = relative ? position + push : Number(e[1]);
+      out.push(Number(push.toFixed(6)));
     }
   }
+  return out;
+}
 
-  it('refuses it in a loaded file that does not declare M82 before it', () => {
-    for (const gcodeLines of [[...macro, 'M82', 'G1 X1 E1'], ['M83', 'G1 X1 E1', ...macro]]) {
-      expect(exportRefusal(context({ format: 'gcode', imported: true, gcodeLines }))).toMatch(/#402/);
+/** What each macro is meant to push. */
+const OWN: Record<string, number[]> = {
+  adaptive_purge_line: [15, 1, 12, -0.8],
+  nozzle_prime_blob: [3],
+  chamber_heatsoak: [],
+  timelapse_park_shutter: [-0.8, 0.8],
+};
+const DESIGN = ['G1 F1000 X30 E0.748353', 'G1 Y30 E0.997804'];
+
+describe('No export changes what the design or a built-in macro pushes (#402)', () => {
+  it('knows every built-in macro', () => {
+    const enabled = MACRO_LIBRARY.filter((m) => !m.disabled).map((m) => m.id);
+    expect(enabled.sort()).toEqual(Object.keys(OWN).sort());
+  });
+
+  const exported: string[] = [];
+  const cases = Object.keys(OWN).flatMap((id) =>
+    (['start', 'end'] as const).flatMap((at) =>
+      (['marlin', 'klipper'] as const).flatMap((firmware) =>
+        (['marlin', 'klipper'] as const).map((target) => [id, at, firmware, target] as const),
+      ),
+    ),
+  );
+
+  it.each(cases)('%s at %s, %s machine, %s text', (id, at, firmware, target) => {
+    const macro = MACRO_LIBRARY.find((m) => m.id === id)!;
+    const gcodeLines = injectMacro(DESIGN, macro.generateGcode({}, target).split('\n'), macro.name, at);
+    const machine = { ...context().machine, firmware };
+    for (const [format, relativeE] of [['gcode', false], ['gcode-macros', false], ['gcode-macros', true]] as const) {
+      const ctx = context({ format, gcodeLines, machine, macros: options({ relativeE }) });
+      const refusal = exportRefusal(ctx);
+      if (refusal) {
+        expect(refusal).toMatch(/line \d+.*#402.*without macros/s);
+        continue;
+      }
+      exported.push(`${id} ${at} ${firmware} ${target} ${format}`);
+      const alone = pushes(buildExportText({ ...ctx, gcodeLines: DESIGN }), firmware);
+      // The export's own prime line comes before an injected start macro.
+      const primed = alone.length - DESIGN.length;
+      const expected =
+        at === 'start' ? [...alone.slice(0, primed), ...OWN[id], ...alone.slice(primed)] : [...alone, ...OWN[id]];
+      expect(pushes(buildExportText(ctx), firmware)).toEqual(expected);
     }
   });
 
-  it('keeps it in a loaded file that is in M82', () => {
-    const ctx = context({ format: 'gcode', imported: true, gcodeLines: ['M82', 'G1 X1 E1', ...macro] });
-    expect(exportRefusal(ctx)).toBeNull();
+  it('still exports the combinations that are right', () => {
+    expect(exported).toContain('nozzle_prime_blob end marlin marlin gcode-macros');
+    expect(exported).toContain('chamber_heatsoak start marlin marlin gcode-macros');
+    expect(exported).toContain('chamber_heatsoak end klipper marlin gcode-macros');
+  });
+
+  it('exports a design without macros as before', () => {
+    expect(exportRefusal(context({ format: 'gcode', gcodeLines: DESIGN }))).toBeNull();
+  });
+
+  it('names the macro and the line', () => {
+    const blob = MACRO_LIBRARY.find((m) => m.id === 'nozzle_prime_blob')!;
+    const gcodeLines = injectMacro(DESIGN, blob.generateGcode({}, 'marlin').split('\n'), blob.name, 'start');
+    const ctx = context({ gcodeLines, macros: options({ relativeE: true }) });
+    expect(exportRefusal(ctx)).toMatch(/Corner Nozzle Prime Blob.*line \d+ \(G1 F1000 X30 E0.748353\)/s);
+  });
+
+  it('refuses a macro that leaves a loaded file in another mode', () => {
+    const gcodeLines = injectMacro(['M83', 'G1 X1 E1'], ['G90'], 'Mine', 'end');
+    expect(exportRefusal(context({ format: 'gcode', imported: true, gcodeLines }))).toMatch(/Mine.*#402/s);
+    const absolute = injectMacro(['M82', 'G1 X1 E1'], ['G90'], 'Mine', 'end');
+    expect(exportRefusal(context({ format: 'gcode', imported: true, gcodeLines: absolute }))).toBeNull();
+  });
+});
+
+describe('Studio export of the Orca X1C corpus says what is wrong (#402)', () => {
+  const corpus = new URL('../../../conformance/slicer-corpus/', import.meta.url);
+  const files = readdirSync(corpus).filter((name) => name.includes('bambu-x1c'));
+
+  it.each(files)('%s', (name) => {
+    const gcodeLines = readFileSync(new URL(name, corpus), 'utf8').split('\n');
+    const refusal = exportRefusal(context({ imported: true, gcodeLines }));
+    if (refusal) {
+      expect(refusal).toMatch(/before the first mode word/);
+      expect(refusal).not.toMatch(/neither/);
+    }
+    expect(exportRefusal(context({ format: 'gcode', imported: true, gcodeLines }))).toBeNull();
   });
 });
 

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useStudioStore } from '../../store/useStudioStore';
+import { injectMacro } from '../../data/exporters';
 import { MACRO_LIBRARY, type MacroTarget, type MacroDef } from '../../data/macros';
 
 export const MacroStudio: React.FC = () => {
@@ -26,12 +27,7 @@ export const MacroStudio: React.FC = () => {
 
   const handleInjectMacro = (position: 'start' | 'end') => {
     const injectedLines = generatedGcode.split('\n');
-    let combined: string[];
-    if (position === 'start') {
-      combined = [...injectedLines, '', ...gcodeLines];
-    } else {
-      combined = [...gcodeLines, '', ...injectedLines];
-    }
+    const combined = injectMacro(gcodeLines, injectedLines, activeMacro.name, position);
     importCustomGcode(combined.join('\n'), `injected_${activeMacro.id}.gcode`, bodyCompiled);
   };
 

@@ -427,7 +427,7 @@ dry trace conformance/gcode/square.json</code></pre>
     <section id="sdk-typescript">
       <h2>TypeScript SDK <span class="spec-badge">@dry/sdk</span></h2>
       <p>The official TypeScript SDK for Node.js and modern browser WebAssembly execution.</p>
-      <p><code>@dry/sdk</code> is not published: build it from a checkout of the repository (needs Rust and <code>wasm-bindgen</code>).</p>
+      <p><code>@dry/sdk</code> is not published: build it from a checkout of the repository (needs Rust and the <code>wasm-bindgen</code> CLI, exactly version 0.2.123: <code>cargo install wasm-bindgen-cli --version 0.2.123</code>).</p>
       <pre><code>cd sdk/ts &amp;&amp; npm ci &amp;&amp; npm run build
 cd /path/to/your/project &amp;&amp; npm install /path/to/dry/sdk/ts</code></pre>
       <p>Key exports include <code>Design</code>, <code>MachineCatalog</code>, <code>computeSCurveProfile</code>, <code>importStepNc</code>, <code>TPMSGenerator</code>, and units helpers (<code>mm</code>, <code>inch</code>, <code>mm_s</code>).</p>
