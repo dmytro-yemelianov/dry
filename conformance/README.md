@@ -15,6 +15,8 @@ conformance/
   vectors/        Dry IR v0 vectors: JSON + DRY0/DRY1 + metrics + g-code + design       [NOT from the fork]
   slicer-corpus/  genuine OrcaSlicer output on real Bambu/Prusa profiles — descriptive
                   evidence, not an oracle; nothing here gates engine correctness          [not from the fork]
+  machine-model/  what each command does to the state of a printer, per firmware, and an
+                  interpreter for it; compared with the real Klipper                      [not from the fork]
   runner/         diffs Dry output vs each corpus; native + wasm matrix                 [P0.5]
   export.*        the one-time fork → corpora export script                             [P0.4]
 ```

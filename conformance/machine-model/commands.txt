@@ -1,0 +1,741 @@
+G0: klipper marlin rrf corpus profiles
+G1: klipper marlin rrf corpus profiles
+G2: klipper marlin rrf corpus profiles
+G3: klipper marlin rrf profiles
+G4: klipper marlin rrf corpus profiles
+G5: marlin profiles
+G6: marlin
+G9: profiles
+G10: klipper marlin rrf profiles
+G11: klipper marlin rrf
+G12: marlin profiles
+G17: klipper marlin rrf profiles
+G18: klipper marlin rrf
+G19: klipper marlin rrf
+G20: klipper marlin rrf
+G21: klipper marlin rrf corpus profiles
+G23: profiles
+G26: marlin profiles
+G27: marlin profiles
+G28: klipper marlin rrf corpus profiles
+G28.14: profiles
+G29: marlin rrf corpus profiles
+G29.1: corpus profiles
+G29.2: corpus profiles
+G29.20: profiles
+G29.4: profiles
+G29.7: profiles
+G29.99: profiles
+G30: marlin rrf profiles
+G31: marlin rrf profiles
+G32: marlin rrf profiles
+G33: marlin
+G34: marlin profiles
+G35: marlin
+G38: marlin rrf
+G39: profiles
+G39.1: profiles
+G39.3: profiles
+G39.4: profiles
+G42: marlin
+G53: marlin rrf
+G54: marlin rrf
+G55: marlin rrf
+G56: marlin rrf
+G57: marlin rrf
+G58: marlin rrf
+G59: marlin rrf
+G60: marlin rrf
+G61: marlin
+G64: profiles
+G68: rrf
+G69: rrf
+G76: marlin
+G80: marlin profiles
+G90: klipper marlin rrf corpus profiles
+G91: klipper marlin rrf corpus profiles
+G92: klipper marlin rrf corpus profiles
+G93: rrf profiles
+G94: rrf
+G130: profiles
+G150: profiles
+G150.1: profiles
+G150.2: profiles
+G150.3: profiles
+G151: profiles
+G161: profiles
+G162: profiles
+G180: profiles
+G380: corpus profiles
+G383: profiles
+G383.3: profiles
+G383.4: profiles
+G389: profiles
+G392: profiles
+G425: marlin
+G800: marlin
+G2814: profiles
+G3811: profiles
+G9111: profiles
+M0: marlin rrf profiles
+M1: marlin rrf
+M2: rrf
+M3: marlin rrf
+M4: marlin rrf
+M5: marlin rrf
+M6: profiles
+M7: marlin profiles
+M8: marlin
+M9: marlin
+M10: marlin
+M11: marlin
+M12: marlin
+M16: marlin
+M17: marlin rrf corpus profiles
+M18: klipper marlin rrf corpus profiles
+M20: klipper marlin rrf
+M21: klipper marlin rrf
+M22: marlin rrf
+M23: klipper marlin rrf
+M24: klipper marlin rrf
+M25: klipper marlin rrf profiles
+M26: klipper marlin rrf
+M27: klipper marlin rrf
+M28: marlin rrf
+M29: marlin rrf
+M30: marlin rrf
+M31: marlin
+M32: marlin rrf
+M33: marlin
+M34: marlin
+M36: rrf
+M37: rrf
+M38: rrf
+M39: rrf
+M42: marlin rrf profiles
+M43: marlin
+M48: marlin
+M53: profiles
+M58: profiles
+M59: profiles
+M60: profiles
+M61: profiles
+M62: profiles
+M63: profiles
+M65: profiles
+M70: profiles
+M72: profiles
+M73: klipper marlin rrf corpus profiles
+M73.2: corpus profiles
+M74: corpus profiles
+M75: marlin profiles
+M76: marlin
+M77: marlin profiles
+M78: marlin
+M80: marlin rrf profiles
+M81: marlin rrf profiles
+M82: klipper marlin rrf profiles
+M83: klipper marlin rrf corpus profiles
+M84: klipper marlin rrf corpus profiles
+M85: marlin rrf profiles
+M92: marlin rrf profiles
+M98: rrf profiles
+M99: rrf
+M100: marlin
+M101: rrf
+M102: marlin rrf
+M103: rrf profiles
+M104: klipper marlin rrf corpus profiles
+M105: klipper marlin rrf profiles
+M106: klipper marlin rrf corpus profiles
+M107: klipper marlin rrf corpus profiles
+M108: marlin rrf profiles
+M109: klipper marlin rrf corpus profiles
+M109.1: profiles
+M110: klipper marlin rrf
+M111: marlin rrf
+M112: klipper marlin rrf
+M113: marlin
+M114: klipper marlin rrf profiles
+M115: klipper marlin rrf corpus profiles
+M116: rrf
+M117: klipper marlin rrf profiles
+M118: klipper marlin rrf profiles
+M119: klipper marlin rrf
+M120: marlin rrf
+M121: marlin rrf
+M122: marlin rrf
+M123: marlin
+M125: marlin profiles
+M126: marlin profiles
+M127: marlin profiles
+M128: marlin
+M129: marlin
+M131: profiles
+M132: profiles
+M133: profiles
+M136: profiles
+M137: profiles
+M140: klipper marlin rrf corpus profiles
+M141: marlin rrf profiles
+M142: corpus profiles
+M143: marlin rrf
+M144: rrf
+M145: marlin profiles
+M149: marlin
+M150: marlin rrf profiles
+M154: marlin
+M155: marlin
+M163: marlin profiles
+M164: marlin profiles
+M165: marlin
+M166: marlin
+M190: klipper marlin rrf corpus profiles
+M191: marlin rrf profiles
+M192: marlin profiles
+M193: marlin
+M200: marlin rrf profiles
+M201: marlin rrf corpus profiles
+M201.2: corpus profiles
+M202: marlin profiles
+M203: marlin rrf corpus profiles
+M204: klipper marlin rrf corpus profiles
+M205: marlin rrf corpus profiles
+M206: marlin rrf profiles
+M207: marlin rrf
+M208: marlin rrf
+M209: marlin
+M211: marlin profiles
+M213: profiles
+M217: marlin profiles
+M218: marlin profiles
+M220: klipper marlin rrf corpus profiles
+M221: klipper marlin rrf corpus profiles
+M226: marlin rrf
+M240: marlin
+M250: marlin
+M255: marlin
+M256: marlin
+M260: marlin rrf
+M261: marlin rrf
+M280: marlin rrf profiles
+M281: marlin
+M282: marlin
+M290: marlin rrf corpus profiles
+M291: rrf
+M292: rrf
+M300: marlin rrf profiles
+M301: marlin rrf profiles
+M302: marlin rrf corpus profiles
+M303: marlin rrf
+M304: marlin rrf
+M305: marlin rrf
+M306: marlin
+M307: rrf
+M308: rrf
+M309: marlin rrf
+M320: profiles
+M350: marlin rrf
+M351: marlin
+M355: marlin profiles
+M360: marlin
+M361: marlin
+M362: marlin
+M363: marlin
+M364: marlin
+M374: rrf
+M375: rrf profiles
+M376: rrf
+M380: marlin
+M381: marlin
+M400: klipper marlin rrf corpus profiles
+M401: marlin rrf
+M402: marlin rrf
+M403: marlin
+M404: marlin rrf
+M405: klipper marlin
+M406: klipper marlin
+M407: klipper marlin rrf
+M408: rrf
+M409: rrf
+M410: marlin
+M412: marlin corpus profiles
+M413: marlin profiles
+M414: marlin
+M420: marlin profiles
+M421: marlin
+M422: marlin
+M423: marlin
+M425: marlin rrf profiles
+M428: marlin
+M430: marlin
+M450: rrf
+M451: rrf
+M452: rrf
+M453: rrf
+M470: rrf
+M471: rrf
+M472: rrf
+M481: profiles
+M486: marlin rrf
+M500: marlin rrf corpus profiles
+M501: marlin rrf profiles
+M502: marlin rrf
+M503: marlin rrf
+M504: marlin
+M505: rrf
+M510: marlin
+M511: marlin
+M512: marlin
+M524: marlin
+M540: marlin rrf
+M550: rrf
+M551: rrf
+M552: marlin rrf
+M553: marlin rrf
+M554: marlin rrf
+M555: rrf corpus profiles
+M556: rrf
+M557: rrf profiles
+M558: rrf
+M559: rrf
+M560: rrf
+M561: rrf profiles
+M562: rrf profiles
+M563: rrf
+M564: rrf
+M565: profiles
+M566: rrf
+M567: rrf
+M568: rrf
+M569: marlin rrf corpus profiles
+M570: rrf
+M571: rrf
+M572: rrf corpus profiles
+M574: rrf
+M575: marlin rrf
+M576: rrf
+M577: rrf
+M579: rrf
+M581: rrf profiles
+M582: rrf
+M584: rrf
+M585: rrf
+M586: rrf
+M587: rrf
+M588: rrf
+M589: rrf
+M591: rrf profiles
+M592: rrf
+M593: marlin rrf corpus profiles
+M594: rrf
+M595: rrf
+M596: rrf
+M597: rrf
+M598: rrf
+M599: rrf
+M600: marlin rrf profiles
+M601: rrf profiles
+M603: marlin
+M605: marlin profiles
+M606: rrf
+M620: corpus profiles
+M620.1: corpus profiles
+M620.10: profiles
+M620.11: profiles
+M620.13: profiles
+M620.15: profiles
+M620.17: profiles
+M620.22: profiles
+M620.3: profiles
+M620.6: profiles
+M621: corpus profiles
+M622: corpus profiles
+M622.1: corpus profiles
+M623: corpus profiles
+M624: corpus
+M625: corpus
+M628: profiles
+M629: profiles
+M630: profiles
+M651: profiles
+M652: profiles
+M665: marlin rrf
+M666: marlin rrf
+M667: rrf
+M669: rrf
+M670: rrf
+M671: rrf
+M672: marlin rrf
+M673: rrf
+M674: rrf
+M675: rrf
+M701: marlin rrf
+M702: marlin rrf
+M703: rrf
+M710: marlin profiles
+M729: profiles
+M749: profiles
+M750: rrf
+M751: rrf
+M752: rrf
+M753: rrf
+M754: rrf
+M755: rrf
+M756: rrf
+M800: marlin profiles
+M801: profiles
+M806: profiles
+M808: marlin
+M810: marlin
+M811: marlin
+M812: marlin
+M813: marlin
+M814: marlin
+M815: marlin
+M816: marlin
+M817: marlin
+M818: marlin
+M819: marlin
+M851: marlin rrf
+M852: marlin
+M860: marlin
+M861: marlin
+M862: marlin
+M862.1: corpus profiles
+M862.3: corpus profiles
+M862.5: corpus profiles
+M862.6: corpus profiles
+M863: marlin
+M864: marlin
+M865: marlin
+M866: marlin
+M867: marlin
+M868: marlin
+M869: marlin
+M871: marlin
+M876: marlin
+M900: marlin corpus profiles
+M901: profiles
+M904: profiles
+M905: rrf
+M906: marlin rrf
+M907: marlin profiles
+M908: marlin
+M909: marlin
+M910: marlin
+M911: marlin rrf profiles
+M912: marlin rrf
+M913: marlin rrf
+M914: marlin
+M915: rrf
+M916: rrf
+M917: rrf
+M918: rrf
+M919: marlin
+M928: marlin
+M929: rrf
+M950: rrf profiles
+M951: marlin rrf
+M952: rrf
+M953: rrf
+M954: rrf
+M955: rrf
+M956: rrf
+M957: rrf
+M960: corpus profiles
+M963: corpus profiles
+M964: corpus profiles
+M969: corpus profiles
+M970: profiles
+M970.2: profiles
+M970.3: corpus profiles
+M971: corpus profiles
+M972: corpus profiles
+M973: corpus profiles
+M974: corpus profiles
+M975: corpus profiles
+M976: corpus profiles
+M977: corpus profiles
+M980.3: corpus profiles
+M981: corpus
+M982.2: profiles
+M983: profiles
+M983.1: profiles
+M983.3: profiles
+M983.4: profiles
+M984: profiles
+M985.1: profiles
+M991: corpus profiles
+M993: marlin profiles
+M994: marlin
+M995: marlin
+M997: marlin rrf
+M998: rrf
+M999: marlin rrf
+M1000: marlin
+M1001: marlin profiles
+M1002: marlin corpus profiles
+M1004: marlin corpus profiles
+M1006: corpus profiles
+M1007: profiles
+M1009: profiles
+M1010: profiles
+M1010.1: profiles
+M1012.1: profiles
+M1012.5: profiles
+M1015.3: profiles
+M1015.4: profiles
+M1026: profiles
+M1028: profiles
+M1030: profiles
+M2000: profiles
+M2012: profiles
+M3426: marlin
+M4899: profiles
+M5001: profiles
+M6211: profiles
+M7219: marlin
+M8200: profiles
+M9711: profiles
+M9833: profiles
+M9833.2: profiles
+M9998: profiles
+M10710: profiles
+ABORT: klipper
+ACCELEROMETER_DEBUG_READ: klipper
+ACCELEROMETER_DEBUG_WRITE: klipper
+ACCELEROMETER_MEASURE: klipper
+ACCELEROMETER_QUERY: klipper
+ACCEPT: klipper
+ACTIVATE_EXTRUDER: klipper
+ADJUSTED: klipper
+ANGLE_CALIBRATE: klipper
+ANGLE_CHIP_CALIBRATE: klipper
+ANGLE_DEBUG_READ: klipper
+ANGLE_DEBUG_WRITE: klipper
+AXIS_TWIST_COMPENSATION_CALIBRATE: klipper
+BED_MESH_CALIBRATE: klipper profiles
+BED_MESH_CLEAR: klipper profiles
+BED_MESH_MAP: klipper
+BED_MESH_OFFSET: klipper
+BED_MESH_OUTPUT: klipper
+BED_MESH_PROFILE: klipper profiles
+BED_SCREWS_ADJUST: klipper
+BED_TILT_CALIBRATE: klipper
+BLTOUCH_DEBUG: klipper
+BLTOUCH_STORE: klipper
+BOX_PRINT_START: profiles
+BUFFER_MONITORING: profiles
+CALC_MEASURED_SKEW: klipper
+CALIBRATE: klipper
+CANCEL_POWEROFF: profiles
+CANCEL_PRINT: klipper
+CHANGE_FILAMENT: profiles
+CLEAN_N: profiles
+CLEAN_NOZZLE_POSITION: profiles
+CLEAR_FLUSH: profiles
+CLEAR_OOZE: profiles
+CLEAR_PAUSE: klipper profiles
+CUT_FILAMENT: profiles
+DEFECT_DETECTION_DETECT: profiles
+DEFECT_DETECTION_DETECT_BED: profiles
+DEFECT_DETECTION_START: profiles
+DELTA_ANALYZE: klipper
+DELTA_CALIBRATE: klipper
+DETECT_BED_PLATE: profiles
+DISABLE_ALL_SENSOR: profiles
+DISABLE_BOX_HEATER: profiles
+DISABLE_FILAMENT_WIDTH_LOG: klipper
+DISABLE_FILAMENT_WIDTH_SENSOR: klipper
+DRAW_LINE_ONLY: profiles
+DSLR_SNAPSHOT: profiles
+DUMP_TMC: klipper
+ECHO: klipper
+EDDY_CALIBRATE: klipper
+ENABLE_ALL_SENSOR: profiles
+ENABLE_FILAMENT_WIDTH_LOG: klipper
+ENABLE_FILAMENT_WIDTH_SENSOR: klipper
+ENDSTOP_PHASE_CALIBRATE: klipper
+END_PRINT: profiles
+EXCLUDE_OBJECT: klipper
+EXCLUDE_OBJECT_DEFINE: klipper
+EXCLUDE_OBJECT_END: klipper
+EXCLUDE_OBJECT_START: klipper
+EXHAUSTFAN_OFF: profiles
+EXHAUSTFAN_ON: profiles
+EXTRUSION_AND_FLUSH: profiles
+FILAMENT_CHANGE: profiles
+FINELY_CLEAN_NOZZLE_STAGE_1: profiles
+FINELY_CLEAN_NOZZLE_STAGE_2: profiles
+FIRMWARE_RESTART: klipper
+FORCE_MOVE: klipper
+GET_CURRENT_SKEW: klipper
+GET_POSITION: klipper
+GET_RETRACTION: klipper
+HELP: klipper
+IDEX_COPY: profiles
+IDEX_MIRROR: profiles
+INIT_SYNC_BUFFER_STATE: profiles
+INIT_TMC: klipper
+INTRO_LINE: profiles
+LDC_CALIBRATE: klipper
+LDC_CALIBRATE_DRIVE_CURRENT: klipper
+LOAD_CELL_CALIBRATE: klipper
+LOAD_CELL_DIAGNOSTIC: klipper
+LOAD_CELL_READ: klipper
+LOAD_CELL_TARE: klipper
+LOAD_CELL_TEST_TAP: klipper
+LOG_Z: profiles
+MANUAL_PROBE: klipper
+MANUAL_STEPPER: klipper
+MAX_FAN: profiles
+MEASURE_AXES_NOISE: klipper
+MMU_END: profiles
+MMU_START_CHECK: profiles
+MMU_START_LOAD_INITIAL_TOOL: profiles
+MMU_START_SETUP: profiles
+MOVE_TO_DISCARD_FILAMENT_POSITION: profiles
+MOVE_TO_TRASH: profiles
+MOVE_TO_XY_IDLE_POSITION_EXTRUDER: profiles
+MOVE_Z: profiles
+NEXT: klipper
+NOZZLE_WIPE: profiles
+O1: klipper
+O21: klipper
+O22: klipper
+O23: klipper
+O24: klipper
+O25: klipper
+O26: klipper
+O27: klipper
+O28: klipper
+O29: klipper
+O30: klipper
+O31: klipper
+O32: klipper
+O9: klipper
+PALETTE_CLEAR: klipper
+PALETTE_CONNECT: klipper
+PALETTE_CUT: klipper
+PALETTE_DISCONNECT: klipper
+PALETTE_SMART_LOAD: klipper
+PAUSE: klipper
+PID_CALIBRATE: klipper
+POWER_OFF: profiles
+PRINT_END: profiles
+PRINT_START: profiles
+PRINT_START_LHS: profiles
+PROBE: klipper
+PROBE_ACCURACY: klipper
+PROBE_CALIBRATE: klipper
+PROBE_EDDY_CURRENT_CALIBRATE: klipper
+PROBE_EDDY_CURRENT_TAP_CALIBRATE: klipper
+QUAD_GANTRY_LEVEL: klipper profiles
+QUERY_ADC: klipper
+QUERY_BUTTON: klipper
+QUERY_ENDSTOPS: klipper
+QUERY_FILAMENT_SENSOR: klipper
+QUERY_FILAMENT_WIDTH: klipper
+QUERY_PROBE: klipper
+QUERY_RAW_FILAMENT_WIDTH: klipper
+RESET_FILAMENT_WIDTH_SENSOR: klipper
+RESET_SMART_EFFECTOR: klipper
+RESPOND: klipper
+RESTART: klipper
+RESTORE_DUAL_CARRIAGE_STATE: klipper
+RESTORE_GCODE_STATE: klipper
+RESUME: klipper
+ROUGHLY_CLEAN_NOZZLE: profiles
+ROUGHLY_CLEAN_NOZZLE_WITH_DISCARD: profiles
+RSCS_OFF: profiles
+SAVE_CONFIG: klipper
+SAVE_DUAL_CARRIAGE_STATE: klipper
+SAVE_GCODE_STATE: klipper
+SAVE_LAST_FILE: profiles
+SAVE_VARIABLE: klipper profiles
+SCREWS_TILT_CALCULATE: klipper
+SDCARD_LOOP_BEGIN: klipper
+SDCARD_LOOP_DESIST: klipper
+SDCARD_LOOP_END: klipper
+SDCARD_PRINT_FILE: klipper
+SDCARD_RESET_FILE: klipper
+SET_DIGIPOT: klipper
+SET_DISPLAY_GROUP: klipper
+SET_DISPLAY_TEXT: klipper
+SET_DUAL_CARRIAGE: klipper
+SET_EXTRUDER_ROTATION_DISTANCE: klipper
+SET_E_ROTATION_DISTANCE: klipper
+SET_FAN_SPEED: klipper profiles
+SET_FILAMENT_SENSOR: klipper
+SET_GCODE_OFFSET: klipper profiles
+SET_GCODE_VARIABLE: klipper profiles
+SET_HEATER_TEMPERATURE: klipper profiles
+SET_IDLE_TIMEOUT: klipper
+SET_INPUT_SHAPER: klipper
+SET_KINEMATIC_POSITION: klipper profiles
+SET_LED: klipper
+SET_LED_TEMPLATE: klipper
+SET_PIN: klipper
+SET_PRESSURE_ADVANCE: klipper profiles
+SET_PRINT_AUTO_BED_LEVELING: profiles
+SET_PRINT_MAIN_STATUS: profiles
+SET_PRINT_STATS_INFO: klipper profiles
+SET_PRINT_SUB_STATUS: profiles
+SET_RETRACTION: klipper
+SET_SERVO: klipper profiles
+SET_SKEW: klipper
+SET_SMART_EFFECTOR: klipper
+SET_STEPPER_CARRIAGES: klipper
+SET_STEPPER_ENABLE: klipper
+SET_TEMPERATURE_FAN_TARGET: klipper
+SET_TIME_LAPSE_CAMERA: profiles
+SET_TMC_CURRENT: klipper profiles
+SET_TMC_FIELD: klipper
+SET_VELOCITY_LIMIT: klipper profiles
+SET_Z_THERMAL_ADJUST: klipper
+SHAPER_CALIBRATE: klipper
+SKEW_PROFILE: klipper
+SM_PRINT_AUTO_FEED: profiles
+SM_PRINT_CHECK_SWITCH_EXTRUDER: profiles
+SM_PRINT_EXTRUDER_PREHEAT: profiles
+SM_PRINT_FLOW_CALIBRATE: profiles
+SPEED_TOOLCHANGE: profiles
+START_GCODE: profiles
+START_PRIME_LINES: profiles
+START_PRINT: profiles
+START_PRINT_COOL_PURGE: profiles
+START_PRINT_FINAL_HEAT: profiles
+START_PRINT_PREPARE: profiles
+START_PRINT_SECONDARY: profiles
+START_PURGE_WIPE: profiles
+STATUS: klipper
+STEPPER_BUZZ: klipper
+SYNC_EXTRUDER_MOTION: klipper
+T: marlin rrf corpus profiles
+TAP_CALIBRATE: klipper
+TARE: klipper
+TEMPERATURE_PROBE_ABORT: klipper
+TEMPERATURE_PROBE_CALIBRATE: klipper
+TEMPERATURE_PROBE_COMPLETE: klipper
+TEMPERATURE_PROBE_ENABLE: klipper
+TEMPERATURE_PROBE_NEXT: klipper
+TEMPERATURE_WAIT: klipper
+TESTZ: klipper
+TEST_RESONANCES: klipper
+TIMELAPSE_RENDER: profiles
+TIMELAPSE_START: profiles
+TIMELAPSE_STOP: profiles
+TIMELAPSE_TAKE_FRAME: profiles
+TOOL_CHANGE_END: profiles
+TOOL_CHANGE_START: profiles
+TUNING_TOWER: klipper
+TURN_OFF_HEATERS: klipper profiles
+UNLOAD_FILAMENT: profiles
+UNLOAD_T: profiles
+UPDATE_DELAYED_GCODE: klipper
+Z_ENDSTOP_CALIBRATE: klipper
+Z_OFFSET_APPLY_DELTA_ENDSTOPS: klipper
+Z_OFFSET_APPLY_ENDSTOP: klipper
+Z_OFFSET_APPLY_PROBE: klipper
+Z_TILT_ADJUST: klipper profiles
