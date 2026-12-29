@@ -1,0 +1,222 @@
+"""tools/metrics.py must compute the same figures from the same files, and refuse records that disagree."""
+
+import copy
+import importlib.util
+import io
+import tempfile
+import unittest
+from contextlib import redirect_stderr
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location("metrics", ROOT / "tools/metrics.py")
+metrics = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(metrics)
+
+FINDINGS = """| ID | Kind | What | Where | Evidence | State |
+|---|---|---|---|---|---|
+| F1 | defect | a \\| b | `x` | reproduced | open |
+| F2 | defect | c | `x` | read in code | open |
+| F3 | gap | d | `x` | reproduced | open, #9 |
+| F4 | defect | e | `x` | reproduced | fixed, #11; see F1 |
+| F5 | defect | f | `x` | reproduced | frozen, #9 |
+"""
+BOARD = "| Card | What | State |\n|---|---|---|\n| #10 | one | done, #11 |\n| #12 | two | next |\n"
+
+
+def run(workflow, mins, conclusion="success"):
+    return {"workflow": workflow, "commit": "a" * 12, "conclusion": conclusion, "seconds": mins * 60}
+
+
+def data():
+    return {
+        "findings": metrics.findings(FINDINGS), "board": metrics.board(BOARD), "status_lines": 30, "unread": [],
+        "corpus": [{"slicer": "OrcaSlicer 2.4", "printer_profile": "A"}, {"slicer": "OrcaSlicer 2.5", "printer_profile": "B"}],
+        "cards": [{"issue": 10, "pr": 11, "review_rounds": 2, "escaped": []}],
+        "github": {"collected_at": "2026-12-29T10:00Z", "required_checks": ["core"],
+                   "main_ci": {"commit": "a", "jobs": {"core": "success", "klipper (x)": "success", "z": "skipped"}},
+                   "pull_requests": {"11": {"opened": "2026-12-29T01:00:00Z", "merged": "2026-12-29T01:25:00Z",
+                                            "first_commit": "2026-12-29T00:45:00Z", "added": 10, "removed": 5,
+                                            "runs": [run("CI", 5), run("image", 22)]}}}}
+
+
+def figure(d, name):
+    return next(f[2:] for f in metrics.figures(d) if f[1].startswith(name))
+
+
+class Figures(unittest.TestCase):
+    def test_only_open_reproduced_defects_count(self):
+        self.assertEqual(figure(data(), "Known, reproduced"), ("1 (F1)", "0", False))
+        self.assertEqual(figure(data(), "Other open")[0], "2")
+        self.assertEqual(figure(data(), "Fixed")[0], "1")
+
+    def test_versions_of_one_slicer_are_one_slicer(self):
+        self.assertEqual(figure(data(), "Slicers they")[0], "1 (OrcaSlicer)")
+
+    def test_times_and_the_slowest_workflow(self):
+        self.assertEqual(figure(data(), "Pull request open"), ("25 min", "10 min", False))
+        self.assertEqual(figure(data(), "First commit")[0], "40 min")
+        self.assertEqual(figure(data(), "Slowest")[0], "image, 22 min")
+
+    def test_a_job_that_does_not_block_is_named_and_a_skipped_one_is_not(self):
+        self.assertEqual(figure(data(), "Jobs of ci.yml"), ("1: klipper (x)", "0", False))
+
+    def test_klipper_failing_or_absent_is_a_miss(self):
+        d = data()
+        d["github"]["main_ci"]["jobs"]["klipper (x)"] = "failure"
+        self.assertEqual(figure(d, "Klipper")[2], False)
+        del d["github"]["main_ci"]["jobs"]["klipper (x)"]
+        self.assertEqual(figure(d, "Klipper")[0], "not run")
+        self.assertEqual(figure(d, "Klipper")[2], False)
+
+    def test_a_failed_run_is_seen(self):
+        d = data()
+        d["github"]["pull_requests"]["11"]["runs"].append(run("CI", 4, "failure"))
+        self.assertEqual(figure(d, "Pull requests with no failed")[0], "0 of 1")
+
+    def test_a_run_cancelled_by_a_newer_push_is_not_a_failure(self):
+        d = data()
+        d["github"]["pull_requests"]["11"]["runs"].append(run("CI", 1, "cancelled"))
+        self.assertEqual(figure(d, "Pull requests with no failed")[0], "1 of 1")
+
+    def test_the_rounds_written_at_the_merge_win(self):
+        d = data()
+        d["github"]["pull_requests"]["11"]["review_rounds"] = 1
+        self.assertEqual(figure(d, "Cards accepted in the first")[0], "1 of 1")
+
+    def test_what_counts_as_reproduced(self):
+        for text, want in (("reproduced", True), ("Reproduced", True), ("speed reproduced", True),
+                           ("tried, not reproduced", False), ("read in code", False)):
+            self.assertEqual(metrics.is_reproduced({"evidence": text}), want, text)
+
+    def test_a_merge_not_collected_yet_is_named_and_gives_no_time(self):
+        d = data()
+        d["github"]["pull_requests"] = {}
+        self.assertEqual(figure(d, "Cards not in")[0], "#11")
+        self.assertIsNone(figure(d, "Pull request open")[2])
+
+    def test_same_input_same_page_whatever_the_order_of_keys(self):
+        a, b = data(), copy.deepcopy(data())
+        jobs = b["github"]["main_ci"]["jobs"]
+        b["github"]["main_ci"]["jobs"] = dict(reversed(list(jobs.items())))
+        self.assertEqual(metrics.render(a), metrics.render(b))
+
+
+def job(end, conclusion="success", attempt=1):
+    return {"run_attempt": attempt, "completed_at": end and f"2026-12-29T01:{end}Z", "conclusion": conclusion}
+
+
+class FirstAttempt(unittest.TestCase):
+    RUN = {"name": "CI", "head_sha": "b" * 40, "conclusion": "success", "created_at": "2026-12-29T01:00:00Z", "status": "completed",
+           "updated_at": "2027-06-01T00:00:00Z"}
+
+    def test_a_rerun_does_not_hide_the_failure_or_add_time(self):
+        got = metrics.first_attempt(self.RUN, [job("05:00", "failure"), job("04:00"), job("50:00", attempt=2)])
+        self.assertEqual((got["conclusion"], got["seconds"]), ("failure", 300))
+
+    def test_a_workflow_that_could_not_start_failed(self):
+        self.assertEqual(metrics.first_attempt(self.RUN | {"conclusion": "startup_failure"}, [])["conclusion"], "failure")
+
+    def test_skipped_and_cancelled(self):
+        self.assertEqual(metrics.first_attempt(self.RUN, [job("05:00"), job("09:00", "skipped")])["seconds"], 300)
+        self.assertEqual(metrics.first_attempt(self.RUN, [job("05:00"), job("02:00", "cancelled")])["conclusion"], "cancelled")
+
+
+class Collect(unittest.TestCase):
+    def test_a_known_pull_request_is_kept_and_a_new_one_is_read(self):
+        def gh(*args):
+            url = args[1]
+            if args[0] == "pr":
+                if args[2] == "14":
+                    return {"mergedAt": "x", "headRefName": "busy", "body": ""}
+                if args[2] == "13":
+                    raise RuntimeError("gh pr view 13: Could not resolve to a PullRequest with the number of 13.")
+                self.assertEqual(args[2], "12")   # 11 is not fetched again
+                return {"createdAt": "2026-12-29T01:00:00Z", "mergedAt": "2026-12-29T01:09:00Z", "additions": 1, "deletions": 2,
+                        "commits": [{"authoredDate": "2026-12-29T00:50:00Z"}, {"authoredDate": "2026-12-29T00:30:00Z"}],
+                        "headRefName": "x", "body": "text\n\nReview-rounds: 2\n"}
+            if url.endswith("/rulesets"):
+                return [{"id": 1, "enforcement": "active"}, {"id": 2, "enforcement": "disabled"}]
+            if url.endswith("/rulesets/1"):
+                return {"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "core"}]}}]}
+            if "/jobs" in url:
+                return {"jobs": [job("05:00") | {"name": "core"}]}
+            return {"workflow_runs": [FirstAttempt.RUN | {"id": 7} | ({"status": "in_progress"} if "busy" in url else {})]}
+        real, metrics.gh = metrics.gh, gh
+        try:
+            got = metrics.collect([{"pr": n} for n in (14, 13, 12, 11)], {"11": {"kept": True}})
+        finally:
+            metrics.gh = real
+        self.assertEqual(list(got["pull_requests"]), ["11", "12"])
+        self.assertEqual(got["pull_requests"]["11"], {"kept": True})
+        new = got["pull_requests"]["12"]
+        self.assertEqual((new["first_commit"], new["review_rounds"], len(new["runs"])), ("2026-12-29T00:30:00Z", 2, 1))
+        self.assertEqual(got["required_checks"], ["core"])
+
+
+class Problems(unittest.TestCase):
+    def one(self, change, text):
+        d = data()
+        self.assertEqual(metrics.problems(d), [])
+        change(d)
+        found = metrics.problems(d)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn(text, found[0])
+
+    def test_a_missed_target_is_not_a_problem(self):
+        self.assertEqual(metrics.problems(data()), [])
+
+    def test_records_that_disagree_are_refused(self):
+        self.one(lambda d: d["cards"].clear(), "has no entry")
+        self.one(lambda d: d["cards"][0].update(review_rounds=0), "review_rounds")
+        self.one(lambda d: d["cards"][0].update(review_rounds=True), "review_rounds")
+        self.one(lambda d: d["cards"][0].update(escaped=["F99"]), "F99")
+        self.one(lambda d: d["cards"].append(dict(d["cards"][0])), "twice")
+        self.one(lambda d: d["findings"].append(dict(d["findings"][0])), "F1 is used twice")
+        self.one(lambda d: d["findings"][3].update(note="fixed"), "without a pull request")
+        self.one(lambda d: d["findings"][0].update(state="opne"), "unknown state")
+        self.one(lambda d: d["board"][0].update(pr=None), "done without a pull request")
+        self.one(lambda d: d["board"][1].update(state="soon"), "unknown state")
+        self.one(lambda d: d["board"].extend([{"issue": i, "state": "running", "pr": None} for i in (1,)]), "more than one")
+        self.one(lambda d: d["board"].append(dict(d["board"][0])), "on the board twice")
+        self.one(lambda d: d["findings"][0].update(kind="Defect"), "unknown kind")
+        self.one(lambda d: d["cards"].extend({"issue": i, "pr": i} for i in (20, 21)), "lacks #20, #21")
+        self.one(lambda d: d["cards"][0].pop("review_rounds"), "without its review rounds")
+
+    def test_one_card_may_be_missing_from_the_github_data(self):
+        d = data()
+        d["cards"].append({"issue": 20, "pr": 20})
+        self.assertEqual(metrics.problems(d), [])
+
+    def test_the_status_page_stays_short(self):
+        self.one(lambda d: d.update(status_lines=61), "61 lines")
+
+
+class Rows(unittest.TestCase):
+    def test_a_row_that_would_be_skipped_is_named(self):
+        self.assertEqual(metrics.unread(FINDINGS, r"F\d+"), [])
+        for row in ("| **F9** | defect | a | b | reproduced | open |", "| [F9](x) | defect | a | b | reproduced | open |",
+                    "F9 | defect | a | b | reproduced | open |", "| F9 | defect | open |", "| F9 | defect | a | b | c | d | open |"):
+            self.assertEqual(metrics.unread(FINDINGS + row + "\n", r"F\d+"), [row[:60]])
+
+
+class Page(unittest.TestCase):
+    def test_check_refuses_an_edited_page_and_write_restores_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real, metrics.ROOT = metrics.ROOT, Path(tmp)
+            load, metrics.load = metrics.load, data
+            try:
+                (Path(tmp) / "docs").mkdir()
+                with redirect_stderr(io.StringIO()):
+                    self.assertEqual(metrics.main(["check"]), 1)
+                    self.assertEqual(metrics.main(["write"]), 0)
+                    self.assertEqual(metrics.main(["check"]), 0)
+                    page = Path(tmp) / metrics.PAGE
+                    page.write_text(page.read_text(encoding="utf-8").replace("1 (F1)", "0"), encoding="utf-8")
+                    self.assertEqual(metrics.main(["check"]), 1)
+            finally:
+                metrics.ROOT, metrics.load = real, load
+
+
+if __name__ == "__main__":
+    unittest.main()

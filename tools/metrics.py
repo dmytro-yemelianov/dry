@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""Quality and pace of the work, computed the same way every time.
+
+  tools/metrics.py report    print the figures
+  tools/metrics.py write     regenerate docs/metrics.md
+  tools/metrics.py check     fail when the page, the records or the board do not agree (runs in CI)
+  tools/metrics.py collect   refresh docs/metrics/github.json from GitHub (needs gh; the only network step)
+
+Every figure comes from files in the repository: docs/findings.md, docs/status.md, the slicer corpus
+manifest, docs/metrics/records.json (one entry a card) and docs/metrics/github.json. `collect` adds merged
+pull requests and never changes one it already has, so an old figure cannot move.
+Same files, same output. A missed target is shown and never fails `check`: writing down a defect must
+stay free. Exit: 0 ok, 1 a check failed, 2 usage or environment error.
+"""
+import json
+import re
+import statistics
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+FINDINGS, STATUS, PAGE = "docs/findings.md", "docs/status.md", "docs/metrics.md"
+RECORDS, GITHUB = "docs/metrics/records.json", "docs/metrics/github.json"
+CORPUS = "conformance/slicer-corpus/MANIFEST.json"
+STATES = ("open", "deferred", "frozen", "disabled", "fixed")
+KINDS = ("defect", "gap", "test", "unknown")
+CARD_STATES = ("done", "next", "running", "waits", "blocked")
+
+
+COLUMNS = {r"F\d+": 6, r"#\d+": 3}   # of a findings row and of a board row
+
+
+def table(text, first):
+    """Rows of a markdown table whose first cell matches `first`. A `\\|` is part of a cell."""
+    return [cells for _, cells in split(text) if is_row(cells, first)]
+
+
+def is_row(cells, first):
+    return len(cells) == COLUMNS[first] and re.fullmatch(first, cells[0]) is not None
+
+
+def split(text):
+    return [(line, [c.strip() for c in re.split(r"(?<!\\)\|", line)[1:-1]]) for line in text.splitlines()]
+
+
+def unread(text, first):
+    """Table lines that are neither a header, a separator nor a row `table` reads."""
+    lines, out = split(text), []
+    for i, (line, cells) in enumerate(lines):
+        if line.count("|") < 2 or is_row(cells, first) or not line.strip(" |:-"):
+            continue
+        if i + 1 < len(lines) and "|" in lines[i + 1][0] and not lines[i + 1][0].strip(" |:-"):
+            continue
+        out.append(line[:60])
+    return out
+
+
+def findings(text):
+    return [{"id": r[0], "kind": r[1], "evidence": r[-2], "state": re.split(r"[ ,;]", r[-1])[0], "note": r[-1]}
+            for r in table(text, r"F\d+")]
+
+
+def board(text):
+    """-> [{issue, state, pr}]"""
+    out = []
+    for r in table(text, r"#\d+"):
+        pr = re.search(r"#(\d+)", r[-1])
+        out.append({"issue": int(r[0][1:]), "state": re.split(r"[ ,;]", r[-1])[0], "pr": int(pr[1]) if pr else None})
+    return out
+
+
+def load(root=ROOT):
+    def read(name):
+        return (Path(root) / name).read_text(encoding="utf-8")
+
+    log, status = read(FINDINGS), read(STATUS)
+    return {"findings": findings(log), "board": board(status), "status_lines": len(status.splitlines()),
+            "unread": [f"{FINDINGS}: {x}" for x in unread(log, r"F\d+")] + [f"{STATUS}: {x}" for x in unread(status, r"#\d+")],
+            "corpus": json.loads(read(CORPUS))["files"], "cards": json.loads(read(RECORDS))["cards"],
+            "github": json.loads(read(GITHUB))}
+
+
+def rounds(card, github):
+    """Review rounds: from the pull request, where card.py merge writes them, else from the record."""
+    return github["pull_requests"].get(str(card["pr"]), {}).get("review_rounds") or card.get("review_rounds")
+
+
+def is_reproduced(finding):
+    text = finding["evidence"].lower()
+    return re.search(r"\breproduced\b", text) is not None and "not reproduced" not in text
+
+
+def problems(d):
+    """What makes the figures untrustworthy. A bad figure is not a problem; a missing one is."""
+    out = [f"a table row is not understood: {x}" for x in d["unread"]]
+    ids = [f["id"] for f in d["findings"]]
+    out += [f"{i} is used twice in {FINDINGS}" for i in sorted({i for i in ids if ids.count(i) > 1})]
+    for f in d["findings"]:
+        if f["state"] not in STATES:
+            out.append(f"{f['id']}: unknown state '{f['note']}'")
+        if f["kind"] not in KINDS:
+            out.append(f"{f['id']}: unknown kind '{f['kind']}'")
+        if f["state"] == "fixed" and not re.search(r"#\d+", f["note"]):
+            out.append(f"{f['id']} is fixed without a pull request number")
+    if d["status_lines"] > 60:
+        out.append(f"{STATUS} has {d['status_lines']} lines, at most 60")
+    for c in d["board"]:
+        if c["state"] not in CARD_STATES:
+            out.append(f"card #{c['issue']}: unknown state '{c['state']}'")
+        if c["state"] == "done" and not c["pr"]:
+            out.append(f"card #{c['issue']} is done without a pull request number")
+    if sum(c["state"] in ("next", "running") for c in d["board"]) > 1:
+        out.append("more than one card is next or running")
+    issues = [c["issue"] for c in d["board"]]
+    out += [f"card #{i} is on the board twice" for i in sorted({i for i in issues if issues.count(i) > 1})]
+    recorded = [(c["issue"], c["pr"]) for c in d["cards"]]
+    out += [f"card #{i} is recorded twice for #{p}" for i, p in sorted(set(recorded)) if recorded.count((i, p)) > 1]
+    for c in d["board"]:
+        if c["state"] == "done" and c["pr"] and (c["issue"], c["pr"]) not in recorded:
+            out.append(f"card #{c['issue']} (#{c['pr']}) is done but has no entry in {RECORDS}")
+    for c in d["cards"]:
+        merged = str(c["pr"]) in d["github"]["pull_requests"]
+        said = c.get("review_rounds")
+        if not (said is None or (type(said) is int and said >= 1)):
+            out.append(f"card #{c['issue']}: review_rounds must be 1 or more, or null when not known")
+        if merged and rounds(c, d["github"]) is None and "review_rounds" not in c:
+            out.append(f"card #{c['issue']}: #{c['pr']} was merged without its review rounds; add review_rounds to its record")
+        for f in c.get("escaped", []):
+            if f not in ids:
+                out.append(f"card #{c['issue']}: escaped defect {f} is not in {FINDINGS}")
+    late = [f"#{c['pr']}" for c in d["cards"] if str(c["pr"]) not in d["github"]["pull_requests"]]
+    if len(late) > 1:   # one is the card of this very pull request
+        out.append(f"{GITHUB} lacks {', '.join(late)}: run tools/metrics.py collect")
+    return out
+
+
+def minutes(a, b):
+    t = [datetime.fromisoformat(x.replace("Z", "+00:00")) for x in (a, b)]
+    return (t[1] - t[0]).total_seconds() / 60
+
+
+def median(values):
+    return round(statistics.median(values)) if values else None
+
+
+def figures(d):
+    """-> [(group, name, value, target, met)]; met is None when there is no target or no data."""
+    gh, prs = d["github"], d["github"]["pull_requests"]
+    cards = [c for c in d["cards"] if str(c["pr"]) in prs]
+    merged = [prs[str(c["pr"])] for c in cards]
+    out = []
+
+    def add(group, name, value, target="", met=None):
+        out.append((group, name, value, target, met))
+
+    bad = [f["id"] for f in d["findings"]
+           if f["kind"] == "defect" and f["state"] == "open" and is_reproduced(f)]
+    add("Quality", "Known, reproduced, still open defects", f"{len(bad)}" + (f" ({', '.join(bad)})" if bad else ""),
+        "0", not bad)
+    unproved = [f["id"] for f in d["findings"] if f["state"] == "open" and f["id"] not in bad]
+    add("Quality", "Other open findings (gaps, tests, not reproduced)", str(len(unproved)))
+    add("Quality", "Fixed findings", str(sum(f["state"] == "fixed" for f in d["findings"])))
+    files = d["corpus"]
+    slicers = sorted({f["slicer"].split()[0] for f in files})
+    printers = sorted({f["printer_profile"] for f in files})
+    add("Quality", "Slicer files checked", str(len(files)), "20", len(files) >= 20)
+    add("Quality", "Slicers they come from", f"{len(slicers)} ({', '.join(slicers)})", "3", len(slicers) >= 3)
+    add("Quality", "Printers they are for", f"{len(printers)}", "3", len(printers) >= 3)
+    jobs = gh["main_ci"]["jobs"]
+    klipper = [c for n, c in sorted(jobs.items()) if n.startswith("klipper")]
+    add("Quality", "Klipper reads the files the same before and after a rewrite, on main",
+        klipper[0] if klipper else "not run", "success", klipper == ["success"])
+    loose = sorted(n for n, c in jobs.items() if n not in gh["required_checks"] and c != "skipped")
+    add("Quality", "Jobs of ci.yml that do not block a merge", f"{len(loose)}" + (f": {'; '.join(loose)}" if loose else ""),
+        "0", not loose)
+    known = [r for r in (rounds(c, gh) for c in d["cards"]) if r]
+    add("Quality", "Cards accepted in the first review", f"{known.count(1)} of {len(known)}")
+    add("Quality", "Review rounds a card, average", f"{sum(known) / len(known):.1f}" if known else "no data")
+    escaped = [f for c in d["cards"] for f in c.get("escaped", [])]
+    add("Quality", "Recorded defects that a finished card brought in", str(len(escaped)), "0", not escaped)
+
+    days = {p["merged"][:10] for p in merged}
+    add("Pace", "Cards merged", f"{len(merged)} on {len(days)} day{'s' * (len(days) != 1)}")
+    add("Pace", "First commit to merge, median", f"{median([minutes(p['first_commit'], p['merged']) for p in merged])} min")
+    wait = median([minutes(p["opened"], p["merged"]) for p in merged])
+    add("Pace", "Pull request open to merge, median", f"{wait} min", "10 min", None if wait is None else wait <= 10)
+    slow = {}
+    for p in merged:
+        for r in p["runs"]:
+            slow.setdefault(r["workflow"], []).append(r["seconds"] / 60)
+    if slow:
+        name = max(sorted(slow), key=lambda n: statistics.median(slow[n]))
+        add("Pace", "Slowest workflow on a pull request, median", f"{name}, {median(slow[name])} min")
+    clean = [p for p in merged if all(r["conclusion"] != "failure" for r in p["runs"])]
+    add("Pace", "Pull requests with no failed CI run", f"{len(clean)} of {len(merged)}", "all", len(clean) == len(merged))
+    add("Pace", "Lines changed a card, median", str(median([p["added"] + p["removed"] for p in merged])))
+    waiting = [f"#{c['pr']}" for c in d["cards"] if str(c["pr"]) not in prs]
+    add("Pace", "Cards not in the GitHub data yet", ", ".join(waiting) or "0")
+    return out
+
+
+def render(d):
+    lines = ["# Metrics", "",
+             "Generated by `tools/metrics.py write`; do not edit. How they are used: [workflow.md](workflow.md).",
+             f"GitHub data as of {d['github']['collected_at']}."]
+    group = None
+    for g, name, value, target, met in figures(d):
+        if g != group:
+            lines += ["", f"## {g}", "", "| Figure | Now | Target | Met |", "|---|---|---|---|"]
+            group = g
+        lines.append(f"| {name} | {value} | {target} | {'' if met is None else 'yes' if met else '**no**'} |")
+    lines += ["", "## Cards", "", "| Card | Pull request | Review rounds | First commit to merge | Open to merge |",
+              "|---|---|---|---|---|"]
+    for c in d["cards"]:
+        p = d["github"]["pull_requests"].get(str(c["pr"]))
+        times = [f"{round(minutes(p[k], p['merged']))} min" for k in ("first_commit", "opened")] if p else ["", ""]
+        lines.append(f"| #{c['issue']} | #{c['pr']} | {rounds(c, d['github']) or 'not known'} | {times[0]} | {times[1]} |")
+    return "\n".join(lines) + "\n"
+
+
+def gh(*args):
+    r = subprocess.run(["gh", *args], capture_output=True, text=True, cwd=ROOT)
+    if r.returncode:
+        raise RuntimeError(f"gh {' '.join(args[:3])}: {r.stderr.strip()}")
+    return json.loads(r.stdout)
+
+
+def first_attempt(run, jobs):
+    """How the first attempt of a run ended and how long it took. A later attempt must not hide a failure, and
+    the run's own `updated_at` moves long after it ended, so both come from the jobs."""
+    jobs = [j for j in jobs if j["run_attempt"] == 1 and j["completed_at"]]
+    ends = {j["conclusion"] for j in jobs}
+    conclusion = "failure" if ends & {"failure", "timed_out", "startup_failure"} else "cancelled" if "cancelled" in ends else "success"
+    ran = [j["completed_at"] for j in jobs if j["conclusion"] != "skipped"]
+    return {"workflow": run["name"], "commit": run["head_sha"][:12], "conclusion": conclusion if jobs else "failure" if run["conclusion"] == "startup_failure" else run["conclusion"],
+            "seconds": round(minutes(run["created_at"], max(ran)) * 60) if ran else 0}
+
+
+def collect(cards, known):
+    api = "repos/{owner}/{repo}"
+
+    def one(n):
+        try:
+            p = gh("pr", "view", str(n), "--json", "createdAt,mergedAt,additions,deletions,commits,headRefName,body")
+        except RuntimeError as e:
+            if "Could not resolve to a PullRequest" in str(e):   # the card's own, before it is opened
+                return None
+            raise
+        if not p["mergedAt"]:
+            return None
+        runs = gh("api", f"{api}/actions/runs?branch={p['headRefName']}&event=pull_request&per_page=100")["workflow_runs"]
+        if any(r["status"] != "completed" for r in runs):   # kept for ever once saved, so not yet
+            return None
+        return {
+            "opened": p["createdAt"], "merged": p["mergedAt"], "added": p["additions"], "removed": p["deletions"],
+            "first_commit": min(c["authoredDate"] for c in p["commits"]),
+            "review_rounds": int(said[1]) if (said := re.search(r"(?m)^Review-rounds: ([1-9]\d*)\s*$", p["body"])) else None,
+            "runs": sorted((first_attempt(r, gh("api", f"{api}/actions/runs/{r['id']}/jobs?filter=all&per_page=100")["jobs"])
+                            for r in runs), key=lambda r: (r["workflow"], r["commit"], r["conclusion"], r["seconds"]))}
+
+    numbers = sorted({c["pr"] for c in cards} - {int(n) for n in known})
+    with ThreadPoolExecutor(6) as pool:
+        prs = known | {str(n): p for n, p in zip(numbers, pool.map(one, numbers)) if p}
+    prs = {n: prs[n] for n in sorted(prs, key=int)}
+    required = set()
+    for rules in gh("api", f"{api}/rulesets"):
+        for rule in gh("api", f"{api}/rulesets/{rules['id']}")["rules"] if rules["enforcement"] == "active" else []:
+            if rule["type"] == "required_status_checks":
+                required |= {c["context"] for c in rule["parameters"]["required_status_checks"]}
+    run = gh("api", f"{api}/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed&per_page=1")["workflow_runs"][0]
+    jobs = gh("api", f"{api}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
+    return {"collected_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "pull_requests": prs,
+            "required_checks": sorted(required),
+            "main_ci": {"commit": run["head_sha"][:12], "jobs": {j["name"]: j["conclusion"] for j in sorted(jobs, key=lambda j: j["name"])}}}
+
+
+def main(argv):
+    if len(argv) != 1 or argv[0] not in ("report", "write", "check", "collect"):
+        print(__doc__, file=sys.stderr)
+        return 2
+    try:
+        if argv[0] == "collect":
+            old = json.loads((ROOT / GITHUB).read_text(encoding="utf-8")) if (ROOT / GITHUB).is_file() else {}
+            data = collect(json.loads((ROOT / RECORDS).read_text(encoding="utf-8"))["cards"], old.get("pull_requests", {}))
+            (ROOT / GITHUB).write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+        d = load()
+        bad = problems(d)
+        page = render(d)
+    except (OSError, ValueError, KeyError, IndexError, RuntimeError) as e:
+        print(f"metrics: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+    if argv[0] == "report":
+        for g, name, value, target, met in figures(d):
+            print(f"{'MISS' if met is False else 'ok' if met else '':4}  {name}: {value}" + (f"  (target {target})" if target else ""))
+    elif argv[0] in ("write", "collect"):
+        (ROOT / PAGE).write_text(page, encoding="utf-8")
+    elif not (ROOT / PAGE).is_file() or (ROOT / PAGE).read_text(encoding="utf-8") != page:
+        bad.append(f"{PAGE} is out of date: run tools/metrics.py write")
+    for b in bad:
+        print(f"metrics: {b}", file=sys.stderr)
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
