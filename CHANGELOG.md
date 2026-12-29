@@ -14,6 +14,14 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
   the same path, filament and speed, with every other command kept at its place. What a command does that
   Klipper does not know, such as Bambu's, is not checked (#395).
 
+### Fixed
+- **`verify` and `review-gcode` no longer miss two unsafe moves.** An extruding `G0` below the minimum
+  nozzle temperature is now a `cold-extrusion` error, as it already was for `G1`, so such a file now fails.
+  The flow of a move cannot be checked against `--max-flow` when its start position is unknown, such as on
+  the first line of a file, or when no `F` came before it; the report now says so with an `unmodeled-gcode`
+  warning instead of "no findings". `upload --print` stops on that warning, as on any other. A move after
+  homing (`G28`) is not covered yet: the importer keeps the position from before it (#383).
+
 ## [0.13.0] - 2026-12-28
 
 This release changes what several commands output. Earlier versions could turn imported cuts into rapids

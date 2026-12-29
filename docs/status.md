@@ -11,8 +11,8 @@ confirms it.
 |---|---|---|
 | #396 | This process, and CNC deferred in the plan | done, #397 |
 | #395 | Klipper reads printer G-code before and after a rewrite, in CI | done, #398 |
-| #383 | Verifier: cold extrusion on `G0`, flow on the first move | next |
-| #385 | Import: `M104 S200 T1` changes the active tool | waits |
+| #383 | Verifier: cold extrusion on `G0`, flow on the first move | done, #399 |
+| #385 | Import: `M104 S200 T1` changes the active tool | next |
 | #384 | Verifier: `--monotonic-z` looks only at end points | waits |
 | #386 | Frozen and deferred features say so, or refuse to run | waits |
 | #391 | Follow-ups from the rewrite review | waits |

@@ -134,7 +134,16 @@ hash_mode = "file"
 # Re-pinned 2026-12-28 for the `Segment::at_feed` marker. The reviewed diff is exactly three added
 # lines, `at_feed: false,` in the `Segment` literals of the in-module tests. No predicate, epsilon,
 # constant or rule behaviour changed, and no boundary's `operation` text moved.
-sha256 = "8ca2f0ed4aeb34ecb8610b59afd3dc6eaaeb9d8505f98f99a089b9224557aca5"
+#
+# Re-pinned 2026-12-29 for #383. **This does change rule behaviour**, in two ways:
+#   1. `cold-extrusion` no longer exempts `travel` segments, so an extruding `G0` below the minimum
+#      temperature is an error.
+#   2. With a finite flow ceiling, a depositing move raises an `unmodeled-gcode` warning that its flow
+#      was not checked in two cases: zero length with an axis whose end is known but whose start is not,
+#      and a path (known or not) without a feedrate. The `max-flow` predicate itself is unchanged.
+# Neither is tolerance-bearing: both are exact comparisons (`volume > 0`, `length > 0`) and a presence
+# test on the endpoints. No epsilon, constant or boundary `operation` text moved.
+sha256 = "a082ab215be765e3983886102d759d5cdf01bff60c0ea9cd70d44ba24ffeca67"
 
 [[source]]
 # The collision rule lives in its own file and is not wired into `Report`; pinning it keeps its

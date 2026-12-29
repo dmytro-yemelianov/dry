@@ -304,7 +304,8 @@ pub enum RuleId {
     PeakAcceleration,
     /// A junction is entered faster than its direction change allows.
     JunctionVelocity,
-    /// Verbatim or imported G-code is preserved but not semantically verified.
+    /// Verbatim or imported G-code is preserved but not semantically verified, or a move's flow could not
+    /// be checked because its start or feedrate is unknown.
     UnmodeledGcode,
     /// A segment starts somewhere other than where the previous one ended.
     Continuity,
@@ -488,7 +489,7 @@ impl RuleId {
                 "a junction is entered faster than its direction change allows"
             }
             RuleId::UnmodeledGcode => {
-                "verbatim or imported G-code is preserved but not semantically verified"
+                "verbatim or imported G-code is preserved but not semantically verified, or the flow of a move could not be checked because its start or feedrate is unknown"
             }
             RuleId::Continuity => {
                 "a segment starts somewhere other than where the previous one ended"
@@ -728,6 +729,17 @@ fn traverses_path(s: &Segment) -> bool {
 /// needs the producer's own classification to agree ([`traverses_path`] states the geometric half).
 fn deposits_along_path(s: &Segment) -> bool {
     !s.travel && traverses_path(s) && s.volume.value() > 0.0
+}
+
+/// The axes this segment moves to a known position from an unknown one. Empty for a pure filament move,
+/// which leaves every axis as it was.
+fn unknown_start_axes(s: &Segment) -> Vec<&'static str> {
+    ["X", "Y", "Z"]
+        .into_iter()
+        .zip(s.start.iter().zip(&s.end))
+        .filter(|(_, (start, end))| start.is_none() && end.is_some())
+        .map(|(axis, _)| axis)
+        .collect()
 }
 
 fn segment_numbers(s: &Segment) -> Vec<f64> {
@@ -1292,6 +1304,37 @@ where
                 );
             }
         }
+        // A silent skip would read as a pass, so a deposit along a path whose flow cannot be computed is
+        // reported. Two things can be missing: the length, when the move starts from an unknown position
+        // (the first one of an import), and the feedrate, before the first `F`. When only some axes are
+        // unknown, the length is a lower bound and the flow an upper one, so that move was judged.
+        if let (Some(max), true) = (
+            c.max_flow.filter(|max| usable(*max)),
+            s.volume.value() > 0.0,
+        ) {
+            let unknown = unknown_start_axes(&s);
+            let has_path = traverses_path(&s) || !unknown.is_empty();
+            let mut missing = Vec::new();
+            if !traverses_path(&s) && !unknown.is_empty() {
+                missing.push(format!("its start {} is unknown", unknown.join(", ")));
+            }
+            if has_path && flow(&s).is_none() {
+                missing.push("it has no feedrate".to_string());
+            }
+            if !missing.is_empty() {
+                push_finding(
+                    &mut r,
+                    RuleId::UnmodeledGcode,
+                    Some(i),
+                    format!(
+                        "flow was not checked against the ceiling {max:.3}: the move deposits {:.4} \
+                         mm³, but {}",
+                        s.volume.value(),
+                        missing.join(" and ")
+                    ),
+                );
+            }
+        }
         if let Some([lo, hi]) = c.speed_range {
             if deposits_along_path(&s) {
                 let v = s.speed.value();
@@ -1319,8 +1362,9 @@ where
         }
         if let Some(min) = c.min_temp {
             // an extruding move below the minimum nozzle temperature (or with none set) is cold extrusion.
-            if !s.travel && s.volume.value() > 0.0 && s.temperature.map(|t| t < min).unwrap_or(true)
-            {
+            // `travel` does not exempt it, for the reason `max-flow` gives above: firmware drives the
+            // filament of a `G0` with an `E` word like any other.
+            if s.volume.value() > 0.0 && s.temperature.map(|t| t < min).unwrap_or(true) {
                 let got = s
                     .temperature
                     .map(|t| format!("{t}"))

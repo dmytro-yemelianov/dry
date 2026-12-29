@@ -7,13 +7,16 @@
 //! "`G0`, or no `E` word", a `volume` recovered from any positive `E`, a geometric length of zero on a
 //! pure filament move — so a fixture that skipped the importer would not have caught any of them.
 //!
-//! Four classes, each with its negative *and* its positive control, because a scope fix that simply
+//! Six classes, each with its negative *and* its positive control, because a scope fix that simply
 //! stops a rule firing is indistinguishable from deleting it:
 //!
 //!  1. `max-flow` on an E-only unretract (must not fire) vs. a genuinely over-flowing move (must).
 //!  2. `retraction-speed`/`-distance` on a wipe-while-retracting (must not) vs. a pure retract (must).
 //!  3. `junction-velocity` on a constant-speed 90° corner (must fire — the case the rule is named for).
 //!  4. `junction-velocity` on a collinear speed change (must not — that is acceleration, not cornering).
+//!  5. `cold-extrusion` on an extruding `G0` (must fire) vs. a plain travel and a retraction (must not).
+//!  6. The flow ceiling on a move from an unknown start (must be reported as not checked) vs. a prime, a
+//!     retraction and a travel (must not).
 
 use dry_core::verify::{Contracts, KinematicContracts, RuleId};
 use dry_core::{import_gcode, verify, GcodeImportParams, Report};
@@ -328,5 +331,161 @@ fn optimize_junction_cap_never_exceeds_verify_limit() {
             cap <= allowed,
             "optimizer cap {cap} exceeds verify allowance {allowed} at cos(phi/2) = {f}"
         );
+    }
+}
+
+fn min_temp(limit: f64) -> Contracts {
+    Contracts {
+        min_temp: Some(limit),
+        ..Contracts::default()
+    }
+}
+
+fn max_flow(limit: f64) -> Contracts {
+    Contracts {
+        max_flow: Some(limit),
+        ..Contracts::default()
+    }
+}
+
+/// `G0` with an `E` word drives cold filament exactly as `G1` does; before #383 it was only a
+/// `travel-extrudes` warning, so the program passed.
+#[test]
+fn cold_extrusion_catches_an_extruding_g0() {
+    for word in ["G0", "G1"] {
+        let gcode = format!("M83\nM104 S20\nG0 X0 Y0 Z0.2 F3000\n{word} X10 E1\n");
+        let r = review(&gcode, &min_temp(180.0));
+        assert_eq!(
+            messages(&r, RuleId::ColdExtrusion),
+            ["extruding at nozzle temperature 20 (< 180 °C)"],
+            "{word}"
+        );
+        assert!(!r.ok(), "{word}: a cold extrusion must fail the report");
+    }
+}
+
+/// The negative control: nothing is pushed out of the nozzle, so its temperature does not matter. A hot
+/// extruding `G0` is fine too.
+#[test]
+fn cold_extrusion_ignores_travels_retractions_and_a_hot_g0() {
+    let cold = "\
+M83
+M104 S20
+G0 X0 Y0 Z0.2 F3000
+G1 E-1 F1800
+G0 E-1
+G0 X10
+G1 X20 F3000
+";
+    let hot = "\
+M83
+M104 S200
+G0 X0 Y0 Z0.2 F3000
+G0 X10 E1
+";
+    for gcode in [cold, hot] {
+        let r = review(gcode, &min_temp(180.0));
+        assert!(r.evaluated(RuleId::ColdExtrusion));
+        assert_eq!(
+            count(&r, RuleId::ColdExtrusion),
+            0,
+            "{:?}",
+            messages(&r, RuleId::ColdExtrusion)
+        );
+    }
+}
+
+/// The first move of an import starts nowhere known, so it has no length and no flow. The report used to
+/// be empty, which reads as "checked and fine" (#383).
+#[test]
+fn an_unknown_start_is_reported_as_flow_not_checked() {
+    for word in ["G0", "G1"] {
+        let gcode = format!("M83\n{word} X10 Y0 Z0.2 E50 F6000\n");
+        let r = review(&gcode, &max_flow(10.0));
+        let found = messages(&r, RuleId::UnmodeledGcode);
+        assert_eq!(found.len(), 1, "{word}: {:?}", r.findings);
+        assert!(found[0].contains("flow was not checked"), "{}", found[0]);
+        assert!(found[0].contains("X, Y, Z"), "{}", found[0]);
+        assert_eq!(count(&r, RuleId::MaxFlow), 0, "no rate was computed");
+        assert!(r.ok(), "not checked is a warning, not a violation");
+    }
+
+    // The same extrusion from a known start is measured, and nothing is left to report as unchecked.
+    let r = review(
+        "M83\nG0 X0 Y0 Z0.2 F6000\nG1 X10 Y0 Z0.2 E50 F6000\n",
+        &max_flow(10.0),
+    );
+    assert_eq!(count(&r, RuleId::MaxFlow), 1);
+    assert_eq!(count(&r, RuleId::UnmodeledGcode), 0);
+}
+
+/// Only the axis that moves from an unknown position is named.
+#[test]
+fn flow_not_checked_names_the_unknown_axis() {
+    let r = review("M83\nG0 Z0.2 F6000\nG1 X10 E50\n", &max_flow(10.0));
+    let found = messages(&r, RuleId::UnmodeledGcode);
+    assert_eq!(found.len(), 1, "{:?}", r.findings);
+    assert!(found[0].contains("start X is unknown"), "{}", found[0]);
+}
+
+/// Before the first `F` the feedrate is the machine's own, which the file does not state, so a move on a
+/// known path has no flow either.
+#[test]
+fn a_missing_feedrate_is_reported_as_flow_not_checked() {
+    for word in ["G0", "G1"] {
+        let gcode = format!("M83\nG1 X0 Y0 Z0.2\n{word} X10 E50\n");
+        let r = review(&gcode, &max_flow(10.0));
+        let found = messages(&r, RuleId::UnmodeledGcode);
+        assert_eq!(found.len(), 1, "{word}: {:?}", r.findings);
+        assert!(found[0].contains("flow was not checked"), "{}", found[0]);
+        assert!(found[0].contains("no feedrate"), "{}", found[0]);
+        assert!(!found[0].contains("unknown"), "{}", found[0]);
+        assert!(r.ok());
+    }
+
+    // Both reasons at once are one finding that names both.
+    let r = review("M83\nG1 X10 E50\n", &max_flow(10.0));
+    let found = messages(&r, RuleId::UnmodeledGcode);
+    assert_eq!(found.len(), 1, "{:?}", r.findings);
+    assert!(found[0].contains("start X is unknown"), "{}", found[0]);
+    assert!(found[0].contains("no feedrate"), "{}", found[0]);
+}
+
+/// The negative controls, from an unknown start and then without a feedrate: a prime and a retraction have no path to measure,
+/// a travel deposits nothing, and without a ceiling (or with one that is not a number) there is no flow
+/// check to miss.
+#[test]
+fn flow_not_checked_ignores_primes_retractions_travels_and_no_ceiling() {
+    for gcode in [
+        "M83\nG1 E5 F300\n",
+        "M83\nG0 E5 F300\n",
+        "M83\nG1 E-1 F1800\n",
+        "M83\nG1 X10 Y0 Z0.2 E-1 F1800\n",
+        "M83\nG0 X10 Y0 Z0.2 F6000\n",
+        "M83\nG1 X10 Y0 Z0.2 F6000\n",
+        "M83\nG1 X0 Y0 Z0.2\nG1 E5\n",
+        "M83\nG1 X0 Y0 Z0.2\nG0 E5\n",
+        "M83\nG1 X0 Y0 Z0.2\nG1 E-1\n",
+        "M83\nG1 X0 Y0 Z0.2\nG1 X10 E-1\n",
+        "M83\nG1 X0 Y0 Z0.2\nG0 X10\nG1 X20\n",
+    ] {
+        let r = review(gcode, &max_flow(10.0));
+        assert!(r.evaluated(RuleId::MaxFlow));
+        // An extruding `G0` keeps its own `travel-extrudes` warning.
+        assert_eq!(
+            (
+                count(&r, RuleId::UnmodeledGcode),
+                count(&r, RuleId::MaxFlow)
+            ),
+            (0, 0),
+            "{gcode}: {:?}",
+            r.findings
+        );
+    }
+
+    let unchecked = "M83\nG1 X10 Y0 Z0.2 E50 F6000\n";
+    for c in [Contracts::default(), max_flow(f64::NAN)] {
+        let r = review(unchecked, &c);
+        assert!(r.findings.is_empty(), "{:?}", r.findings);
     }
 }
