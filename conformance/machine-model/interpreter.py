@@ -94,7 +94,7 @@ def load(path=TABLE):
 
 
 @lru_cache
-def lines_read(rule):
+def lines_read(rule, names):
     """What `commands` found in each line, because the same lines come again and again."""
     return {}
 
@@ -116,13 +116,10 @@ class Printer:
                 value = Unknown(job)
             self.state[field["name"]] = {"*": value} if field.get("per_tool") else value
 
-    @property
-    def rule(self):
-        return self._rule
-
-    @rule.setter
-    def rule(self, rule):  # another rule reads a line in another way
-        self._rule, self.read = rule, lines_read(repr(rule))
+    def __setattr__(self, name, value):
+        super().__setattr__(name, value)
+        if name in ("rule", "rows"):  # both decide how a line is read
+            super().__setattr__("read", None)
 
     # The state. A field of a tool is a dict: tool number, "*" for every other tool, and "active" for the active
     # tool while its number is not known.
@@ -184,6 +181,8 @@ class Printer:
 
     def commands(self, line):
         """The commands of a line that this firmware runs, in order."""
+        if self.read is None:
+            self.read = lines_read(repr(self.rule), frozenset(self.rows))
         if line not in self.read:
             found = self.read[line] = []
             try:
@@ -462,6 +461,7 @@ class Printer:
             if filament != 0:
                 filament = lift(lambda f, flow: f * flow, filament, self.of_tool("flow", self.state["tool"]))
             feedrate = lift(lambda f, speed: f * speed, feedrate, self.state["speed"])
+        feedrate = lift(lambda mode, f: f if mode == "rate" else Unknown("F is a time after G93"), self.state["f_mode"], feedrate)
         if named and (start != self.machine() or not all(map(known, start))) or filament != 0 or kind == "arc":
             self.record("line" if kind == "move" else kind, start, filament, feedrate)
         self.set("retracted", lift(lambda r, f: max(0, r - f), self.state["retracted"], filament))
@@ -520,8 +520,11 @@ class Printer:
                     self.forget("everything", IN_BLOCK)
                 else:
                     self.stopped = str(stop)
-        for lost in self.lost:
-            self.forget(*lost)
+        for fields, reason in self.lost:
+            self.forget(fields, reason)
+            place = [Unknown(reason) if axis in self.names(fields) else None for axis in AXES]
+            self.moves = [m._replace(start=tuple(p or v for p, v in zip(place, m.start)),
+                                     end=tuple(p or v for p, v in zip(place, m.end))) for m in self.moves]
         if within:
             self.perhaps(0, IN_BLOCK)
             self.join(before, IN_BLOCK)
@@ -572,6 +575,7 @@ def tool_index(name):
 
 FUNCTIONS = {
     "int": int,
+    "byte": lambda v: min(max(int(v), 0), 255),
     "share_of_255": lambda v: min(v / 255, 1),
     "int_share_of_255": lambda v: min(int(v) / 255, 1),
     "share_or_255": lambda v: min(max(v / 255 if v > 1 else v, 0), 1),

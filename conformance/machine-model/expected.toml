@@ -36,10 +36,10 @@ retracted = 0.4
 # The state after power-on, and what of it nobody can say when a job starts.
 [power_on.marlin]
 known = "x=0 y=0 z=0 ox=0 oy=0 oz=0 hx=0 hy=0 hz=0 units=1 distance=absolute e_mode=absolute e=0 feedrate=4000 f_mode=rate plane=xy nozzle=0 bed=0 fan=0 flow=1 speed=1 tool=0 retracted=0"
-job = "x y z units distance e_mode feedrate nozzle bed fan"
+job = "x y z distance e_mode feedrate nozzle bed fan"
 [power_on.rrf]
 known = "x=0 y=0 z=0 ox=0 oy=0 oz=0 hx=0 hy=0 hz=0 units=1 distance=absolute e_mode=absolute e=0 feedrate=3000 f_mode=rate plane=xy nozzle=0 bed=0 fan=0 flow=1 speed=1 tool=none retracted=0"
-job = "x y z units distance e_mode feedrate nozzle bed fan tool"
+job = "x y z distance e_mode feedrate nozzle bed fan tool"
 
 [groups]
 place = "x y z ox oy oz"
@@ -65,12 +65,16 @@ rrf_file = "x y z ox oy oz hx hy hz e nozzle bed fan flow speed tool retracted"
 "G1 X5 E-1" = { marlin = "x=20 e=4 retracted=2.2", rrf = "x=20 retracted=2.2" }
 "G90 / M82 / G1 X6 E1" = { marlin = "distance=absolute e_mode=absolute x=12 e=2 retracted=4", rrf = "distance=absolute e_mode=absolute x=12 e=2 retracted=4" }
 "G1 F0" = { marlin = "", rrf = "feedrate=0" }
-"G93 / G1 X5 F9" = { marlin = "x=20 feedrate=18 | all", rrf = "f_mode=time x=20 feedrate" }
+"G93 / G1 X5 F9" = { marlin = "x=20 feedrate=18 | all", rrf = "f_mode=time x=20" }
+"G93 / G1 X5" = { rrf = "stop" }
+"G93 / G1 X5 F0" = { rrf = "stop" }
+"G93 / G1 X5 F9 / G94 / G1 X1" = { rrf = "x=22" }
 "G1 X5 H0" = { marlin = "x=20", rrf = "x=20" }
-"G1 X5 H1" = { marlin = "x=20", rrf = "place e" }
-"G1 X5 R1" = { marlin = "x=20", rrf = "place" }
-"G1 X5 H0 R1" = { marlin = "x=20", rrf = "place" }
-"G1 X5 R1 G90 G1 X4" = { marlin = "x=18", rrf = "distance=absolute place" }
+"G1 X5 H1" = { marlin = "x=20", rrf = "place e" }  # an endstop sets the place anew, so what G92 shifted is gone
+"G1 X5 H2" = { marlin = "x=20", rrf = "x y z e" }
+"G1 X5 R1" = { marlin = "x=20", rrf = "x y z" }
+"G1 X5 H0 R1" = { marlin = "x=20", rrf = "x y z" }
+"G1 X5 R1 G90 G1 X4" = { marlin = "x=18", rrf = "distance=absolute x y z" }
 "G1 X5 X6" = { marlin = "x=22", rrf = "x=20" }
 "g1 x5" = { marlin = "", rrf = "x=20" }
 "N 5 G1 X5" = { marlin = "", rrf = "" }
@@ -80,8 +84,11 @@ rrf_file = "x y z ox oy oz hx hy hz e nozzle bed fan flow speed tool retracted"
 "G17 / G2 X1 Y1 I1 J1 E1 F100" = { marlin = "x=12 y=22 e=8 feedrate=200 retracted=0 | plane", rrf = "plane=xy x=12 y=22 feedrate=200 retracted=0" }
 "G17 / G2 X1 F100" = { marlin = "feedrate=200 | plane", rrf = "stop" }
 "G17 / G2 X1 R0 F100" = { marlin = "feedrate=200 | plane", rrf = "stop" }
+"G17 / G2 X1 R5" = { marlin = "x=12 | plane", rrf = "plane=xy x=12" }
 "G17 / G2 X1 R5 F0" = { marlin = "x=12 | plane", rrf = "plane=xy x=12 feedrate=0" }
-"G93 / G2 X1 R5 F100" = { rrf = "f_mode=time x=12 feedrate" }
+"G93 / G2 X1 R5 F100" = { rrf = "f_mode=time x=12" }
+"G93 / G2 X1 R5" = { rrf = "stop" }
+"G93 / G2 X1 R5 F0" = { rrf = "stop" }
 
 "M82 / G1 X1 E1" = { marlin = "e_mode=absolute x=12 e=2 retracted=4", rrf = "e_mode=absolute x=12 e=2 retracted=4" }
 "tool=none / G1 X1 E1" = { rrf = "x=12" }
@@ -109,6 +116,7 @@ rrf_file = "x y z ox oy oz hx hy hz e nozzle bed fan flow speed tool retracted"
 "M103" = { marlin = "| all", rrf = "retracted | oz" }
 "G10 S190" = { marlin = "| retracted oz", rrf = "nozzle0=190" }
 "G10 P1 S190" = { marlin = "| retracted oz", rrf = "nozzle1=190" }
+"G10 P1.5 S190" = { rrf = "nozzle1=190" }
 "G10 P1" = { marlin = "| retracted oz", rrf = "" }
 "G10 R150" = { marlin = "| retracted oz", rrf = "" }
 "G10 L1 P0 S190" = { marlin = "| retracted oz", rrf = "nozzle0=190" }
@@ -149,24 +157,27 @@ rrf_file = "x y z ox oy oz hx hy hz e nozzle bed fan flow speed tool retracted"
 "M206 Y1 Z1" = { marlin = "hy=-2 oy=-0.25 y=22.25 hz=-2 oz=0.25 z=6.75", rrf = "hy=-2 oy=-0.25 y=22.25 hz=-2 oz=0.25 z=6.75" }
 "RESTORE_GCODE_STATE NAME=before" = { klipper = "place distance e_mode hx hy hz e feedrate flow speed retracted" }
 "SET_KINEMATIC_POSITION X=5 Y=5 Z=5" = { klipper = "place" }
-"G53 G1 X5" = { marlin = "| all", rrf = "place" }
-"G53 G90 G1 X5" = { marlin = "| all", rrf = "distance=absolute place" }
+"G53 G1 X5" = { marlin = "| all", rrf = "x y z" }
+"G53 G90 G1 X5" = { marlin = "| all", rrf = "distance=absolute x y z" }
 "G55" = { marlin = "| place hx hy hz", rrf = "place hx hy hz" }
 "G60 S0" = { marlin = "", rrf = "" }
 "G93" = { marlin = "| all", rrf = "f_mode=time" }
 "G93 / G94" = { marlin = "| all", rrf = "" }
 "M120" = { marlin = "", rrf = "" }
-"M121" = { marlin = "", rrf = "units distance e_mode plane feedrate" }
+"M121" = { marlin = "", rrf = "units distance e_mode plane feedrate f_mode" }
 "M501" = { marlin = "place hx hy hz flow", rrf = "rrf_file" }
 
 # Factors
 "M220 S80.9" = { marlin = "speed=0.8", rrf = "speed=0.809" }
+"M220 S1" = { marlin = "speed=0.01", rrf = "speed=0.01" }
 "M220 S0" = { marlin = "speed=0", rrf = "" }
 "M220" = { marlin = "", rrf = "" }
 "M220 R" = { marlin = "speed", rrf = "" }
 "M221 S95.5" = { marlin = "flow0=0.95", rrf = "flow0=0.955" }
 "M221 T1 S50" = { marlin = "flow1=0.5", rrf = "flow0=0.5" }
 "tool=1 / M221 S50" = { marlin = "flow1=0.5", rrf = "flow1=0.5" }
+"M221 T-1 S50" = { marlin = "flow0=0.5", rrf = "flow0=0.5" }
+"M221 T1.5 S50" = { marlin = "flow1=0.5", rrf = "flow0=0.5" }
 "M221 S95 D0" = { marlin = "flow0=0.95", rrf = "flow" }
 "M221 S0" = { marlin = "flow0=0", rrf = "" }
 "M200 D1.75" = { marlin = "flow", rrf = "flow" }
@@ -182,6 +193,11 @@ rrf_file = "x y z ox oy oz hx hy hz e nozzle bed fan flow speed tool retracted"
 "M104 S200.7" = { marlin = "nozzle0=200", rrf = "nozzle0=200.7" }
 "M104 T1 S200" = { marlin = "nozzle1=200", rrf = "nozzle1=200" }
 "tool=1 / M104 S200" = { marlin = "nozzle1=200", rrf = "nozzle1=200" }
+# Marlin makes a whole number from 0 to 255 of T (parser.h:286, gcode.cpp:137).
+"tool=1 / M104 T-1 S200" = { marlin = "nozzle0=200", rrf = "" }
+"M104 T1.5 S200" = { marlin = "nozzle1=200", rrf = "nozzle1=200" }
+"M104 T5 S200" = { marlin = "", rrf = "" }
+"M104 T200 S200" = { marlin = "", rrf = "" }
 "M104 S200 R150" = { marlin = "nozzle0=200", rrf = "nozzle0=150" }
 "M104 R150" = { marlin = "", rrf = "nozzle0=150" }
 "M104 I1 S200" = { marlin = "nozzle", rrf = "nozzle0=200" }
@@ -192,11 +208,16 @@ rrf_file = "x y z ox oy oz hx hy hz e nozzle bed fan flow speed tool retracted"
 "M109 R150.7" = { marlin = "nozzle0=150", rrf = "nozzle0=150.7" }
 "M109 R150 S200" = { marlin = "nozzle0=200", rrf = "nozzle0=150" }
 "M109 T1 S200" = { marlin = "nozzle1=200", rrf = "nozzle1=200" }
+"tool=1 / M109 T-1 S200" = { marlin = "nozzle0=200", rrf = "" }
+"M109 T1.5 S200" = { marlin = "nozzle1=200", rrf = "nozzle1=200" }
 "M109 I1 S200" = { marlin = "nozzle", rrf = "nozzle0=200" }
 "M109 S200 F1" = { marlin = "nozzle", rrf = "nozzle0=200" }
 # Without a tool it selects one, and that runs the tool change files (GCodes2.cpp:1840).
 "tool=none / M109 T1 S200" = { rrf = "tool=1 nozzle1=200 | place e nozzle fan retracted" }
 "tool=none / M109 T1 R150" = { rrf = "tool=1 nozzle1=150 | place e nozzle fan retracted" }
+"tool=none / M109 T-1 S200" = { rrf = "" }
+"tool=none / M109 T1.5 S200" = { rrf = "tool=1 nozzle1=200 | place e nozzle fan retracted" }
+"tool=none / M109 T1.5 R150" = { rrf = "tool=1 nozzle1=150 | place e nozzle fan retracted" }
 "tool=none / M109 S200" = { rrf = "tool=0 nozzle0=200 | place e nozzle fan retracted" }
 "tool=none / M109 R150" = { rrf = "tool=0 nozzle0=150 | place e nozzle fan retracted" }
 "tool=none / M109" = { rrf = "" }
@@ -206,6 +227,7 @@ rrf_file = "x y z ox oy oz hx hy hz e nozzle bed fan flow speed tool retracted"
 "M140" = { marlin = "", rrf = "" }
 "M140 P1 S60" = { marlin = "bed=60", rrf = "" }
 "M140 I1 S60" = { marlin = "bed", rrf = "bed=60" }
+"M140 S-1" = { rrf = "bed=-1" }
 "M140 S-274" = { rrf = "bed=0" }
 "M190 S60.5" = { marlin = "bed=60", rrf = "bed=60.5" }
 "M190 R55.5" = { marlin = "bed=55", rrf = "bed=55.5" }
@@ -216,6 +238,7 @@ rrf_file = "x y z ox oy oz hx hy hz e nozzle bed fan flow speed tool retracted"
 "M144" = { marlin = "| all", rrf = "bed" }
 "M568 S210" = { marlin = "| all", rrf = "nozzle0=210" }
 "M568 P1 S200" = { marlin = "| all", rrf = "nozzle1=200" }
+"M568 P1.5 S200" = { rrf = "nozzle1=200" }
 "M568 P1 A1" = { marlin = "| all", rrf = "nozzle" }
 "M106 S51" = { marlin = "fan=0.2", rrf = "fan=0.2" }
 "M106 S51.9" = { marlin = "fan=51/255", rrf = "fan=51.9/255" }

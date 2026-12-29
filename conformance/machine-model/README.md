@@ -35,9 +35,9 @@ has commands that a firmware may have: after one of them everything is unknown. 
 
 ## Two readings
 
-- **The normal one** is for a file whose printer nobody asked. What was never stated is unknown, also the modes: the
-  file `config.g` of RepRapFirmware gives its modes, units and feedrate to every job (`GCodes.cpp:357`, so an `M83` there
-  is in force), and on Klipper and Marlin those of the job before stay. After a line, whatever a macro, a build option or
+- **The normal one** is for a file whose printer nobody asked. What was never stated is unknown, also absolute or
+  relative: the file `config.g` of RepRapFirmware gives its modes to every job (`GCodes.cpp:357`, so an `M83` there is in
+  force), and on Klipper and Marlin those of the job before stay. After a line, whatever a macro, a build option or
   the configuration may change is unknown too (`may`).
 - **`bare=True`** is the firmware alone from power-on, without `may`. It exists to be compared with a real firmware.
 
@@ -52,7 +52,7 @@ cell means the firmware does not have the command, so the row `unknown command` 
 | `nozzle[T \| tool] = S` | the value of one tool; `every` for all |
 | `when COND: ACTION` | only if the condition holds; if nobody can say, what differs with and without the action is unknown |
 | `forget FIELDS: reason` | unknown from here on. If `x`, `y` or `z` is forgotten the head may also have moved; no move is listed |
-| `lose FIELDS: reason` | the same, also after the other commands of the line |
+| `lose FIELDS: reason` | the same, also after the other commands of the line, and its moves have no known place |
 | `place x = X` | the coordinate gets another number, the machine stays |
 | `shift x to X`, `shift x by X` | the same, by an offset that homing keeps |
 | `move`, `arc`, `home`, `firmware retraction` | with the words of the command, and the rules of the line |
@@ -70,7 +70,7 @@ unknown, and after `while` everything is. A value in `{ }` is unknown. What is k
 
 ## Programs
 
-`cases.py` makes 39,515 programs, and Klipper reads 34,272 of them: each example and form in each of 19 starting states; each
+`cases.py` makes 39,534 programs, and Klipper reads 34,291 of them: each example and form in each of 19 starting states; each
 two examples on two lines and on one line, in both orders; every three lines out of 14 that set a mode, a coordinate, a
 factor or the tool; every three of 6 commands on one line; and every two of the 14 with a dozen ordinary lines between them.
 Two moves at the end show what is in force. A test holds that every statement of the table is reached, and every condition
@@ -79,10 +79,9 @@ met and not met.
 
 ## How far it is confirmed
 
-- **Klipper:** its own files for parsing, moves, arcs, retraction, homing, extruders, bed and fan, with stand-ins for the
-  motors, heaters and clock (`--local`). After every line of the corpus and of the generated programs the interpreter has
-  Klipper's values. The CI job `klipper` does the same with the whole program. What the harness cannot read is named by
-  `cases.py`.
+- **Klipper:** the real program, on Linux in the CI job `klipper`. After every line of the corpus and of the generated
+  programs the interpreter has Klipper's values. `--local` does the same with Klipper's own files and stand-ins for the
+  motors, heaters and clock. What the harness cannot read is named by `cases.py`.
 - **Marlin and RepRapFirmware:** their source, read by us twice. `expected.toml` says separately what single lines do.
   `test_machine_model_expected.py` compares, and also takes away or changes every statement of a cell and every rule:
   a line must notice. No program confirms it yet. `check.py` counts cells marked `unconfirmed`.
@@ -95,7 +94,9 @@ met and not met.
 - A tool, heater or fan that the file names exists: `M104 T5` and `HEATER=foo` end the print on Klipper if they do not. Fan 0
   is the part fan. The axes are homed.
 - Factors, offsets, `E` and the plane have their power-on values when a job starts. No firmware promises it, but for the plane
-  and `E` on RepRapFirmware (`GCodes.cpp:3416`). ADR 0004 lets the engine start with the modes of power-on too.
+  and `E` on RepRapFirmware (`GCodes.cpp:3416`). The active tool is 0 on Klipper and Marlin.
+- Numbers are millimetres and `F` is a rate when a job starts. `config.g` of RepRapFirmware could leave `G20` or `G93` in force,
+  and a Marlin built with inches keeps those of the job before. ADR 0004 lets the engine start with the modes of power-on too.
 - A job has a tool. RepRapFirmware pushes no filament without one, and the file may not show which one is active. After `T-1`
   there is none, and after `T-1` and an unknown command one is assumed again.
 - The files of RepRapFirmware for homing, probing and tool changes do what their name says and nothing else. The scripts in
@@ -110,7 +111,7 @@ met and not met.
   drops a cold extrusion by default, and Klipper ends the print; here it is pushed.
 - Bed levelling, skew, babystepping, workplaces, the path of an arc between its ends, cancelled objects.
 - Words of neutral commands that end the print on Klipper, as in `G4 P`; `nan` and `inf`; temperatures in other units (`M149`).
-- An arc with `R` that no circle fits. `G93` between `M120` and `M121`.
+- An arc with `R` that no circle fits. Fractions where a firmware reads a whole number, but for the number of a tool.
 - CRC checksums and line numbers sent by a host, lines above 255 characters on RepRapFirmware, negative values of `M106` on
   Marlin.
 

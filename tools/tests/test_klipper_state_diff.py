@@ -1,11 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Dmytro Yemelianov
 """The comparison of Klipper's state with the interpreter's must notice every difference. Klipper is not needed."""
+import contextlib
 import copy
+import io
 import json
 import sys
 import unittest
 from collections import Counter
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import klipper_state_diff as tool  # noqa: E402
@@ -92,6 +95,42 @@ class KlipperStateDiff(unittest.TestCase):
             self.assertEqual(tool.too_little(reading, exact, 1000), [])
             for field in fields:
                 self.assertTrue(tool.too_little(reading, exact - Counter({field: 10}), 1000), field)
+
+    def run_main(self, trace=TRACE, known=0, controls=None, program=LINES):
+        """The exit code and the output of `main`, with this trace in the place of Klipper."""
+        def klipper(folder, files, local):
+            for file in files:
+                file.with_name(file.name + ".trace").write_text("\n".join(map(json.dumps, trace)) + "\n", encoding="utf-8")
+            return 0
+
+        def written(folder):
+            (folder / "a.gcode").write_text("", encoding="utf-8")
+            return {"a": [("a program", program)]}
+
+        out = io.StringIO()
+        least = {reading: {"fan": known} for reading in ("bare", "normal")}
+        with (mock.patch.multiple(tool, run_klipper=klipper, write_programs=written, KNOWN=least, CONTROLS=controls or {}),
+              contextlib.redirect_stdout(out), contextlib.redirect_stderr(out)):
+            return tool.main([]), out.getvalue()
+
+    def test_main_tells_every_fault(self):
+        self.assertEqual(self.run_main()[0], 0)
+        other = copy.deepcopy(TRACE)
+        other[6]["fan"] = 0.3
+        never = {"no difference here": ("# What each G-code", "# What every G-code")}
+        self.assertEqual(self.run_main(controls={"a fan": tool.CONTROLS["a fan speed on the wrong scale"]})[0], 0)
+        for code, text, faults in (
+            (1, "fan is 0.3 in Klipper", {"trace": other}),
+            (1, "Klipper read 3 lines of 6", {"trace": TRACE[:9]}),
+            (1, "Klipper read other lines", {"program": ["G28", *LINES]}),
+            (1, "DIFFERENT, normal: fan is known after", {"known": 90}),
+            (1, "NOT NOTICED: no difference here", {"controls": never}),
+            (2, "Klipper read 2 programs of 1", {"trace": TRACE + TRACE}),
+        ):
+            with self.subTest(text):
+                found, said = self.run_main(**faults)
+                self.assertEqual(found, code, said)
+                self.assertIn(text, said)
 
     def test_what_the_careful_reading_does_not_know_may_differ(self):
         def macro(trace):  # M9999 does something after all

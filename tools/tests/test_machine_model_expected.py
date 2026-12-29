@@ -17,7 +17,7 @@ from interpreter import Printer, known  # noqa: E402
 
 EXPECTED = tomllib.loads((MODEL / "expected.toml").read_text(encoding="utf-8"))
 UNKNOWN = "unknown"
-# Changes of a cell that no line can show, with the reason.
+# Changes of a rule or a statement that no line can show, with the reason. One that a line does show may not stand here.
 EQUIVALENT = {
     ("rrf", "length", 95): "test_a_long_line in test_machine_model.py",
     ("marlin", "length", 0): "test_a_long_line in test_machine_model.py",
@@ -171,11 +171,11 @@ class Expected(unittest.TestCase):
                 if name == "control_flow" and not value:
                     others = [sorted(check.CONTROL_FLOW)]
                 for other in others:
-                    if (firmware, name, tuple(other) if isinstance(other, list) else other) not in EQUIVALENT and not any(
+                    if not any(
                             difference(line, firmware, text, bare, rule={name: other})
                             for line, text in lines(firmware).items() for bare in (True, False)):
-                        survivors.append((firmware, name, other))
-        self.assertEqual(survivors, [])
+                        survivors.append((firmware, name, tuple(other) if isinstance(other, list) else other))
+        self.assertEqual({*survivors}, {key for key in EQUIVALENT if key[1] in check.RULES})
 
     def test_every_statement_matters(self):
         table, rows = interpreter.load()
@@ -199,10 +199,10 @@ class Expected(unittest.TestCase):
                 for what, cell in changes(row[firmware], only_may=bool(in_harness)):
                     changed = {**row, firmware: cell}
                     others = {k: changed if v is row else v for k, v in rows.items()}
-                    if (firmware, name, what) not in EQUIVALENT and not any(
+                    if not any(
                             difference(line, firmware, text, bare, others) for line, text in seen for bare in (True, False)):
                         survivors.append((firmware, name, what))
-        self.assertEqual(survivors, [], "\n".join(map(str, survivors)))
+        self.assertEqual({*survivors}, {key for key in EQUIVALENT if key[1] not in check.RULES})
 
 
 if __name__ == "__main__":

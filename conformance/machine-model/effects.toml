@@ -17,7 +17,7 @@ position = ["x", "y", "z", "ox", "oy", "oz"]
 modes = ["units", "distance", "e_mode", "plane"]
 heaters = ["nozzle", "bed"]
 everything = ["x", "y", "z", "ox", "oy", "oz", "hx", "hy", "hz", "units", "distance", "e_mode", "e", "feedrate", "f_mode", "plane", "nozzle", "bed", "fan", "flow", "speed", "tool", "retracted"]
-# What a command under [[left_out]] can change: all but f_mode, which only G93 and G94 change.
+# What a command under [[left_out]] can change: all but f_mode, which only G93, G94 and M121 change.
 left_out = ["x", "y", "z", "ox", "oy", "oz", "hx", "hy", "hz", "units", "distance", "e_mode", "e", "feedrate", "plane", "nozzle", "bed", "fan", "flow", "speed", "tool", "retracted"]
 # What a macro of Klipper can change: everything but the units, because G20 is an error (extras/gcode_move.py:163).
 macro_klipper = ["x", "y", "z", "ox", "oy", "oz", "hx", "hy", "hz", "distance", "e_mode", "e", "feedrate", "plane", "nozzle", "bed", "fan", "flow", "speed", "tool", "retracted"]
@@ -110,8 +110,8 @@ name = "units"
 state = "ST-03"
 what = "mm that a number in the file stands for: 1 or 25.4"
 klipper = { start = 1, src = "extras/gcode_move.py:163" }
-marlin = { start = 1, job = "an earlier job may have changed the mode", src = "src/gcode/parser.h:309" }
-rrf = { start = 1, job = "config.g may have changed the mode", src = "GCodes/GCodeMachineState.cpp:21, GCodes/GCodes.cpp:368, GCodes/GCodeMachineState.cpp:269" }
+marlin = { start = 1, src = "src/gcode/parser.h:309" }
+rrf = { start = 1, src = "GCodes/GCodeMachineState.cpp:21, GCodes/GCodes.cpp:368, GCodes/GCodeMachineState.cpp:269" }
 
 [[field]]
 name = "distance"
@@ -470,13 +470,13 @@ src = "extras/gcode_move.py:134"
 do = ["when F > 0: feedrate = F * units", "move"]
 src = "src/gcode/motion/G0_G1.cpp:47, src/gcode/gcode.cpp:175"
 [row.rrf]
-do = ["feedrate = F * units", "when f_mode = time: forget feedrate: F is a time after G93", "when H != 0: lose position e: H is a move of a homing file", "when R: lose position: R moves to a saved position", "move"]
-src = "GCodes/GCodes.cpp:2016, GCodes/GCodes.cpp:1811, GCodes/GCodes.cpp:2038, GCodes/GCodes.cpp:2189"
+do = ["when f_mode = time and no F: stop", "when f_mode = time and F <= 0: stop", "when f_mode = rate: feedrate = F * units", "when H != 0: lose x y z e: H is a move of a homing file", "when H = 1: lose ox oy oz: an endstop tells the machine where it stands", "when R: lose x y z: R moves to a saved position", "move"]
+src = "GCodes/GCodes.cpp:2016, GCodes/GCodes.cpp:1814, GCodes/GCodes.cpp:1828, GCodes/GCodes.cpp:2038, GCodes/GCodes.cpp:2170, Movement/DDA.cpp:1879"
 
 [[row]]
 commands = ["G2", "G3"]
 examples = ["G2 X10.2 Y10 I0.1 J0 E1 F1200", "G3 X10.2 Y10.2 Z0.6 I0.1 J0.1 E0.4", "G2 I0.1 J0 E1", "G2 X11 Y10 R8 E1", "G3 X12 Y12 E1 F1500", "G2 X10.2 Z0.5 I0.1 K0.1 E0.3"]
-forms = ["G2 X11 R0 E1"]
+forms = ["G2 X11 R0 E1", "G2 X11 R8 F0 E1"]
 what = "Arc. The end is modelled, not the path"
 [row.klipper]
 do = ["when distance = relative: stop", "when R: stop", "when no centre: stop", "when F <= 0: stop", "feedrate = F", "arc"]
@@ -485,7 +485,7 @@ src = "extras/gcode_arcs.py:60"
 do = ["when F > 0: feedrate = F * units", "when no R and no centre: ignore", "when R = 0: ignore", "arc"]
 src = "src/gcode/motion/G2_G3.cpp:425, src/gcode/motion/G2_G3.cpp:487"
 [row.rrf]
-do = ["when no R and no centre: stop", "when R = 0: stop", "feedrate = F * units", "when f_mode = time: forget feedrate: F is a time after G93", "arc"]
+do = ["when no R and no centre: stop", "when R = 0: stop", "when f_mode = time and no F: stop", "when f_mode = time and F <= 0: stop", "when f_mode = rate: feedrate = F * units", "arc"]
 src = "GCodes/GCodes.cpp:2483, GCodes/GCodes.cpp:2589, GCodes/GCodes.cpp:2780"
 
 [[row]]
@@ -502,7 +502,7 @@ do = []
 may = ["retracted oz: a build with FWRETRACT retracts, and M207 Z lifts the head"]
 src = "src/gcode/gcode.cpp:374, src/feature/fwretract.cpp:95, src/feature/fwretract.cpp:144"
 [row.rrf]
-do = ["when no L and no P and no R and no S and no axis: firmware retraction", "when L != 1: forget position hx hy hz: a workplace gets another offset", "when L != 1: ignore", "nozzle[P | tool] = S", "when axis: forget position: the tool gets another offset"]
+do = ["when no L and no P and no R and no S and no axis: firmware retraction", "when L != 1: forget position hx hy hz: a workplace gets another offset", "when L != 1: ignore", "nozzle[int(P) | tool] = S", "when axis: forget position: the tool gets another offset"]
 may = ["when no L and no P and no R and no S: oz: M207 Z lifts the head"]
 src = "GCodes/GCodes2.cpp:265, GCodes/GCodes.cpp:3540, GCodes/GCodes.cpp:4125, GCodes/GCodes.cpp:4135"
 
@@ -773,7 +773,7 @@ examples = ["G53 G1 X5"]
 what = "The rest of the line in machine coordinates"
 klipper = "unknown"
 [row.rrf]
-do = ["lose position: machine coordinates are not modelled"]
+do = ["lose x y z: machine coordinates are not modelled"]
 src = "GCodes/GCodes2.cpp:491, GCodes/GCodeBuffer/StringParser.cpp:1174"
 [row.marlin]
 do = []
@@ -826,9 +826,8 @@ do = []
 src = "src/gcode/gcode.cpp:685, src/gcode/gcode.cpp:686"
 note = "Endstops on and off."
 [row.rrf]
-do = ["when NAME = M121: forget modes feedrate: the values that were saved are not modelled"]
-src = "GCodes/GCodes2.cpp:2199"
-note = "It would bring back f_mode too, which counts only if G93 or G94 stands between the two."
+do = ["when NAME = M121: forget modes feedrate f_mode: the values that were saved are not modelled"]
+src = "GCodes/GCodes2.cpp:2199, GCodes/GCodeMachineState.cpp:59"
 
 [[row]]
 commands = ["M501", "M502"]
@@ -880,8 +879,8 @@ what = "Flow factor"
 do = ["when S <= 0: stop", "flow = S / 100 | 1"]
 src = "extras/gcode_move.py:200"
 [row.marlin]
-do = ["flow[T | tool] = int(S) / 100"]
-src = "src/gcode/config/M221.cpp:31"
+do = ["flow[byte(T) | tool] = int(S) / 100"]
+src = "src/gcode/gcode.cpp:137, src/gcode/parser.h:286, src/gcode/config/M221.cpp:31"
 [row.rrf]
 do = ["when S < 1: ignore", "when D: forget flow: D is an extruder, not a tool", "when no D: flow = S / 100"]
 src = "GCodes/GCodes2.cpp:2664"
@@ -915,11 +914,11 @@ whole = ["T"]
 do = ["when T < 0: stop", "nozzle[T | tool] = S | 0"]
 src = "kinematics/extruder.py:260"
 [row.marlin]
-do = ["when I: forget nozzle: a preset of the firmware", "when I: ignore", "nozzle[T | tool] = int(S)", "when F != 0: forget nozzle: AUTOTEMP changes the target with the speed"]
-src = "src/gcode/temp/M104_M109.cpp:72, src/module/planner.cpp:1473, Configuration_adv.h:446"
+do = ["when I: forget nozzle: a preset of the firmware", "when I: ignore", "nozzle[byte(T) | tool] = int(S)", "when F != 0: forget nozzle: AUTOTEMP changes the target with the speed"]
+src = "src/gcode/temp/M104_M109.cpp:72, src/gcode/gcode.cpp:137, src/gcode/parser.h:286, src/module/planner.cpp:1473, Configuration_adv.h:446"
 [row.rrf]
-do = ["nozzle[T | tool | 0] = R | S"]
-src = "GCodes/GCodes2.cpp:1788"
+do = ["nozzle[int(T) | tool | 0] = R | S"]
+src = "GCodes/GCodes2.cpp:1788, GCodes/GCodes2.cpp:1821, GCodes/GCodeBuffer/StringParser.cpp:1977"
 
 [[row]]
 commands = ["M109"]
@@ -931,10 +930,10 @@ whole = ["T"]
 do = ["when T < 0: stop", "nozzle[T | tool] = S | 0"]
 src = "kinematics/extruder.py:277"
 [row.marlin]
-do = ["when I: forget nozzle: a preset of the firmware", "when I: ignore", "nozzle[T | tool] = int(S) | int(R)", "when F != 0: forget nozzle: AUTOTEMP changes the target with the speed"]
-src = "src/gcode/temp/M104_M109.cpp:99, src/module/planner.cpp:1473, Configuration_adv.h:446"
+do = ["when I: forget nozzle: a preset of the firmware", "when I: ignore", "nozzle[byte(T) | tool] = int(S) | int(R)", "when F != 0: forget nozzle: AUTOTEMP changes the target with the speed"]
+src = "src/gcode/temp/M104_M109.cpp:99, src/gcode/gcode.cpp:137, src/gcode/parser.h:286, src/module/planner.cpp:1473, Configuration_adv.h:446"
 [row.rrf]
-do = ["nozzle[T | tool | 0] = R | S", "when tool = none and R: tool = T | 0", "when tool = none and S: tool = T | 0"]
+do = ["when T < 0: ignore", "nozzle[int(T) | tool | 0] = R | S", "when tool = none and R: tool = int(T) | 0", "when tool = none and S: tool = int(T) | 0"]
 may = ["when tool = none and R: position e nozzle fan retracted: it selects a tool, with the tool change files", "when tool = none and S: position e nozzle fan retracted: it selects a tool, with the tool change files"]
 src = "GCodes/GCodes2.cpp:1766, GCodes/GCodes2.cpp:1851, GCodes/GCodes4.cpp:330"
 
@@ -1023,7 +1022,7 @@ what = "Temperatures of a tool"
 klipper = "unknown"
 marlin = "unknown"
 [row.rrf]
-do = ["nozzle[P | tool] = S", "when A: forget nozzle: A turns the heaters of a tool off or to standby"]
+do = ["nozzle[int(P) | tool] = S", "when A: forget nozzle: A turns the heaters of a tool off or to standby"]
 src = "GCodes/GCodes2.cpp:3783, GCodes/GCodes.cpp:3540"
 
 [[row]]

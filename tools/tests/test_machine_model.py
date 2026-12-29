@@ -84,6 +84,24 @@ class Interpreter(unittest.TestCase):
         self.assertEqual(printer.line("G1 X1E1").after["x"], 1)
         self.assertEqual(Printer("rrf", bare=True).line("G1 X1E1").after["x"], 10)
 
+    def test_a_row_added_later_counts_for_a_line_read_before(self):
+        printer = Printer("klipper", bare=True)
+        printer.line("MY_ROW X=1")
+        printer.rows = {**printer.rows, "MY_ROW": {"klipper": {"do": ["x = X"]}}}
+        self.assertEqual(printer.line("MY_ROW X=1").after["x"], 1)
+
+    def test_a_feedrate_that_is_a_time(self):
+        lines = run("T0\nG1 X1 F600\nG93\nG1 X2 F9\nG94\nG1 X3", "rrf", bare=True)
+        self.assertEqual([lines[1].moves[0].feedrate, lines[5].moves[0].feedrate], [600, 600])
+        self.assertFalse(known(lines[3].moves[0].feedrate))
+
+    def test_a_move_to_a_place_that_nobody_knows(self):
+        for line in ("G1 X5 R1", "G53 G1 X5", "G1 X5 H2"):
+            printed = run(f"G1 X1 Y2 E1\nG92 X3\n{line}\nG1 X7", "rrf", bare=True)
+            self.assertFalse(any(map(known, printed[2].moves[0].end)), line)
+            self.assertEqual((printed[3].after["x"], printed[3].after["ox"]), (7, -2), line)
+            self.assertEqual(printed[3].moves[0].end[0], 5)
+
     def test_a_long_line(self):
         self.each("G1 " + " " * 100 + "X5", "x", 5, 0, 5)
 
@@ -208,7 +226,7 @@ class Interpreter(unittest.TestCase):
 
     def test_lines_that_may_not_run(self):
         for word in ("if x", "elif x", "else", "while x"):
-            after = end(f"M106 S51 / {word} /   M107 /   G1 X5 / M140 S60 / G1 Y5", "rrf").after
+            after = end(f"M106 S51 / {word} /   M107 /   G1 X5 / M140 S60 / G1 Y5 F600", "rrf").after
             self.assertFalse(known(after["fan"]) or known(after["x"]), word)
             self.assertEqual(after["bed"], 60)
         same = end("M106 S51 / if x /   M106 S51 / ; a comment /     M107", "rrf")
@@ -217,6 +235,12 @@ class Interpreter(unittest.TestCase):
         self.assertFalse(known(end("if x /   G1 X5", "rrf").moves[0].end[0]))
         self.assertFalse(known(end("if x /  M0 / M400", "rrf").after["fan"]))
         self.assertFalse(end("if x /  M0 / M400", "rrf").stopped)
+        # The block of the outer `if` goes on after the inner one, and a tab is up to four spaces.
+        for program in ("M106 S51 / if x /   if y /     M400 /   M107", "M106 S51 / if x / \tif y / \t\tM400 / \tM107",
+                        "M106 S51 / if x / \tM400 /     M107", "M106 S51 /   if x / \tM107",
+                        "M106 S51 / \tif x /       M107"):
+            self.assertFalse(known(end(program, "rrf").after["fan"]), program)
+        self.assertEqual(end("M106 S51 / \tif x /     M107", "rrf").after["fan"], 0)
         nozzle = end("M104 T0 S200 / M104 T1 S190 / if x /   M104 T0 S100", "rrf").after["nozzle"]
         self.assertFalse(known(nozzle[0]))
         self.assertEqual(nozzle[1], 190)
@@ -349,7 +373,7 @@ class Table(unittest.TestCase):
             cell("T", "rrf", "do", "tool = none", "tool = nobody"),
             cell("G93", "rrf", "do", "= rate", "= speed"),
             cell("control flow", "rrf", "do", "= while", "= whlie"),
-            cell("G1", "rrf", "do", "lose position", "lose postion"),
+            cell("G1", "rrf", "do", "lose x y z:", "lose x y w:"),
             lambda t: self.row(t, "M104")["klipper"].update(whole=["TT"]),
             lambda t: self.rule(t, "repeated")["rrf"].update({"is": "frist"}),
             lambda t: self.rule(t, "relative_e_counts")["rrf"].update({"is": 0}),
