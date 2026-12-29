@@ -12,10 +12,10 @@ Paths without a folder are in `crates/core/src`.
 
 | ID | Kind | What | Where | Evidence | State |
 |---|---|---|---|---|---|
-| F1 | defect | `G0` with extrusion below the minimum temperature gives only a warning | `verify.rs:1320` | reproduced | open, #383 |
-| F2 | defect | Flow limit not checked when the start position is unknown, and the report does not say so | `verify.rs:1285` | reproduced | open, #383 |
+| F1 | defect | `G0` with extrusion below the minimum temperature gives only a warning | `verify.rs:1320` | reproduced | fixed, #399 |
+| F2 | defect | Flow limit not checked when the start position or feedrate is unknown, and the report does not say so | `verify.rs:1285` | reproduced | fixed, #399; not after homing, see F32 |
 | F3 | defect | `--monotonic-z` compares only the ends of a move, so a spline can dip | `verify.rs:1308` | read in code | open, #384 |
-| F4 | defect | `M104 S200 T1` changes the active tool | `gcode.rs:699` | reproduced | open, #385 |
+| F4 | defect | `M104 S200 T1` changes the active tool; it also hides cold extrusion after `M104 T1 S20` / `T1` | `gcode.rs:699` | reproduced | open, #385 |
 | F5 | gap | No independent program checked rewritten printer G-code | `tools/klipper_motion_diff.py` | Klipper | fixed for `--mode safe`, #398 |
 | F6 | unknown | Whether `M221` flow applies to retractions; needs a real printer | [limitations](14-known-limitations.md) | not decided | open, #391 |
 | F7 | unknown | `balanced` can write `F0` | `optimize/adaptive_speed.rs` | tried, not reproduced | open |
@@ -39,3 +39,9 @@ Paths without a folder are in `crates/core/src`.
 | F25 | defect | Coasting, reordering and merging lost retractions or changed the bead | `optimize/` | reproduced | fixed, #392 |
 | F26 | defect | Safety hooks passed files they could not check | `integrations/` | reproduced | fixed, #367 |
 | F27 | defect | Arc fitting turned corners into arcs | `optimize/arc.rs` | reproduced | disabled in #367 |
+| F28 | defect | `speed` and `first-layer-speed` are skipped without notice when the start position is unknown | `verify.rs` | reproduced | open |
+| F29 | defect | `bead`, `bead-volume`, `first-layer-height`, `monotonic-z` and the distance in `travel-without-retraction` are skipped the same way | `verify.rs` | read in code | open |
+| F30 | defect | Flow is overstated when only some start axes are unknown, so `max-flow` can fail a harmless move | `gcode/lift.rs`, `verify.rs` | reproduced | open |
+| F31 | defect | A wipe from an unknown start is judged as a stationary retraction and can fail its limits | `verify.rs` | reproduced | open |
+| F32 | defect | The importer keeps the old position across `G28`, so `M83`, `M104 S200`, `G1 X200 Y0 Z0.2 F6000`, `G28`, `G1 X200 E50` passes `verify --max-flow 10` as a prime | `gcode/lift.rs`, `Other` branch | reproduced | open |
+| F33 | defect | An authored unretract has volume 0, so `--min-temp` does not see that it is cold, while its emitted G-code fails | `verify.rs`, cold-extrusion | reproduced | open |

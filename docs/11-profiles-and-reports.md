@@ -169,7 +169,7 @@ are warnings.
 | `max-flow` | error | volumetric flow exceeds the ceiling, on a move that deposits along a path | `material.max_volumetric_flow_mm3_s` |
 | `speed` | error | an extruding feedrate is outside the allowed range | `machine.feedrate_range` |
 | `monotonic-z` | error | Z decreases where it must be non-decreasing | `process.monotonic_z` |
-| `cold-extrusion` | error | extruding below the minimum nozzle temperature | `material.min_nozzle_temperature_c` |
+| `cold-extrusion` | error | extruding below the minimum nozzle temperature, in a `G0` as well | `material.min_nozzle_temperature_c` |
 | `retraction-distance` | error | a **pure** (stationary) retraction distance exceeds the limit | `process.max_retraction_distance` |
 | `retraction-speed` | error | a **pure** (stationary) retraction/unretraction speed exceeds the limit | `process.max_retraction_speed` |
 | `travel-without-retraction` | **warning** | a travel run exceeds the allowed distance without a retraction | `process.max_travel_without_retraction` |
@@ -177,7 +177,7 @@ are warnings.
 | `first-layer-speed` | **warning** | the first-layer speed of a bead laid along a path is outside the allowed range | `process.first_layer_speed_range` |
 | `peak-acceleration` | error | an arc's centripetal acceleration exceeds the machine's max acceleration | `machine.kinematics.max_acceleration_mm_s2` |
 | `junction-velocity` | **warning** | a junction is entered faster than its direction change allows | `machine.kinematics.max_junction_velocity_mm_s` |
-| `unmodeled-gcode` | **warning** | imported/manual G-code is preserved but is outside the verifier's semantic model | always active when present |
+| `unmodeled-gcode` | **warning** | imported/manual G-code is preserved but is outside the verifier's semantic model, or the flow of a move could not be checked because its start or feedrate is unknown | always active when present |
 | `continuity` | error | a segment starts somewhere other than where the previous one ended | always active |
 | `negative-quantity` | error | a length, volume, speed or commanded spindle/laser power is negative, or a bead dimension is not positive | always active |
 | `segment-length` | error | a straight or stationary segment's length disagrees with its own endpoints | always active |
@@ -281,7 +281,11 @@ so neither distinguishes rows 1 and 2. The **geometric length** does, and the ru
   ceiling — and scoring it as a bead compares its volume against `length × width × height = 0`.
   `max-flow` deliberately does *not* also require `travel: false`: OrcaSlicer writes its purge lines as
   `G0` with an `E` word, and material pushed out that fast is a real flow event whatever the producer
-  called the move.
+  called the move. `cold-extrusion` does not require it either: a `G0` pushes cold filament like a `G1`.
+- **A move from an unknown position** (`G1 X10 Y0 Z0.2 E50` as the first line of a file) has a path, but
+  its length is unknown; a move before the first `F` has no known feedrate. With a flow ceiling set,
+  `max-flow` cannot judge either, and an `unmodeled-gcode` warning on that move says the flow was not
+  checked and what is missing. A prime or a retraction gets no such warning.
 - **Retraction rules** (`retraction-speed`, `retraction-distance`) require the *absence* of a path. The
   commanded feedrate is only a retraction speed when the tool is stationary; on a wipe it is the wipe
   speed, and the `E` delta is a fraction of one retraction that OrcaSlicer's `retract_before_wipe` split
@@ -298,10 +302,10 @@ against no limits. A report therefore also carries:
 | Field | Meaning |
 |---|---|
 | `segments_inspected` | how many segments the pass saw; `0` is a vacuous pass |
-| `rules_evaluated` | the rule ids in force, in catalog order — clean under 11 is a weaker claim than clean under 27 |
+| `rules_evaluated` | the rule ids in force, in catalog order — clean under 11 is a weaker claim than clean under 28 |
 | `contracts` | the limits checked against, so "`max_flow` was checked" is distinguishable from "checked against 1e9" |
 
-With no contracts supplied, 11 of the 27 rules are evaluated and 9 of those can produce an error. All
+With no contracts supplied, 11 of the 28 rules are evaluated and 8 of those can produce an error. All
 three fields are optional in `spec/dry-reports-v1.schema.json`, so reports written by older engines
 remain valid; consumers pinned to the *previous* schema text will reject newer reports, which is recorded
 as a breaking change in the changelog.

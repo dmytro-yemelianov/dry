@@ -35,7 +35,7 @@
     },
     "profilesReports": {
       "path": "docs/11-profiles-and-reports.md",
-      "sha256": "2bfd1504da87937a1bba509b7ca84d5c2dc628aacc24aadd009c54ac189c57c6"
+      "sha256": "e77577af596e40a04ac1818d46f22628530f8119b562775908d0ee3711b99961"
     },
     "supportMatrix": {
       "path": "docs/16-support-matrix.md",
