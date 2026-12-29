@@ -1,8 +1,8 @@
-use super::rewrite::{dropped_word, standalone_feedrate, SourceContext};
+use super::rewrite::{dropped_word, standalone_feedrate, Agreed, SourceContext};
 use super::{
-    parse_gcode_lines_with_state, DistanceMode, ExtrusionMode, GcodeModalState, GcodeParseError,
-    GcodeParser, GcodeRecord, MotionMode, ParsedGcodeLine, ProcessCommand, StateCommand, UnitMode,
-    FIRST_PSEUDO_TOOL,
+    hotend_index, parse_gcode_lines_with_state, DistanceMode, ExtrusionMode, GcodeModalState,
+    GcodeParseError, GcodeParser, GcodeRecord, MotionMode, ParsedGcodeLine, ProcessCommand,
+    SeveralCommands, StateCommand, UnitMode, FIRST_PSEUDO_TOOL,
 };
 use crate::emit::Kinematics;
 use crate::ir::{Meta, Segment, SegmentKind, Toolpath};
@@ -181,6 +181,13 @@ impl ImportedGcode {
             ));
         }
 
+        if let Some(two) = (self.segment_source_lines.windows(2)).find(|pair| pair[0] == pair[1]) {
+            return Err(GcodeImportError::new(
+                two[0],
+                "this line has several moves, and one motion line cannot replace it",
+            ));
+        }
+
         let mut lines = self.source_lines.clone();
         for (segment, line) in motion_lines.iter().enumerate() {
             let source_line = self.segment_source_lines[segment];
@@ -228,17 +235,19 @@ impl ImportedGcode {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct LiftState {
     pos: [Option<f64>; 3],
     e: f64,
     feedrate: Option<f64>,
     /// The last temperature set without naming a tool, whichever tool was active.
     shared_temperature: Option<f64>,
-    /// What each tool was itself set to, by name or while it was active.
-    tool_temperatures: BTreeMap<u32, f64>,
-    /// Firmware starts with tool 0 active. `tool` stays `None` until the file selects one.
-    hotend: u32,
+    /// What each tool was itself set to, by name or while it was active. `None` is the active tool while it
+    /// is not known which one that is.
+    tool_temperatures: BTreeMap<Option<u32>, f64>,
+    /// Firmware starts with tool 0 active. `tool` stays `None` until the file selects one. This is `None`
+    /// only after a line that some machines read as a tool change.
+    hotend: Option<u32>,
     /// Whether a heater command has named its tool. Until then the tools may be filaments that share one
     /// nozzle, and a tool change keeps the temperature. From then on a tool has only its own.
     names_hotends: bool,
@@ -259,7 +268,7 @@ impl Default for LiftState {
             feedrate: None,
             shared_temperature: None,
             tool_temperatures: BTreeMap::new(),
-            hotend: 0,
+            hotend: Some(0),
             names_hotends: false,
             fan: None,
             flow: 1.0,
@@ -276,6 +285,29 @@ impl LiftState {
             self.tool_temperatures.get(&self.hotend).copied()
         } else {
             self.shared_temperature
+        }
+    }
+
+    /// Unset what `other`, the same line as another machine reads it, has differently. Flow, `E`, feedrate
+    /// and position have no unset state that the parts after import can handle, so they stay as they are
+    /// here, and the line is reported.
+    fn keep_agreed(&mut self, other: &LiftState) {
+        let active = self
+            .temperature()
+            .filter(|_| self.temperature() == other.temperature());
+        self.names_hotends |= other.names_hotends;
+        let unset = |value: &mut Option<f64>, other| *value = value.filter(|_| *value == other);
+        unset(&mut self.shared_temperature, other.shared_temperature);
+        unset(&mut self.fan, other.fan);
+        self.tool = self.tool.filter(|_| self.tool == other.tool);
+        self.tool_temperatures
+            .retain(|tool, value| other.tool_temperatures.get(tool) == Some(value));
+        if self.hotend != other.hotend {
+            self.hotend = None;
+            self.tool_temperatures.remove(&None);
+            if let Some(active) = active {
+                self.tool_temperatures.insert(None, active);
+            }
         }
     }
 }
@@ -349,9 +381,12 @@ where
     I: IntoIterator<Item = ParsedGcodeLine>,
 {
     validate_params(params)?;
-    let filament_area = filament_area(params.filament_diameter);
-    let width = params.line_width.map(Length::mm);
-    let height = params.layer_height.map(Length::mm);
+    let shape = Shape {
+        filament_area: filament_area(params.filament_diameter),
+        width: params.line_width.map(Length::mm),
+        height: params.layer_height.map(Length::mm),
+        kinematics: params.kinematics,
+    };
     let mut state = LiftState::default();
     let mut segments = Vec::new();
     let mut source_lines = Vec::new();
@@ -364,70 +399,27 @@ where
     for line in lines {
         source_lines.push(line.raw.clone());
         source_line_segments.push(None);
-        match &line.record {
-            // An arc in another plane, or about an absolute centre, has no form in the IR. It is
-            // reported below; the gap it leaves is a `continuity` error, which a wrong arc would hide.
-            GcodeRecord::Motion(motion) if context.is_foreign_arc(&line) => {
-                let factor = unit_factor(motion.state.units);
-                if let Some(f) = motion.f {
-                    state.feedrate = Some(checked_feedrate(f, factor, motion.source_line)?);
-                }
-                let mode = motion.state.distance_mode;
-                for (axis, value) in [motion.x, motion.y, motion.z].into_iter().enumerate() {
-                    state.pos[axis] = apply_axis(state.pos[axis], value, mode, factor);
-                }
-                extrusion_delta(motion, &mut state, factor);
-                unmodeled_commands.push(unmodeled(
-                    &line,
-                    'G',
-                    if motion.mode == MotionMode::ClockwiseArc {
-                        2.0
-                    } else {
-                        3.0
-                    },
-                ));
+        let several = SeveralCommands::split(&line, context.modes())
+            .filter(|_| context.is_read_by_a_printer(&line));
+        let (lifted, left_out, agreed) = match several {
+            Some(several) => {
+                let (lifted, left_out, agreed) =
+                    run_several(&line, &several, &context, &shape, &mut state)?;
+                (lifted, left_out, Some(agreed))
             }
-            GcodeRecord::Motion(motion) => {
-                if let Some(segment) = lift_motion(
-                    motion,
-                    filament_area,
-                    width,
-                    height,
-                    params.kinematics,
-                    &mut state,
-                )? {
-                    let segment_idx = segments.len();
-                    segments.push(segment);
-                    segment_source_lines.push(motion.source_line);
-                    if let Some(slot) = source_line_segments.last_mut() {
-                        *slot = Some(segment_idx);
-                    }
-                } else {
-                    // A dwell whose time is not in `S` or `P` (`G4 X2`).
-                    unmodeled_commands.push(unmodeled(&line, 'G', 4.0));
-                }
+            None => {
+                let foreign_arc = context.is_foreign_arc(&line);
+                let (segment, left_out) = run_command(&line, foreign_arc, &shape, &mut state)?;
+                (segment.into_iter().collect(), left_out, None)
             }
-            GcodeRecord::State(StateCommand::SetPosition) => apply_g92(&line, &mut state)?,
-            GcodeRecord::Process(command) => apply_process(*command, &mut state),
-            GcodeRecord::Other { letter, value } => {
-                unmodeled_commands.push(unmodeled(&line, *letter, *value));
-            }
-            _ => {}
+        };
+        if let (Some(slot), false) = (source_line_segments.last_mut(), lifted.is_empty()) {
+            *slot = Some(segments.len());
         }
-        if let Some(word) = dropped_word(&line) {
-            // An arc that was not lifted is on the list already.
-            if unmodeled_commands
-                .last()
-                .is_none_or(|last| last.source_line != line.source_line)
-            {
-                unmodeled_commands.push(unmodeled(&line, word.letter, word.value));
-            }
-        }
-        if let Some(f) = standalone_feedrate(&line) {
-            let factor = unit_factor(line.state_after.units);
-            state.feedrate = Some(checked_feedrate(f, factor, line.source_line)?);
-        }
-        context.push(&line, state.e, state.feedrate, state.flow);
+        segment_source_lines.extend(lifted.iter().map(|_| line.source_line));
+        segments.extend(lifted);
+        unmodeled_commands.extend(left_out);
+        context.push(&line, state.e, state.feedrate, state.flow, agreed);
     }
 
     Ok(ImportedGcode {
@@ -447,6 +439,152 @@ where
         unmodeled_commands,
         context,
     })
+}
+
+/// What the import parameters say about every move.
+struct Shape {
+    filament_area: Area,
+    width: Option<Length>,
+    height: Option<Length>,
+    kinematics: Option<Kinematics>,
+}
+
+/// Apply one command to `state`. Gives its segment, and the command itself if the IR does not carry it all.
+fn run_command(
+    line: &ParsedGcodeLine,
+    foreign_arc: bool,
+    shape: &Shape,
+    state: &mut LiftState,
+) -> Result<(Option<Segment>, Option<UnmodeledGcode>), GcodeImportError> {
+    let mut lifted = None;
+    let mut left_out = None;
+    match &line.record {
+        // An arc in another plane, or about an absolute centre, has no form in the IR. It is
+        // reported below; the gap it leaves is a `continuity` error, which a wrong arc would hide.
+        GcodeRecord::Motion(motion) if foreign_arc => {
+            let factor = unit_factor(motion.state.units);
+            if let Some(f) = motion.f {
+                state.feedrate = Some(checked_feedrate(f, factor, motion.source_line)?);
+            }
+            let mode = motion.state.distance_mode;
+            for (axis, value) in [motion.x, motion.y, motion.z].into_iter().enumerate() {
+                state.pos[axis] = apply_axis(state.pos[axis], value, mode, factor);
+            }
+            extrusion_delta(motion, state, factor);
+            let code = if motion.mode == MotionMode::ClockwiseArc {
+                2.0
+            } else {
+                3.0
+            };
+            left_out = Some(unmodeled(line, 'G', code));
+        }
+        GcodeRecord::Motion(motion) => {
+            lifted = lift_motion(motion, shape, state)?;
+            if lifted.is_none() {
+                // A dwell whose time is not in `S` or `P` (`G4 X2`).
+                left_out = Some(unmodeled(line, 'G', 4.0));
+            }
+        }
+        GcodeRecord::State(StateCommand::SetPosition) => apply_g92(line, state)?,
+        GcodeRecord::Process(command) => apply_process(*command, state),
+        GcodeRecord::Other { letter, value } => {
+            left_out = Some(unmodeled(line, *letter, *value));
+        }
+        _ => {}
+    }
+    if let Some(word) = dropped_word(line) {
+        // An arc that was not lifted is named already.
+        left_out = left_out.or_else(|| Some(unmodeled(line, word.letter, word.value)));
+    }
+    if let Some(f) = standalone_feedrate(line) {
+        let factor = unit_factor(line.state_after.units);
+        state.feedrate = Some(checked_feedrate(f, factor, line.source_line)?);
+    }
+    Ok((lifted, left_out))
+}
+
+/// Whether the machine stands still, as after a `G1` without words.
+fn is_idle(segment: &Segment) -> bool {
+    segment.kind == SegmentKind::Line
+        && segment.start == segment.end
+        && segment.filament == Length::ZERO
+}
+
+/// Apply a line with several commands to `state`, once for each way that machines read it.
+///
+/// The moves, flow, `E`, feedrate, position and modes are those of a machine that runs every command, or if
+/// it makes no move, those of the others. The temperature, tool and fan stay set only if all machines
+/// agree. The line is reported if they do not, or if a command on it is left out.
+fn run_several(
+    line: &ParsedGcodeLine,
+    several: &SeveralCommands,
+    context: &SourceContext,
+    shape: &Shape,
+    state: &mut LiftState,
+) -> Result<(Vec<Segment>, Option<UnmodeledGcode>, Agreed), GcodeImportError> {
+    let mut one = state.clone();
+    let foreign_arc = context.is_foreign_arc_of(&several.first, line);
+    // Words of another command can make a move that no machine would run (`G2 ... M205 X8`).
+    let first = run_command(&several.first, foreign_arc, shape, &mut one);
+    let first = first.map_or(None, |(segment, _)| segment);
+
+    let mut segments = Vec::new();
+    let mut left_out = None;
+    for command in &several.each {
+        let foreign_arc = context.is_foreign_arc_of(command, line);
+        let (segment, unmodeled) = run_command(command, foreign_arc, shape, state)?;
+        segments.extend(segment);
+        left_out = left_out.or(unmodeled);
+    }
+
+    // The parser has the modes that every command sets, but not those behind a word it cannot read.
+    let modes = line.state_after;
+    let agree = |same: fn(&GcodeModalState, &GcodeModalState) -> bool| {
+        let last = several.each.last().unwrap_or(&several.first);
+        same(&several.first.state_after, &modes) && same(&last.state_after, &modes)
+    };
+    let agreed = Agreed {
+        units: agree(|a, b| a.units == b.units),
+        distance: agree(|a, b| a.distance_mode == b.distance_mode),
+        extrusion: agree(|a, b| a.extrusion_mode == b.extrusion_mode),
+        motion: agree(|a, b| a.motion == b.motion),
+        pos: one.pos == state.pos,
+        e: one.e == state.e,
+        feed: one.feedrate == state.feedrate,
+        flow: one.flow == state.flow,
+    };
+    let moved = segments.iter().eq(&first);
+    if segments.iter().all(is_idle) {
+        // `G1 M106 S255 X20 E1` moves only where `X20` is not a parameter of `M106`.
+        if let Some(segment) = first {
+            segments = vec![segment];
+            (state.pos, state.e, state.feedrate) = (one.pos, one.e, one.feedrate);
+        }
+    }
+    let modes_agree = agreed.units && agreed.distance && agreed.extrusion;
+    let same = modes_agree && moved && one == *state;
+    state.keep_agreed(&one);
+    if let Some(tool) = several.stray_tool.and_then(|word| hotend_index(word.value)) {
+        let mut mill = state.clone();
+        apply_process(ProcessCommand::Tool(tool), &mut mill);
+        state.keep_agreed(&mill);
+    }
+
+    // The name that a reader has to look up: a command that is left out, or else the one that not every
+    // machine runs.
+    let report = several
+        .stray_tool
+        .map(|word| unmodeled(line, word.letter, word.value))
+        .or(left_out.map(|command| UnmodeledGcode {
+            raw: line.raw.clone(),
+            ..command
+        }))
+        .or_else(|| {
+            let differs = || several.each.get(1).filter(|_| !same)?.words.first();
+            let word = several.unreadable.as_ref().or_else(differs)?;
+            Some(unmodeled(line, word.letter, word.value))
+        });
+    Ok((segments, report, agreed))
 }
 
 fn unmodeled(line: &ParsedGcodeLine, letter: char, value: f64) -> UnmodeledGcode {
@@ -626,12 +764,15 @@ fn lift_orientation(
 
 fn lift_motion(
     motion: &super::MotionRecord,
-    filament_area: Area,
-    width: Option<Length>,
-    height: Option<Length>,
-    kinematics: Option<Kinematics>,
+    shape: &Shape,
     state: &mut LiftState,
 ) -> Result<Option<Segment>, GcodeImportError> {
+    let Shape {
+        filament_area,
+        width,
+        height,
+        kinematics,
+    } = *shape;
     let factor = unit_factor(motion.state.units);
     if let Some(f) = motion.f {
         state.feedrate = Some(checked_feedrate(f, factor, motion.source_line)?);
@@ -830,18 +971,26 @@ fn apply_process(command: ProcessCommand, state: &mut LiftState) {
     match command {
         ProcessCommand::NozzleTemperature(temp) => {
             state.shared_temperature = Some(temp);
+            if state.hotend.is_none() {
+                // It is one of the others that now has this temperature.
+                state.tool_temperatures.retain(|_, other| *other == temp);
+            }
             state.tool_temperatures.insert(state.hotend, temp);
         }
         ProcessCommand::ToolTemperature { tool, temperature } => {
             state.names_hotends = true;
-            state.tool_temperatures.insert(tool, temperature);
+            // This may be the tool that is active and not known.
+            if state.tool_temperatures.get(&None) != Some(&temperature) {
+                state.tool_temperatures.remove(&None);
+            }
+            state.tool_temperatures.insert(Some(tool), temperature);
         }
         ProcessCommand::Fan(speed) => state.fan = Some(speed),
         ProcessCommand::Flow(ratio) => state.flow = ratio,
         ProcessCommand::Tool(index) => {
             state.tool = Some(index);
             if index < FIRST_PSEUDO_TOOL {
-                state.hotend = index;
+                state.hotend = Some(index);
             }
         }
     }

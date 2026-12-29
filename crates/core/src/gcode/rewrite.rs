@@ -479,6 +479,19 @@ pub(super) struct SourceContext {
     lines: Vec<LineTraits>,
 }
 
+/// Which running values every firmware agrees on after a line with several commands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Agreed {
+    pub units: bool,
+    pub distance: bool,
+    pub extrusion: bool,
+    pub motion: bool,
+    pub pos: bool,
+    pub e: bool,
+    pub feed: bool,
+    pub flow: bool,
+}
+
 /// What a line that is not plain motion may change.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 struct Effect {
@@ -546,7 +559,7 @@ fn owns_its_parameters(line: &ParsedGcodeLine) -> bool {
 }
 
 /// The parser kept the command and gave up on the rest of the line.
-fn is_degraded(line: &ParsedGcodeLine) -> bool {
+pub(super) fn is_degraded(line: &ParsedGcodeLine) -> bool {
     let code = line.raw.split([';', '*']).next().unwrap_or("");
     code.chars().filter(char::is_ascii_alphabetic).count() > line.words.len()
 }
@@ -717,6 +730,20 @@ fn beside_tool_change(line: &ParsedGcodeLine) -> Option<super::GcodeWord> {
     })
 }
 
+/// Whether import, with one record a line, may drop a command of `line` that mills do not have, or a `T`,
+/// without a report.
+fn loses_a_command(line: &ParsedGcodeLine) -> bool {
+    dropped_word(line).is_none()
+        && line
+            .words
+            .iter()
+            .any(|word| match (word.letter, tenths(word.value)) {
+                // `M96`-`M99` jump and call.
+                ('M', code) => code >= 800 && !(960..=990).contains(&code),
+                (letter, _) => letter == 'T',
+            })
+}
+
 impl SourceContext {
     pub(super) fn new(modes: GcodeModalState, lines: &[ParsedGcodeLine]) -> Self {
         let flow = ControlFlow::scan(lines);
@@ -750,19 +777,42 @@ impl SourceContext {
     /// Whether `line` is an arc that the importer's in-plane, incremental-centre geometry would misread.
     /// Call before [`SourceContext::push`].
     pub(super) fn is_foreign_arc(&self, line: &ParsedGcodeLine) -> bool {
+        self.is_foreign_arc_of(line, line)
+    }
+
+    /// The same for `command`, one of several on `line`.
+    pub(super) fn is_foreign_arc_of(
+        &self,
+        command: &ParsedGcodeLine,
+        line: &ParsedGcodeLine,
+    ) -> bool {
         let mut assumed = self.states[self.states.len() - 1].assumed;
         assumed.apply(line, self.flow.comments);
-        matches!(&line.record, GcodeRecord::Motion(motion) if is_arc(motion.mode))
+        matches!(&command.record, GcodeRecord::Motion(motion) if is_arc(motion.mode))
             && !(assumed.plane && assumed.centres)
     }
 
-    /// Record one line, with the importer's running values after it.
+    /// The modes in force after the lines recorded so far.
+    pub(super) fn modes(&self) -> GcodeModalState {
+        self.states[self.states.len() - 1].modes
+    }
+
+    /// Whether printer firmware reads the program, so that several commands on `line` are a question. A
+    /// mill obeys them all. A program that neither prints nor shows a mill's commands may be either, so
+    /// there only a line of which import may lose a printer's command is one.
+    pub(super) fn is_read_by_a_printer(&self, line: &ParsedGcodeLine) -> bool {
+        self.prints || (self.cnc.is_none() && loses_a_command(line))
+    }
+
+    /// Record one line, with the importer's running values after it. `agreed` is given for a line with
+    /// several commands.
     pub(super) fn push(
         &mut self,
         line: &ParsedGcodeLine,
         e: f64,
         feedrate: Option<f64>,
         flow: f64,
+        agreed: Option<Agreed>,
     ) {
         let mut before = self.states[self.states.len() - 1];
         let target = self.flow.is_target(line);
@@ -888,6 +938,21 @@ impl SourceContext {
             known = Known::NOTHING;
             traits.moves = true;
             traits.resets_feed = true;
+        }
+        if let Some(agreed) = agreed {
+            // Such a line can take knowledge away, but adds none: Marlin does not run the `G90` of
+            // `G21 G90`. It cannot jump either, so in a program that does, every command runs.
+            let stated = |mode: bool| mode || self.flow.jumps;
+            assumed.units &= agreed.units && stated(before.assumed.units);
+            assumed.distance &= agreed.distance && stated(before.assumed.distance);
+            assumed.extrusion &= agreed.extrusion && stated(before.assumed.extrusion);
+            assumed.motion &= agreed.motion && stated(before.assumed.motion);
+            known.pos = known.pos.map(|known| known && agreed.pos);
+            known.e &= agreed.e;
+            known.feed &= agreed.feed && before.known.feed;
+            known.flow &= agreed.flow && before.known.flow;
+            traits.moves |= !agreed.pos;
+            traits.resets_feed |= !agreed.feed;
         }
         // Wherever control goes, bare axis words there continue the motion command.
         traits.continues_motion |= transfers_control(line);

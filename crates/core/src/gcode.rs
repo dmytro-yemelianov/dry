@@ -408,6 +408,10 @@ fn line_dialect(code: &str) -> LineDialect {
     let Some(command) = leading_command(code) else {
         return LineDialect::Motion;
     };
+    command_dialect(command)
+}
+
+fn command_dialect(command: GcodeWord) -> LineDialect {
     match (command.letter, rounded_code(command.value)) {
         ('G', Some(0..=4)) => LineDialect::Motion,
         // The non-motion commands `classify_record` reads words from, plus the mode commands whose
@@ -924,6 +928,199 @@ fn hotend_index(tool: f64) -> Option<u32> {
     rounded_code(tool)
         .and_then(|tool| u32::try_from(tool).ok())
         .filter(|tool| *tool < FIRST_PSEUDO_TOOL)
+}
+
+/// A line with several commands, as printer firmware reads it.
+///
+/// Read in the source of Klipper (57330fa), Marlin 2.1.2.5 and RepRapFirmware 3.5.4. On none of them does
+/// a `T` behind another command select a tool.
+struct SeveralCommands {
+    /// Marlin and Klipper: the first command, with the words of the others as its parameters. Of a letter
+    /// given twice, the last counts.
+    first: ParsedGcodeLine,
+    /// RepRapFirmware: each `G` and `M` starts a command, with the words up to the next as its parameters.
+    each: Vec<ParsedGcodeLine>,
+    /// A command that can only be named, not read: `G28 X G1 Xnope`.
+    unreadable: Option<GcodeWord>,
+    /// A `T` that does not begin the line, behind a command that has none (`G90 T1`). A mill obeys it.
+    stray_tool: Option<GcodeWord>,
+}
+
+impl SeveralCommands {
+    /// `None` for a line with at most one command. `modes` are the ones in force before the line.
+    fn split(line: &ParsedGcodeLine, modes: GcodeModalState) -> Option<Self> {
+        if rewrite::is_degraded(line) {
+            return Self::split_text(line, modes);
+        }
+        let mut parts: Vec<Vec<GcodeWord>> = vec![Vec::new()];
+        let mut command: Option<GcodeWord> = None;
+        let mut stray_tool = None;
+        for word in &line.words {
+            let begins_line = parts.len() == 1 && parts[0].iter().all(|word| word.letter == 'N');
+            match word.letter {
+                _ if command.is_some_and(|c| takes_free_text(&c)) => break,
+                'G' | 'M' => {
+                    if !begins_line {
+                        parts.push(Vec::new());
+                    }
+                    command = Some(*word);
+                }
+                'T' if begins_line => command = Some(*word),
+                'T' if word_value(parts.last().expect("never empty"), 'T').is_some()
+                    || !command.is_some_and(|c| owns_tool_word(&c)) =>
+                {
+                    stray_tool = Some(*word);
+                    continue;
+                }
+                _ => {}
+            }
+            parts.last_mut().expect("never empty").push(*word);
+        }
+        if parts.len() == 1 && stray_tool.is_none() {
+            return None;
+        }
+
+        let first = first_reading(&parts[0], &parts[1..], stray_tool);
+        parts[1..].iter_mut().for_each(drop_axis_words);
+        let mut running = modes;
+        Some(SeveralCommands {
+            first: line_of(line.source_line, first, &mut modes.clone()),
+            each: parts
+                .into_iter()
+                .map(|part| line_of(line.source_line, part, &mut running))
+                .collect(),
+            unreadable: None,
+            stray_tool,
+        })
+    }
+
+    /// The same for a line of which the parser kept only the command, such as `G28 X M104 S20`. A command
+    /// begins after a space here, because the text may be anything (`M624 A3G1=`).
+    fn split_text(line: &ParsedGcodeLine, modes: GcodeModalState) -> Option<Self> {
+        let code = strip_checksum(split_comment(&line.raw).0);
+        let bytes = code.as_bytes();
+        let mut quoted = false;
+        let mut starts = vec![0];
+        let mut command: Option<GcodeWord> = None;
+        let mut stray_tool = None;
+        for (at, byte) in bytes.iter().enumerate() {
+            quoted ^= *byte == b'"';
+            if command.is_some_and(|c| takes_free_text(&c)) {
+                break;
+            }
+            let begins = at == 0 || bytes[at - 1].is_ascii_whitespace();
+            if quoted || !begins || !byte.is_ascii_alphabetic() {
+                continue;
+            }
+            let word = leading_command(&code[at..]).filter(|_| !matches!(byte, b'N' | b'n'));
+            match word.filter(|word| matches!(word.letter, 'G' | 'M' | 'T')) {
+                Some(word) if word.letter != 'T' || command.is_none() => {
+                    if command.is_some() {
+                        starts.push(at);
+                    }
+                    command = Some(word);
+                }
+                Some(word) if !command.is_some_and(|c| owns_tool_word(&c)) => {
+                    stray_tool = Some(word);
+                }
+                _ => {}
+            }
+        }
+        if starts.len() == 1 && stray_tool.is_none() {
+            return None;
+        }
+        starts.push(code.len());
+        let mut running = modes;
+        let mut each = Vec::new();
+        let mut unreadable = None;
+        for ends in starts.windows(2) {
+            let part = &code[ends[0]..ends[1]];
+            match parse_line(line.source_line, part, &mut running) {
+                Ok(mut part) => {
+                    if !each.is_empty() {
+                        drop_axis_words(&mut part.words);
+                    }
+                    each.push(line_of(line.source_line, part.words, &mut running));
+                }
+                Err(_) => unreadable = unreadable.or_else(|| leading_command(part)),
+            }
+        }
+        let parts: Vec<_> = each.iter().map(|part| part.words.clone()).collect();
+        let words = first_reading(parts.first()?, &parts[1..], stray_tool);
+        let first = line_of(line.source_line, words, &mut modes.clone());
+        Some(SeveralCommands {
+            first,
+            each,
+            unreadable,
+            stray_tool,
+        })
+    }
+}
+
+/// The `first` command with the words that it takes from the others.
+fn first_reading(
+    first: &[GcodeWord],
+    others: &[Vec<GcodeWord>],
+    stray_tool: Option<GcodeWord>,
+) -> Vec<GcodeWord> {
+    let mut first = first.to_vec();
+    let Some(command) = first.iter().find(|word| word.letter != 'N').copied() else {
+        return first;
+    };
+    if reads_parameters(&command) {
+        first.extend(
+            others
+                .iter()
+                .flatten()
+                .filter(|word| !matches!(word.letter, 'G' | 'M')),
+        );
+        first.extend(stray_tool);
+    }
+    first
+}
+
+/// The `E37` of `M1006 A0 L100 M5 E37` moves nothing.
+fn drop_axis_words(part: &mut Vec<GcodeWord>) {
+    if part[0].letter == 'M' {
+        part.retain(|word| !matches!(word.letter, 'X'..='Z' | 'E' | 'I'..='K' | 'A'..='C'));
+    }
+}
+
+/// Whether a `T` behind `command` may belong to it: a parameter, the tool that a mill changes to, or
+/// something else about a command that import does not model (`M108 T1` selects on a Flashforge). What such
+/// a line does is settled as if it stood alone.
+fn owns_tool_word(command: &GcodeWord) -> bool {
+    takes_tool_parameter(command) || matches!(command_dialect(*command), LineDialect::Unmodeled(_))
+}
+
+/// Whether the first command of a line uses words that another command on the line brought.
+fn reads_parameters(command: &GcodeWord) -> bool {
+    match command.letter {
+        'G' => matches!(rounded_code(command.value), Some(0..=4 | 92)),
+        'M' => matches!(rounded_code(command.value), Some(104 | 106 | 109 | 221)),
+        _ => false,
+    }
+}
+
+/// `words` as a line of their own.
+fn line_of(
+    source_line: usize,
+    words: Vec<GcodeWord>,
+    modes: &mut GcodeModalState,
+) -> ParsedGcodeLine {
+    let record = classify_record(source_line, &words, modes);
+    let raw: Vec<String> = words
+        .iter()
+        .map(|word| format!("{}{}", word.letter, word.value))
+        .collect();
+    ParsedGcodeLine {
+        source_line,
+        raw: raw.join(" "),
+        comment: None,
+        words,
+        state_after: *modes,
+        record,
+    }
 }
 
 /// Whether an unmodeled RS-274 command leaves the axis words on its line to the active motion command.

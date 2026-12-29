@@ -401,6 +401,17 @@ fn upload_print_does_not_start_a_file_with_an_unchecked_rule() {
     assert!(stderr.contains("auto-print blocked because warning findings are present"));
 }
 
+/// Marlin and Klipper do not run the `M106` of this line, so the print does not start by itself (#413).
+#[cfg(feature = "moonraker")]
+#[test]
+fn upload_print_does_not_start_a_file_with_a_command_behind_another_one() {
+    let gcode = "M104 S210\nM83\nG1 X10 Y10 Z0.2 F6000\nG90 M106 S255\nG1 X60 E1.5 F1200\n";
+    let (code, paths, stderr) = upload_and_print("upload_two_commands.gcode", gcode);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(paths.is_empty(), "{paths:?}");
+    assert!(stderr.contains("line 4: M106 is preserved"), "{stderr}");
+}
+
 #[test]
 fn emit_reproduces_the_fixture_gcode() {
     let path = fixture("gcode", "square");
@@ -1607,6 +1618,45 @@ fn review_gcode_reports_unmodeled_commands_in_json() {
             && finding["source_line"] == 3
             && finding["message"].as_str().unwrap().contains("M84")
     }));
+}
+
+/// A heater command that only some firmware runs fails `--min-temp`, and its line is named by every
+/// command that imports (#413).
+#[test]
+fn a_command_behind_another_one_is_named_and_cannot_hide_cold_extrusion() {
+    let input = std::env::temp_dir().join(format!("dry-cli-two-{}.gcode", std::process::id()));
+    std::fs::write(
+        &input,
+        "M83\nM104 S200\nG1 X10 Y10 Z0.2 F6000\nG90 M104 S20\nG1 X20 E1\n",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(bin()).args(args).arg(&input).output().unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (out.status.success(), text(out.stdout), text(out.stderr))
+    };
+    let named = "M104 is preserved but not semantically verified: G90 M104 S20";
+    let (ok, text, _) = run(&["review-gcode", "--min-temp", "180"]);
+    assert!(
+        !ok && text.contains("cold-extrusion") && text.contains(named),
+        "{text}"
+    );
+    let (ok, json, _) = run(&["review-gcode", "--min-temp", "180", "--json"]);
+    let report: Value = serde_json::from_str(&json).unwrap();
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        !ok && findings
+            .iter()
+            .any(|f| f["message"] == named && f["source_line"] == 4)
+    );
+    let (ok, _, stderr) = run(&["import-gcode"]);
+    assert!(
+        ok && stderr.contains("line 4: M104 in \"G90 M104 S20\""),
+        "{stderr}"
+    );
+    let (ok, rewritten, _) = run(&["rewrite-gcode", "--mode", "safe"]);
+    let _ = std::fs::remove_file(&input);
+    assert!(ok && rewritten.contains("\nG90 M104 S20\n"), "{rewritten}");
 }
 
 /// A check that could not be made names its line and leaves the exit code alone; what is known is still
