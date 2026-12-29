@@ -28,8 +28,8 @@ features: one defect, or one feature, is one card.
 The steps are run by one tool, which refuses a step whose condition is not met:
 
 ```
-tools/card.py start ISSUE SLUG           # only a card that is next, in its own worktree
-tools/card.py check                      # every CI step that runs here
+tools/card.py start ISSUE SLUG           # only a card that is next, in its own worktree; `-`: no issue yet
+tools/card.py check                      # every CI step that runs here, the cheap ones first
 tools/card.py open --title T --body-file F
 tools/card.py wait PR
 tools/card.py merge PR --accepted SHA --rounds N    # only the commit the reviewer accepted, all checks green
@@ -44,18 +44,19 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
 
 ## Review
 
-- Before the review the author lists every route to the changed behaviour (commands and flags, bindings, buttons,
+- Before the review the author runs the cheap steps (formatting, `tools/metrics.py check`, `tools/check_system.py`,
+  `tools/check_test_weakening.py`), the tests of the changed crates and the build variants of CI
+  (`--no-default-features`), and lists every route to the changed behaviour (commands and flags, bindings, buttons,
   exports, copies of the code) and every mode (firmware, absolute and relative E, with and without a profile).
   Each has a test or a reason. In #386 and #402 later rounds found routes nobody had listed.
-- When the same defect escapes a second round, stop and report. The next attempt is one rule for all routes, not
-  another exception.
-- Find, then refute: the reviewer lists findings with a reproduction, and each one is reproduced by someone
-  other than its author before it is fixed. What cannot be reproduced is marked so, not fixed.
-- The author never accepts their own change.
+- A defect that escapes a second round: stop and report. The next attempt is one rule for all routes.
+- The reviewer gives a reproduction for each finding, and someone else repeats it before the fix; what cannot be
+  reproduced is marked so. The author never accepts their own change.
 
 ## Guards
 
-- `tools/check_all.py` before every push. It runs the steps of CI and stamps the commit.
+- `tools/check_all.py` runs the steps of CI and stamps the commit, and a push needs the stamp. Run it once, on the
+  commit the reviewer accepted, and again only if that commit changes. Nobody commits to a tree while it runs.
 - A changed or removed test expectation needs a `Test-change: <test>: <reason>` trailer in its own commit.
 - `tools/setup_hooks.sh` makes git enforce both, once per clone.
 
@@ -64,14 +65,14 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
 [metrics.md](metrics.md) is computed by `tools/metrics.py`; nobody types a figure into it.
 
 - In every card's pull request: add its entry to `docs/metrics/records.json`, then run
-  `tools/metrics.py collect`. `card.py merge` writes the number of review rounds into the pull request, and the
-  next card collects it. CI refuses a page that does not match the files, or that lacks an earlier card.
-- A defect that a finished card brought in is a findings row, and its number goes into that card's `escaped`.
+  `tools/metrics.py collect`. `card.py merge` writes the review rounds and the full checks into the pull request,
+  and the next card collects them. CI refuses a page that does not match the files, or that lacks an earlier card.
+- A defect that a finished card brought in is a findings row, and its number goes into that card's `escaped`, in
+  the pull request whose review finds it.
 - Open defects of the printing core come before anything frozen. If their number did not fall over the last
   cards, propose to the owner that the next card on the board is one of them.
-- When a card is done, read the page before taking the next one. A missed target is a reason to propose a
-  card, not to widen the running one. Targets are changed by the owner.
-- Figures never fail a build, so that recording a defect stays free.
+- Read the page before taking the next card. A missed target is a reason to propose a card, not to widen the
+  running one. Targets are changed by the owner. Figures never fail a build, so recording a defect stays free.
 
 ## After a merge
 
