@@ -57,6 +57,13 @@ and in every SDK. Do not run programs that earlier versions made with them (#386
 - In Rust, `dry_llm::generate_offline_cam_from_prompt` returns a `Result`, because lathe prompts are refused (#386).
 
 ### Fixed
+- **`rewrite-gcode` and `upload --rewrite` no longer push too much filament on RepRapFirmware (Duet).** In a file with
+  absolute `E` (`M82`), a line that the rewrite keeps, for example the first move after `T0`, `G11` or `M486`, was counted
+  from an old coordinate: 101 mm instead of 1 in a short example. `safe`, `balanced`, `--optimize` and the plain rewrite did
+  it, and `max` in some files. Such a file now gets a `G92 E` before the kept line, and Klipper and Marlin push what they did.
+  Do not print files with `M82` that earlier versions rewrote on such a printer. Files with `M83` were right.
+- **Import reports an absolute `E` that comes after relative ones without `G92 E` between.** The firmwares push different
+  amounts there. The larger one counts, and rewrite keeps the line.
 - **`verify` and `review-gcode` no longer miss two unsafe moves.** An extruding `G0` below the minimum
   nozzle temperature is now a `cold-extrusion` error, as it already was for `G1`, so such a file now fails.
   The flow of a move cannot be checked against `--max-flow` when its start position is unknown, such as on
