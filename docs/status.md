@@ -5,7 +5,8 @@ At most 60 lines. How to work: [workflow.md](workflow.md).
 **Milestone:** core re-verification, for 3-axis printing. Latest release: v0.13.0 (2026-12-28).
 
 **Goal:** Dry can be trusted to check, import and rewrite printer G-code, and a program we did not write
-confirms it.
+confirms it. Reached when [metrics.md](metrics.md) shows no known, reproduced, open defect and at least 20
+slicer files from 3 slicers.
 
 | Card | What | State |
 |---|---|---|
@@ -14,6 +15,7 @@ confirms it.
 | #383 | Verifier: cold extrusion on `G0`, flow on the first move | done, #399 |
 | #385 | Import: `M104 S200 T1` changes the active tool | done, #400 |
 | #384 | Verifier: `--monotonic-z` looks only at end points | done, #401 |
+| #403 | Metrics of the work, and one tool that runs a card | done, #404 |
 | #386 | Frozen and deferred features say so, or refuse to run | next |
 | #391 | Follow-ups from the rewrite review | waits |
 

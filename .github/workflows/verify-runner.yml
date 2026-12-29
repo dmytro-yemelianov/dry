@@ -95,7 +95,9 @@ jobs:
         with:
           context: .
           file: containers/verify-runner/Dockerfile
-          platforms: linux/amd64,linux/arm64
+          # A pull request proves that the Dockerfile builds. arm64 runs under QEMU and takes most of the
+          # time, so it is built after the merge, where the image is published.
+          platforms: ${{ github.event_name == 'pull_request' && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
           push: ${{ env.PUBLISHES == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
