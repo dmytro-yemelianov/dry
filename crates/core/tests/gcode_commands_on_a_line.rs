@@ -617,6 +617,40 @@ fn a_rewrite_copies_such_a_line_and_does_not_rely_on_it() {
     let bare = rewrite("M83\nG0 X1 Y1 Z1 F600\nG90 G1 X2\nX30 Y2 Z1 E1\n");
     assert_eq!(bare.last().unwrap(), "X30 Y2 Z1 E1");
 
+    // The first of two such lines makes a mode unknown, and the second does not state it on every firmware.
+    let layers = |start: &str, line: &str, next: &str| {
+        let written = rewrite(&format!("{start}\n{line}\n{line}\n{next}\n"));
+        let at = written.iter().rposition(|l| l == line).unwrap();
+        written[at + 1..].join("\n")
+    };
+    let hot = "G21\nG90\nM83\nM104 S200\nG1 X45 Y21 Z0.2 F900";
+    let moves = "G0 X23 Y50\nG0 X40 Y9";
+    let extruding = "G1 X23 Y50 E1\nG1 X40 Y9 E2";
+    for (start, line, next) in [
+        (hot, "M104 S200 G91", moves),
+        (hot, "M104 S200 G20", moves),
+        (
+            "M82\nM104 S200\nG1 X45 Y21 Z0.2 F900",
+            "G92 E0 M83",
+            extruding,
+        ),
+        (
+            "M83\nM104 S200\nG0 X45 Y21 Z0.2 F900",
+            "G90 G1 F900",
+            "X23 Y50\nX40 Y9",
+        ),
+    ] {
+        assert_eq!(layers(start, line, next), next, "{line}");
+        // On lines of their own both count, and the moves are written anew, with their modes.
+        let (heat, mode) = line.split_at(line.rfind(['G', 'M']).unwrap());
+        let restated = |lines: &str| {
+            let written = rewrite(&format!("{start}\n{lines}\n{next}\n"));
+            written.iter().filter(|line| *line == "G21").count()
+        };
+        let split = restated(&format!("{}\n{mode}", heat.trim_end()));
+        assert!(split > restated(&format!("{line}\n{line}")), "{line}");
+    }
+
     // In a program that calls macros every command runs, because Marlin and Klipper cannot call them.
     let jump = rewrite(
         "G21\nG90\nM83\nG1 X1 Y1 Z1 F600\nM98 P9\nG21 G90\nM83\nG1 X2 Y2 Z2 F600\nG1 X5 E1\n",

@@ -7,8 +7,12 @@
 ## Decisions of the owner
 
 **Decided on 2026-12-29: the order.** First verify learns to handle unknown values (F28 to F31, F60), then today's import is
-repaired (F32, F35, the position part of F57), then the move to `Program` begins. The
-other order gives false errors, see [Migration](#migration). This ADR itself is still a proposal.
+repaired: F35 (done, #416), then F32, F56 and the position part of F57 in one card. Then F69, where a bead without a width
+or height becomes "not checked" and the golden `structural` may change for it, then slicer files from Cura and
+PrusaSlicer, then the move to `Program` begins. The other order gives false errors, see [Migration](#migration). This
+ADR itself is still a proposal.
+
+**Decided on 2026-12-29: the import card also repairs F56.** Without it that card makes results worse, see step 3.
 
 **Open:**
 
@@ -16,8 +20,7 @@ other order gives false errors, see [Migration](#migration). This ADR itself is 
    first, after step 6 is checked; heaters, fan and tool later, because a wait in the wrong place is a new risk.
 2. **What happens without a known firmware?** Recommended: report the lines that firmwares read differently, assume none.
    First measure on the corpus how much becomes unknown.
-3. **Does the import card also repair F56?** The decided order names F32, F35 and F57 only. Recommended: yes. Without it that
-   card makes results worse, see step 3.
+3. Closed: F56 is repaired in the card with F32, see above.
 4. **What does import do with absolute `E` after a tool change?** Refuse the file, guess, or keep the number and report the
    line. Recommended: report, see [below](#migration).
 
@@ -127,7 +130,7 @@ position at `T1`, `G28` and unknown commands, `M83`, `G1 X10 Y10 Z0.2 F6000`, `T
 |---|---|---|---|---|
 | 1 | This text and system.md | the owner accepts it | none | yes, text only |
 | 2 (decided) | Today's verify reports what it cannot check and judges each check only from the values that check needs: after `G28`, `G1 X500` stays a `bounds` error | REQ-14 and REQ-15 have a test for every rule | F28, F29, F30, F31, F60 | yes: files with unknown values already exist |
-| 3 (decided) | Today's import forgets the position where rewrite does, and loses no command. Proposed in addition: a relative move from an unknown position is left out and reported (F56) | the example above gives "not checked", no error; every finding that goes is replaced by a report; the rewrite of the corpus stays the same in every mode | F32, F35, F57 for the position; F56 if the owner agrees | only after step 2 or with it, and only with F56: see below |
+| 3 (decided) | Today's import forgets the position where rewrite does, and loses no command (done, #416). A relative move from an unknown position is left out and reported (F56) | the example above gives "not checked", no error; every finding that goes is replaced by a report; the rewrite of the corpus stays the same in every mode | F32, F35, F56, F57 for the position | only after step 2 or with it, and only with F56: see below |
 | 4 | Types, `read`, `step`, `events_of`; used by nothing | on the corpus and on written cases for F32, F35, F56 to F59 the state after each line equals Klipper's, for every command Klipper has | none | yes: nothing changes |
 | 5 | Verify through `step`, fed by `events_of` | the same findings as after step 3; REQ-40 unchanged | none | yes: same findings |
 | 6 | Emit through `step` | vectors byte-identical without the new option; with it, import of the output gives the same state for each move | F54, F55; with the option F34, F43, F61 | yes; the option stays off until open decision 1 |

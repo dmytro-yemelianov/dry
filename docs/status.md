@@ -25,8 +25,14 @@ slicer files from 3 slicers.
 | #413 | Import: loses no command when a line holds several | done, #416 |
 | #391 | Follow-ups from the rewrite review | waits |
 
-**Next, decided by the owner (2026-12-29):** the position in import (F32 and the position part of F57), issue not
-opened yet. It waits for the owner's decision on F56, see [ADR 0004](adr/0004-program-ir.md). #391 waits for it.
+**Next, decided by the owner (2026-12-29), in this order; issues not opened yet:**
+
+1. The position in import: F32, the position part of F57, and F56, see [ADR 0004](adr/0004-program-ir.md).
+2. F69: a bead without a width or height is "not checked". The golden `structural` may change for it.
+3. Slicer files from Cura and PrusaSlicer.
+4. The steps to `Program` of ADR 0004.
+
+#391 waits.
 
 **Deferred by the owner (2026-12-29):** CNC. The LinuxCNC comparison stays in CI, nothing new is built.
 

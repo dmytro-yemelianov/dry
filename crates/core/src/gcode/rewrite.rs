@@ -938,11 +938,14 @@ impl SourceContext {
             traits.resets_feed = true;
         }
         if let Some(agreed) = agreed {
-            // Such a line can take knowledge away, but adds none.
-            assumed.units &= agreed.units;
-            assumed.distance &= agreed.distance;
-            assumed.extrusion &= agreed.extrusion;
-            assumed.motion &= agreed.motion;
+            // Such a line can take knowledge away, but adds none: Marlin does not run the `G91` of
+            // `M104 S200 G91`, and a second such line changes nothing about that. It cannot jump either, so
+            // in a program that does, every command runs.
+            let stated = |mode: bool| mode || self.flow.jumps;
+            assumed.units &= agreed.units && stated(before.assumed.units);
+            assumed.distance &= agreed.distance && stated(before.assumed.distance);
+            assumed.extrusion &= agreed.extrusion && stated(before.assumed.extrusion);
+            assumed.motion &= agreed.motion && stated(before.assumed.motion);
             known.pos = known.pos.map(|known| known && agreed.pos);
             known.e &= agreed.e;
             known.feed &= agreed.feed && before.known.feed;
