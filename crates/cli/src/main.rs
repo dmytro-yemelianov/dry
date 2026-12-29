@@ -275,7 +275,7 @@ enum GenerateCmd {
         #[arg(short, long)]
         out: Option<String>,
     },
-    /// CNC lathe facing pass. Writes resolved Dry IR JSON.
+    /// DISABLED: refused with an error, because every cut came out as a G0 rapid (issue #386).
     ///
     /// Facing and OD turning are separate subcommands because they take genuinely different
     /// parameters — turning is specified by raw/target diameter, cut length and depth of cut, facing
@@ -312,7 +312,7 @@ enum GenerateCmd {
         #[arg(short, long)]
         out: Option<String>,
     },
-    /// CNC lathe OD turning. Writes resolved Dry IR JSON.
+    /// DISABLED: refused with an error, because every cut came out as a G0 rapid (issue #386).
     LatheTurning {
         /// Starting raw stock diameter, mm.
         #[arg(long, default_value_t = 50.0)]
@@ -418,7 +418,8 @@ struct PocketArgs {
     /// Plunge feed, mm/min (default cut_feed / 3).
     #[arg(long)]
     plunge_feed: Option<f64>,
-    /// Use helical ramp-in descent for plunge protection.
+    /// DISABLED: `true` is refused with an error, because the helix can cut into the pocket's wall
+    /// (issue #386). Without it the tool plunges straight down.
     #[arg(long)]
     helical_entry: Option<bool>,
     /// Machine/material profile JSON (supplies ResolveParams defaults).
@@ -482,7 +483,8 @@ enum Cmd {
         /// Machine/material profile JSON to supply defaults and rotary model.
         #[arg(long)]
         profile: Option<String>,
-        /// Emit rotary words from the toolframe orientation (5-axis).
+        /// Emit rotary words from the toolframe orientation (5-axis). G-code for the `bc` (default) and
+        /// `ac` rotary axes is refused with an error: its coordinates are wrong (issue #386).
         #[arg(long)]
         five_axis: bool,
         /// Emit RS-274 / GRBL / KRL output instead of the default FFF G-code target.
@@ -491,10 +493,10 @@ enum Cmd {
         /// Rotary axes (ab/ac/bc) that carry the toolframe orientation for 5-axis words. (Accepts the
         /// legacy `--kinematics` alias; this is the rotary-axes STRING, not the motion-limits object.)
         ///
-        /// Defaults to the reference `bc` machine. Note that the Python and TypeScript SDKs default
-        /// to `ab` instead, as does the `five_axis_drape` conformance vector, so the same IR emits a
-        /// different 5-axis program depending on the front-end — `bc` rotates the workpiece frame,
-        /// so the linear axes move too. State this explicitly when comparing across front-ends.
+        /// DISABLED for g-code: `bc` and `ac`, whose X, Y and Z are wrong wherever the tool is tilted
+        /// (issue #386). `ab` is experimental and has never been compared with a machine. Without this
+        /// flag or a profile the model is `bc`, so `--five-axis` alone is refused; the Python and
+        /// TypeScript SDKs default to `ab`.
         /// `robot-krl` output is unaffected: that emitter resolves orientation through its own
         /// fixed `Bc` model regardless of this flag.
         #[arg(long, visible_alias = "kinematics", value_enum)]
@@ -860,12 +862,14 @@ enum Cmd {
         /// Optimise each contiguous source motion span before splicing it back.
         #[arg(long)]
         optimize: bool,
-        /// Also reorder independent extrusion runs to reduce travel. Changes print order.
+        /// With `--optimize`, also reorder independent extrusion runs to reduce travel. Changes print
+        /// order. Refused for CNC programs, like `--mode max`.
         #[arg(long)]
         reorder_travel: bool,
         /// Gated optimisation mode (`safe`|`balanced`|`max`). When set, each motion span is rewritten
         /// only if it introduces no new verifier error: `safe` merges collinear moves, `balanced` adds
-        /// adaptive-speed shaping, `max` also reorders travel and adds z-hop.
+        /// adaptive-speed shaping, `max` also reorders travel and adds z-hop. `max` is refused for CNC
+        /// programs, whose cuts it would raise by 0.4 mm (issue #382): use `safe`.
         #[arg(long, value_enum)]
         mode: Option<OptimizeModeArg>,
         /// Emit a `RewriteReport` as JSON to stdout (requires `--out` for the rewritten G-code).
@@ -908,7 +912,8 @@ enum Cmd {
         /// Explicitly override error/warning/profile gates. Can start unsafe machine motion.
         #[arg(long)]
         force: bool,
-        /// Rewrite with the selected gated optimization mode before review and upload.
+        /// Rewrite with the selected gated optimization mode before review and upload. `max` is refused
+        /// for CNC programs, as in `rewrite-gcode`.
         #[arg(long, value_enum)]
         rewrite: Option<OptimizeModeArg>,
         /// Machine/material profile JSON used for import defaults and safety contracts.
@@ -1385,6 +1390,16 @@ fn warn_unmodeled(imported: &ImportedGcode) {
     }
 }
 
+/// Stop before a rewrite that would raise the cuts of a CNC program, and warn if the program does not say
+/// whether it is one.
+fn check_travel_lift(file: &str, imported: &dry_core::ImportedGcode, flavor: FirmwareFlavor) {
+    match imported.check_travel_lift(flavor) {
+        Ok(None) => {}
+        Ok(Some(warning)) => eprintln!("warning: {file}: {warning}"),
+        Err(refusal) => die(format!("cannot rewrite {file}: {refusal}")),
+    }
+}
+
 /// The wire label for an [`OptimizeMode`], used for the `RewriteReport.mode` string and stderr summary.
 fn optimize_mode_label(mode: OptimizeMode) -> &'static str {
     match mode {
@@ -1847,6 +1862,10 @@ fn run(cli: Cli) -> ExitCode {
                 apt_frame,
                 otp_frame,
             };
+
+            params
+                .check_rotary_output()
+                .unwrap_or_else(|e| die(format!("cannot emit {file}: {e}")));
 
             let is_otp = flavor == FirmwareFlavor::Otp;
             let mut otp_stats: Option<OtpEmitStats> = None;
@@ -3114,6 +3133,14 @@ fn run(cli: Cli) -> ExitCode {
                 otp_frame: Default::default(),
             };
 
+            let lifts = match mode {
+                Some(mode) => mode == OptimizeMode::Max,
+                None => optimize && reorder_travel,
+            };
+            if lifts {
+                check_travel_lift(&file, &imported, emit_params.flavor);
+            }
+
             let spans = imported.rewrite_spans();
             let motion_lines = imported.toolpath.segments.len();
             let rewritten: usize = spans.iter().map(|span| span.span.segment_count).sum();
@@ -3237,6 +3264,22 @@ fn run(cli: Cli) -> ExitCode {
         } => {
             let tp = load(&file);
             let before = tp.segments.len();
+            // The IR of an imported mill program: feed moves, and none of them deposits. It does not say
+            // what machine it is for, so this can only be a warning. Rapids cut nothing, and arcs are
+            // not raised.
+            if reorder_travel
+                && tp.segments.iter().any(|s| s.is_feed_travel())
+                && tp
+                    .segments
+                    .iter()
+                    .all(|s| s.travel || s.kind == dry_core::SegmentKind::Dwell)
+            {
+                eprintln!(
+                    "warning: {file} deposits nothing. --reorder-travel raises its moves by 0.4 mm; if it \
+                     is a CNC program, its cuts are among them (issue #382), so do not run the result and \
+                     leave --reorder-travel out"
+                );
+            }
             let opt = if reorder_travel {
                 optimize_aggressive_pipeline(&tp)
             } else {
@@ -3985,7 +4028,7 @@ fn run_explain_llm(_args: ExplainLlmArgs) -> std::process::ExitCode {
 
 #[cfg(feature = "llm")]
 fn run_explain_llm(args: ExplainLlmArgs) -> std::process::ExitCode {
-    use dry_core::{apply_executable, classify, Classified};
+    use dry_core::{apply_executable, classify_for_program, Classified};
 
     let model = args.model.unwrap_or_else(|| {
         die("--llm requires --model <id> (e.g. --model claude-sonnet-4-6)".into())
@@ -4033,6 +4076,11 @@ fn run_explain_llm(args: ExplainLlmArgs) -> std::process::ExitCode {
         .profile
         .as_ref()
         .and_then(|p| p.machine.kinematics.as_ref());
+    let flavor = a
+        .profile
+        .as_ref()
+        .map(|p| p.emit_params().flavor)
+        .unwrap_or(FirmwareFlavor::Marlin);
     let mut recs: Vec<_> = analysis.recommendations.iter().collect();
     recs.sort_by_key(|r| r.priority);
     let mut results: Vec<(String, dry_core::ExecutionResult)> = Vec::new();
@@ -4040,7 +4088,7 @@ fn run_explain_llm(args: ExplainLlmArgs) -> std::process::ExitCode {
     let mut applied = 0usize;
     let mut skipped = 0usize;
     for rec in &recs {
-        match classify(rec) {
+        match classify_for_program(rec, &a.imported, flavor) {
             Classified::Executable(action) => {
                 if applied >= args.max_applies {
                     skipped += 1;
@@ -4248,6 +4296,9 @@ fn run_upload(args: UploadArgs, license: &LicenseResolution) -> std::process::Ex
             apt_frame: AptFrame::default(),
             otp_frame: Default::default(),
         };
+        if mode == OptimizeMode::Max {
+            check_travel_lift(&args.file, &imported, emit_params.flavor);
+        }
         let kinematics = profile.as_ref().and_then(|p| p.machine.kinematics.as_ref());
         let mut span_toolpaths = Vec::new();
         for span in imported.rewrite_spans() {

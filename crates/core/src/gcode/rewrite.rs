@@ -389,9 +389,57 @@ struct LineTraits {
     continues_motion: bool,
 }
 
+/// What an imported program is for, as far as the program and the machine profile say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProgramKind {
+    /// It uses an extruder or a heater, and nothing that only a mill has.
+    Printer,
+    /// It has no extrusion and no heater, and this about it is a mill's, a router's or a laser's.
+    Cnc(String),
+    /// Neither, or both; this is why.
+    Unclear(String),
+}
+
+/// The first command of `line` that no printer program without extrusion has.
+///
+/// `G17`, `G53`-`G59`, `G80` and `M30` are left out: Marlin, RepRapFirmware or Prusa firmware have them
+/// too. So are canned cycles without `Z` and `R`, because `G76` and `G80`-`G89` calibrate a Prusa.
+fn cnc_command(line: &ParsedGcodeLine) -> Option<super::GcodeWord> {
+    let cycle = word(line, 'Z').is_some() && word(line, 'R').is_some();
+    line.words
+        .iter()
+        .find(|word| match word.letter {
+            'M' => matches!(tenths(word.value), 30 | 40 | 50 | 60 | 70 | 80 | 90),
+            'G' => match tenths(word.value) {
+                400 | 410 | 411 | 430 | 431 | 490 | 640 | 930..=970 => true,
+                730 | 760 | 810..=890 => cycle,
+                _ => false,
+            },
+            _ => false,
+        })
+        .copied()
+}
+
+/// Line and command of the first [`cnc_command`] of a program, those behind a comment included.
+fn cnc_evidence(lines: &[ParsedGcodeLine]) -> Option<(usize, String)> {
+    lines.iter().find_map(|line| {
+        let hidden = || {
+            let named = !line.words.iter().any(super::takes_free_text);
+            let text = named.then(|| hidden_text(line, true)).flatten()?;
+            cnc_command(&hidden_line(&text)?)
+        };
+        let word = cnc_command(line).or_else(hidden)?;
+        Some((
+            line.source_line,
+            format!("{}{}", word.letter, format_number(word.value)),
+        ))
+    })
+}
+
 /// Per-line context recorded by the import; one more state than there are lines.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct SourceContext {
+    cnc: Option<(usize, String)>,
     flow: ControlFlow,
     states: Vec<SourceState>,
     lines: Vec<LineTraits>,
@@ -639,6 +687,7 @@ impl SourceContext {
     pub(super) fn new(modes: GcodeModalState, lines: &[ParsedGcodeLine]) -> Self {
         let flow = ControlFlow::scan(lines);
         SourceContext {
+            cnc: cnc_evidence(lines),
             flow,
             states: vec![SourceState {
                 modes,
@@ -874,6 +923,63 @@ pub struct GcodeRewriteSpan {
 }
 
 impl ImportedGcode {
+    /// Whether this is a printer's program or a mill's. `flavor` is that of the machine profile; without
+    /// a profile, pass the default.
+    pub fn program_kind(&self, flavor: FirmwareFlavor) -> ProgramKind {
+        // The program uses an extruder or a heater.
+        let prints = !self.context.flow.comments;
+        match (&self.context.cnc, prints) {
+            (None, true) if flavor.has_extruder() => ProgramKind::Printer,
+            (None, true) => ProgramKind::Unclear(
+                "it uses an extruder or a heater, but the machine profile is for a machine without \
+                 an extruder"
+                    .into(),
+            ),
+            (Some((line, command)), false) => {
+                ProgramKind::Cnc(format!("line {line} has {command}, and nothing extrudes"))
+            }
+            (None, false) if !flavor.has_extruder() => {
+                ProgramKind::Cnc("the machine profile is for a machine without an extruder".into())
+            }
+            (None, false) => ProgramKind::Unclear(
+                "it has no extrusion and no heater command, but no spindle, coolant or other CNC \
+                 command either"
+                    .into(),
+            ),
+            (Some((line, command)), true) => ProgramKind::Unclear(format!(
+                "it uses an extruder or a heater, but line {line} has {command}"
+            )),
+        }
+    }
+
+    /// Whether the passes that raise moves without extrusion ([`OptimizeMode::Max`] and
+    /// [`optimize_aggressive_pipeline`]) may run on this program: `Err` for a CNC program, whose cuts
+    /// are such moves (#382), and a warning for the user if the program does not say what it is.
+    ///
+    /// [`OptimizeMode::Max`]: crate::OptimizeMode::Max
+    /// [`optimize_aggressive_pipeline`]: crate::optimize_aggressive_pipeline
+    pub fn check_travel_lift(&self, flavor: FirmwareFlavor) -> Result<Option<String>, String> {
+        match self.program_kind(flavor) {
+            ProgramKind::Printer => Ok(None),
+            ProgramKind::Cnc(why) => Err(format!(
+                "this is a CNC program ({why}), and `max` and `--optimize --reorder-travel` raise its \
+                 cuts by 0.4 mm, because they take every move without extrusion for a travel (issue \
+                 #382). Use `--mode safe` (`--rewrite safe` for `upload`)"
+            )),
+            // Rapids cut nothing, and arcs are not raised.
+            ProgramKind::Unclear(_)
+                if !self.toolpath.segments.iter().any(Segment::is_feed_travel) =>
+            {
+                Ok(None)
+            }
+            ProgramKind::Unclear(why) => Ok(Some(format!(
+                "cannot tell whether this is a printer or a CNC program: {why}. Moves without \
+                 extrusion are raised by 0.4 mm; if any of them cuts, do not run the result and use \
+                 `--mode safe` (`--rewrite safe` for `upload`)"
+            ))),
+        }
+    }
+
     /// Per source line, whether a rewrite may replace it.
     fn rewritable_lines(&self) -> Vec<bool> {
         let scales_flow = self.scales_flow();

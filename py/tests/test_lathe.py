@@ -1,6 +1,8 @@
 import pytest
 import dry
 
+# Every cut of the lathe generators came out as a G0 rapid, so they refuse (#386).
+
 def test_lathe_facing_ops():
     params = {
         "stock_diameter": 50.0,
@@ -12,11 +14,8 @@ def test_lathe_facing_ops():
         "passes": 2,
         "depth_per_pass": 1.0,
     }
-    ops = dry.lathe_facing_ops(params)
-    assert len(ops) > 0
-    # Verify facing toolpath targets center (X <= 0)
-    has_center = any(op.get("op") == "move" and op.get("x") is not None and op["x"] <= 0.0 for op in ops)
-    assert has_center
+    with pytest.raises(ValueError, match="disabled.*rapid.*#386"):
+        dry.lathe_facing_ops(params)
 
 def test_lathe_turning_ops():
     params = {
@@ -31,10 +30,15 @@ def test_lathe_turning_ops():
         "finish_feedrate": 140.0,
         "spindle_rpm": 1500.0,
     }
-    ops = dry.lathe_turning_ops(params)
-    assert len(ops) > 0
-    has_z_cut = any(op.get("op") == "move" and op.get("z") is not None and op["z"] <= -25.0 for op in ops)
-    assert has_z_cut
+    with pytest.raises(ValueError, match="disabled.*rapid.*#386"):
+        dry.lathe_turning_ops(params)
+
+def test_helical_pocket_entry_is_refused_and_plain_entry_works():
+    pocket = {"shape": "rect", "x": 0, "y": 0, "width": 20, "height": 20, "toolDiameter": 6, "depth": 2}
+    for generate in (dry.pocket_ops, dry.pocket_gcode):
+        with pytest.raises(ValueError, match="helical.*wall.*#386"):
+            generate({**pocket, "helicalEntry": True})
+        assert generate({**pocket, "helicalEntry": False}) == generate(pocket) != []
 
 def test_check_tool_holder_collision():
     d = dry.Design()

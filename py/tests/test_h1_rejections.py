@@ -46,8 +46,7 @@ def test_zero_magnitude_orientation_is_refused_at_ingress():
         oriented_design(0, 0, 0).gcode(five_axis=True, rotary_axes="ab")
 
 
-@pytest.mark.parametrize("rotary_axes", ["ab", "ac", "bc"])
-def test_non_unit_orientation_is_normalised_so_every_rotary_model_agrees(rotary_axes):
+def test_non_unit_orientation_is_normalised():
     # Regression test for audit finding C2. `ab` recovers tilt with `atan2` and is scale-invariant,
     # while `ac`/`bc` use `acos(k)` and assume ||v|| == 1 — so the same orientation used to produce
     # different angles under different models, and [0,0,0.5] put the *linear* axes at the wrong
@@ -55,11 +54,12 @@ def test_non_unit_orientation_is_normalised_so_every_rotary_model_agrees(rotary_
     #
     # H1.1 fixed it by normalising rather than refusing, which is the stronger choice: a non-unit
     # direction vector is unambiguous, so there is nothing to refuse. What must hold is that
-    # scaling the vector changes nothing about the emitted program.
-    scaled = oriented_design(0, 0, 0.5).gcode(five_axis=True, rotary_axes=rotary_axes)
-    unit = oriented_design(0, 0, 1).gcode(five_axis=True, rotary_axes=rotary_axes)
+    # scaling the vector changes nothing about the emitted program. `ac` and `bc` output is refused
+    # (#386), so the engine tests cover them.
+    scaled = oriented_design(0, 0, 0.5).gcode(five_axis=True, rotary_axes="ab")
+    unit = oriented_design(0, 0, 1).gcode(five_axis=True, rotary_axes="ab")
 
-    assert scaled == unit, f"rotary model {rotary_axes} is sensitive to orientation magnitude"
+    assert scaled == unit, "ab is sensitive to orientation magnitude"
     assert len(scaled) > 0
 
 

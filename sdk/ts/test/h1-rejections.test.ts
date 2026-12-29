@@ -48,7 +48,7 @@ test('a zero-magnitude toolframe orientation is refused at ingress', () => {
   );
 });
 
-test('a non-unit orientation is normalised, so all three rotary models agree', () => {
+test('a non-unit orientation is normalised', () => {
   // This is the regression test for audit finding C2. `ab` recovers tilt with `atan2` and is
   // scale-invariant, while `ac`/`bc` use `acos(k)` and assume ‖v‖ = 1 — so before H1.1 the same
   // orientation produced *different* angles under different models, and `[0,0,0.5]` put the linear
@@ -56,12 +56,21 @@ test('a non-unit orientation is normalised, so all three rotary models agree', (
   //
   // The fix normalises rather than refusing, which is the stronger choice: a non-unit direction
   // vector is unambiguous, so there is nothing to refuse. What must hold is that scaling the vector
-  // changes nothing about the emitted program.
-  for (const axes of ['ab', 'ac', 'bc'] as const) {
-    const scaled = orientedDesign(0, 0, 0.5).gcode({ fiveAxis: true, rotaryAxes: axes });
-    const unit = orientedDesign(0, 0, 1).gcode({ fiveAxis: true, rotaryAxes: axes });
-    assert.deepEqual(scaled, unit, `rotary model ${axes} is sensitive to orientation magnitude`);
-    assert.ok(scaled.length > 0, `rotary model ${axes} emitted nothing`);
+  // changes nothing about the emitted program. `ac` and `bc` are refused; the engine tests cover them.
+  const scaled = orientedDesign(0, 0, 0.5).gcode({ fiveAxis: true, rotaryAxes: 'ab' });
+  const unit = orientedDesign(0, 0, 1).gcode({ fiveAxis: true, rotaryAxes: 'ab' });
+  assert.deepEqual(scaled, unit, 'ab is sensitive to orientation magnitude');
+  assert.ok(scaled.length > 0, 'ab emitted nothing');
+});
+
+test('5-axis output for a rotary table is refused, and 3-axis output is not', () => {
+  const design = orientedDesign(0.6, 0, 0.8);
+  for (const [rotaryAxes, model] of [['ac', 'A/C'], ['bc', 'B/C']] as const) {
+    assert.throws(
+      () => design.gcode({ fiveAxis: true, rotaryAxes }),
+      new RegExp(`5-axis ${model} output is disabled.*#386`),
+    );
+    assert.deepEqual(design.gcode({ rotaryAxes }), design.gcode());
   }
 });
 

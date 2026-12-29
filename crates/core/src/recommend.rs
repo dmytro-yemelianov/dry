@@ -94,6 +94,23 @@ pub fn classify(rec: &Recommendation) -> Classified {
     }
 }
 
+/// [`classify`] for one program: a rewrite that would raise the cuts of a CNC program is not executed.
+pub fn classify_for_program(
+    rec: &Recommendation,
+    imported: &ImportedGcode,
+    flavor: FirmwareFlavor,
+) -> Classified {
+    let max = ExecutableAction::Rewrite {
+        mode: OptimizeMode::Max,
+    };
+    match (classify(rec), imported.check_travel_lift(flavor)) {
+        (Classified::Executable(action), Err(refusal)) if action == max => {
+            Classified::Advisory(refusal)
+        }
+        (classified, _) => classified,
+    }
+}
+
 fn classify_contract(rec: &Recommendation) -> Classified {
     let field = match rec.field.as_deref() {
         Some("max_flow") => ContractField::MaxFlow,
@@ -129,6 +146,7 @@ fn classify_contract(rec: &Recommendation) -> Classified {
     Classified::Executable(ExecutableAction::Contract { field, override_ })
 }
 
+use crate::emit::FirmwareFlavor;
 use crate::gcode::ImportedGcode;
 use crate::ir::Toolpath;
 use crate::optimize::apply_gated;
@@ -294,6 +312,24 @@ mod tests {
 
     // A tiny extruding program with two collinear moves (Safe's merge_collinear has something to do).
     const SAMPLE: &str = "G1 X0 Y0 E0\nG1 X10 Y0 E1\nG1 X20 Y0 E2\n";
+
+    #[test]
+    fn a_rewrite_that_lifts_cuts_is_not_executed_on_a_cnc_program() {
+        let mill = "G21\nM3 S8000\nG1 X0 Y0 Z-1 F300\nG1 X20\nM5\n";
+        for (source, mode, runs) in [
+            (mill, "max", false),
+            (mill, "balanced", true),
+            (mill, "safe", true),
+            (SAMPLE, "max", true),
+        ] {
+            let program = import_gcode_with_map(source, &GcodeImportParams::default()).unwrap();
+            let rec = rec(ActionKind::Rewrite, Some(mode), None, None);
+            match classify_for_program(&rec, &program, FirmwareFlavor::Marlin) {
+                Classified::Executable(_) => assert!(runs, "{mode}"),
+                Classified::Advisory(why) => assert!(!runs && why.contains("#382"), "{why}"),
+            }
+        }
+    }
 
     fn imported() -> crate::gcode::ImportedGcode {
         import_gcode_with_map(SAMPLE, &GcodeImportParams::default()).expect("import")

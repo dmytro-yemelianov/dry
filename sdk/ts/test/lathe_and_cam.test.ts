@@ -3,6 +3,8 @@ import test, { describe } from 'node:test';
 import {
   latheFacingOps,
   latheTurningOps,
+  pocketOps,
+  PocketOptions,
   checkToolHolderCollision,
   reverseToolpath,
   resolveIr,
@@ -13,46 +15,54 @@ import {
 } from '../src/index';
 
 describe('CNC Lathe & Advanced CAM Suite', () => {
-  test('generates lathe facing operations', () => {
-    const ops = latheFacingOps({
-      stock_diameter: 50.0,
-      target_z: 0.0,
-      clearance_x: 2.0,
-      clearance_z: 2.0,
-      feedrate: 300.0,
-      spindle_rpm: 1200.0,
-      passes: 2,
-      depth_per_pass: 1.0,
-    });
-
-    assert(ops.length > 0);
-    // Facing moves toward center (X=0 or X=-0.5)
-    const hasCenterMove = ops.some(
-      (op) => op.op === 'move' && op.x !== null && op.x <= 0.0
+  // Every cut of the lathe generators came out as a G0 rapid, so they refuse (#386).
+  test('lathe facing refuses', () => {
+    assert.throws(
+      () =>
+        latheFacingOps({
+          stock_diameter: 50.0,
+          target_z: 0.0,
+          clearance_x: 2.0,
+          clearance_z: 2.0,
+          feedrate: 300.0,
+          spindle_rpm: 1200.0,
+          passes: 2,
+          depth_per_pass: 1.0,
+        }),
+      /disabled.*rapid.*#386/,
     );
-    assert.equal(hasCenterMove, true);
   });
 
-  test('generates lathe OD turning operations with roughing and finishing', () => {
-    const ops = latheTurningOps({
-      raw_diameter: 40.0,
-      target_diameter: 30.0,
-      cut_length: 25.0,
-      depth_of_cut: 2.0,
-      finish_allowance: 0.5,
-      clearance_x: 1.5,
-      clearance_z: 1.5,
-      rough_feedrate: 250.0,
-      finish_feedrate: 150.0,
-      spindle_rpm: 1400.0,
-    });
-
-    assert(ops.length > 0);
-    // Should contain negative Z cuts
-    const hasZCut = ops.some(
-      (op) => op.op === 'move' && op.z !== null && op.z <= -20.0
+  test('lathe OD turning refuses', () => {
+    assert.throws(
+      () =>
+        latheTurningOps({
+          raw_diameter: 40.0,
+          target_diameter: 30.0,
+          cut_length: 25.0,
+          depth_of_cut: 2.0,
+          finish_allowance: 0.5,
+          clearance_x: 1.5,
+          clearance_z: 1.5,
+          rough_feedrate: 250.0,
+          finish_feedrate: 150.0,
+          spindle_rpm: 1400.0,
+        }),
+      /disabled.*rapid.*#386/,
     );
-    assert.equal(hasZCut, true);
+  });
+
+  test('helical pocket entry refuses and plain entry works', () => {
+    const pocket = {
+      shape: 'rect', x: 0, y: 0, width: 20, height: 20, toolDiameter: 6, depth: 2,
+    } as const;
+    // Not in the SDK's type, but the engine reads it.
+    const withHelix = (helicalEntry: boolean) =>
+      pocketOps({ ...pocket, helicalEntry } as PocketOptions);
+    assert.throws(() => withHelix(true), /helical.*wall.*#386/);
+    const plain = pocketOps(pocket);
+    assert(plain.length > 0);
+    assert.deepEqual(withHelix(false), plain);
   });
 
   test('checks 5-axis tool holder collision against stock bounds', () => {

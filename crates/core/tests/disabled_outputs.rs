@@ -1,4 +1,4 @@
-//! Containment: two outputs that were unsafe are switched off until they are properly fixed, and these
+//! Containment: outputs that were unsafe are switched off until they are properly fixed, and these
 //! tests hold them off.
 //!
 //! * **Arc fitting.** `arc_fit` checks only the vertices of a run against the fitted circle, never how
@@ -6,13 +6,18 @@
 //!   so four `G1` sides became one full-circle `G3`. No optimisation pipeline may run it.
 //! * **ABB RAPID.** The emitter writes mm/min as mm/s `speeddata`, defaults to a tool-up pose and drops
 //!   splines and manual g-code. Every public route to it must refuse before a byte is written.
+//! * **Lathe generation, helical pocket entry, 5-axis g-code for rotary tables, and rewrites that raise
+//!   the cuts of a CNC program** (#386). The routes of the command line are tested in
+//!   `crates/cli/tests/refused_features.rs`.
 
 use dry_core::sdk::DesignBuilder;
 use dry_core::{
     apply_gated, balanced_pipeline, emit_gcode_chunks, emit_stream, emit_stream_to_writer,
-    import_gcode_with_map, max_pipeline, optimize_aggressive_pipeline, optimize_pipeline, resolve,
-    safe_pipeline, CncFrame, Contracts, Design, EmitParams, FirmwareFlavor, GcodeImportParams,
-    OptimizeMode, Profile, ResolveParams, SegmentKind, Toolpath,
+    generate_lathe_facing_ops, generate_lathe_od_turning_ops, import_gcode_with_map, max_pipeline,
+    optimize_aggressive_pipeline, optimize_pipeline, pocket_stepped_ops, resolve, safe_pipeline,
+    try_pocket_design, try_pocket_ops, CncFrame, Contracts, Design, EmitParams, FirmwareFlavor,
+    GcodeImportParams, Kinematics, LatheFacingParams, LatheTurningParams, OptimizeMode,
+    PocketOptions, Profile, ProgramKind, ResolveParams, SegmentKind, Toolpath,
 };
 
 const CORNERS: [(f64, f64); 5] = [
@@ -202,4 +207,164 @@ fn the_remaining_core_routes_to_rapid_refuse() {
         .emit_source_preserving_spans(&spans, &rapid_params())
         .unwrap_err();
     assert_rapid_refusal("emit_source_preserving_spans", &error.to_string());
+}
+
+#[test]
+fn both_lathe_generators_refuse_valid_and_invalid_parameters() {
+    let invalid = LatheFacingParams {
+        stock_diameter: -10.0,
+        ..Default::default()
+    };
+    for result in [
+        generate_lathe_facing_ops(&LatheFacingParams::default()),
+        generate_lathe_facing_ops(&invalid),
+        generate_lathe_od_turning_ops(&LatheTurningParams::default()),
+    ] {
+        let error = result.unwrap_err();
+        for expected in ["disabled", "rapid", "#386"] {
+            assert!(error.contains(expected), "{error}");
+        }
+    }
+}
+
+#[test]
+fn every_pocket_generator_refuses_the_helical_entry_only() {
+    let options = |helical: serde_json::Value| -> PocketOptions {
+        serde_json::from_value(serde_json::json!({
+            "shape": "circle", "cx": 0.0, "cy": 0.0, "radius": 20.0,
+            "toolDiameter": 6.0, "depth": 4.0, "helicalEntry": helical,
+        }))
+        .unwrap()
+    };
+    let helical = options(true.into());
+    for error in [
+        try_pocket_ops(&helical).unwrap_err(),
+        try_pocket_design(&helical).unwrap_err(),
+        pocket_stepped_ops(&helical, 4.0, 1.0).unwrap_err(),
+    ] {
+        for expected in ["helical", "disabled", "wall", "#386"] {
+            assert!(error.message.contains(expected), "{error}");
+        }
+    }
+    let plain = try_pocket_ops(&options(false.into())).unwrap();
+    assert!(!plain.is_empty());
+    let unset = try_pocket_ops(&options(serde_json::Value::Null)).unwrap();
+    assert_eq!(unset, plain);
+}
+
+/// `emit_stream` itself still renders these models: `proofs/` cites tests that emit through it.
+#[test]
+fn the_rotary_check_refuses_gcode_for_tables_and_nothing_else() {
+    use FirmwareFlavor::*;
+    let check = |kinematics: &str, flavor, five_axis| {
+        EmitParams {
+            five_axis,
+            kinematics: Kinematics::named(kinematics).unwrap(),
+            flavor,
+            ..EmitParams::default()
+        }
+        .check_rotary_output()
+        .map_err(|e| e.to_string())
+    };
+    for flavor in [
+        Marlin, Klipper, Duet, Rs274, Grbl, Siemens, Heidenhain, Haas,
+    ] {
+        for (model, name) in [("bc", "B/C"), ("ac", "A/C")] {
+            let error = check(model, flavor, true).unwrap_err();
+            for expected in [name, "disabled", "wrong", "#386", "3-axis"] {
+                assert!(error.contains(expected), "{flavor:?}: {error}");
+            }
+            assert!(check(model, flavor, false).is_ok());
+        }
+        assert!(check("ab", flavor, true).is_ok());
+    }
+    for flavor in [RobotKrl, Irbcam, IrbcamCsv, Apt, Otp] {
+        assert!(check("bc", flavor, true).is_ok(), "{flavor:?}");
+    }
+}
+
+#[test]
+fn a_cnc_program_is_known_by_its_commands_or_its_profile() {
+    let kind = |source: &str, flavor| {
+        import_gcode_with_map(source, &GcodeImportParams::default())
+            .unwrap()
+            .program_kind(flavor)
+    };
+    let marlin = FirmwareFlavor::Marlin;
+    let moves = "G0 X0 Y0 Z5\nG1 Z-1 F300\nG1 X20\n";
+    for command in [
+        "S8000 M3",
+        "M4 S100",
+        "M05",
+        "T1 M6",
+        "M8",
+        "G94",
+        "G93",
+        "G41 D1",
+        "G43 H1",
+        "G40",
+        "G96 S200",
+        "G81 X1 Y1 Z-2 R1 F100",
+        // Behind a comment the line is read only in part.
+        "M3 S8000 (SPINDLE ON)",
+        "M0 (LOAD STOCK) M3 S8000",
+    ] {
+        let kind = kind(&format!("G21\n{command}\n{moves}"), marlin);
+        assert!(
+            matches!(&kind, ProgramKind::Cnc(why) if why.contains("line 2")),
+            "{command}: {kind:?}"
+        );
+    }
+    // What printer firmware has as well decides nothing, and neither does text.
+    for line in [
+        "G17",
+        "G54",
+        "G80",
+        "G81",
+        "G76",
+        "G28",
+        "M30",
+        "M107",
+        "M400",
+        "; M3 S8000",
+        "M117 M3 S8000",
+        "M5.1",
+    ] {
+        let kind = kind(&format!("G21\n{line}\n{moves}"), marlin);
+        assert!(matches!(kind, ProgramKind::Unclear(_)), "{line}: {kind:?}");
+    }
+    for flavor in [
+        FirmwareFlavor::Rs274,
+        FirmwareFlavor::Grbl,
+        FirmwareFlavor::Haas,
+    ] {
+        assert!(matches!(kind(moves, flavor), ProgramKind::Cnc(_)));
+    }
+    // An extruder or a heater makes it a printer's, unless something else speaks for a mill.
+    for line in ["M83", "M104 S200", "M190 S60", "G1 X30 E1"] {
+        let source = format!("{line}\n{moves}");
+        assert_eq!(kind(&source, marlin), ProgramKind::Printer, "{line}");
+        for mixed in [
+            kind(&format!("{source}M3 S8000\n"), marlin),
+            kind(&source, FirmwareFlavor::Rs274),
+        ] {
+            assert!(
+                matches!(mixed, ProgramKind::Unclear(_)),
+                "{line}: {mixed:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unclear_program_is_warned_about_only_if_a_feed_move_would_be_raised() {
+    let check = |source: &str| {
+        import_gcode_with_map(source, &GcodeImportParams::default())
+            .unwrap()
+            .check_travel_lift(FirmwareFlavor::Marlin)
+            .unwrap()
+    };
+    let warning = check("G0 X0 Y0 Z5\nG1 Z-1 F300\nG1 X20\n").unwrap();
+    assert!(warning.contains("cannot tell") && warning.contains("--mode safe"));
+    assert_eq!(check("G0 X0 Y0 Z5\nG0 X20\n"), None);
 }

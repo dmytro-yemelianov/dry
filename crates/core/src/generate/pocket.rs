@@ -74,6 +74,7 @@ pub struct PocketOptions {
     pub safe_z: Option<f64>,
     pub cut_feed: Option<f64>,
     pub plunge_feed: Option<f64>,
+    /// Refused when `true` (#386): the helix can cut into the pocket's wall.
     #[serde(default)]
     pub helical_entry: Option<bool>,
     #[serde(default)]
@@ -561,8 +562,22 @@ fn circle_passes(cx: f64, cy: f64, radii: &[f64], r: &Resolved) -> Vec<Op> {
     ops
 }
 
-/// Generate the L1 ops. Structured failure on invalid options, never a panic.
+/// The helix is laid to the `-X` side of the entry point, which on the outermost ring is the wall, and
+/// nothing checks that it stays inside the pocket.
+const HELICAL_ENTRY_DISABLED: &str = "helical pocket entry is disabled: the helix can leave the \
+     pocket and cut into its wall, by 3 mm with a 6 mm tool (issue #386). Leave the option out to use \
+     the plain entry, a straight plunge at plunge_feed";
+
+/// Generate the L1 ops. Structured failure on invalid options, never a panic. Refuses `helical_entry`.
 pub fn try_pocket_ops(o: &PocketOptions) -> Result<Vec<Op>, PocketError> {
+    if o.helical_entry == Some(true) {
+        return Err(PocketError::new(HELICAL_ENTRY_DISABLED));
+    }
+    unchecked_pocket_ops(o)
+}
+
+/// [`try_pocket_ops`] with the helical entry that it refuses, for the tests that keep that code.
+fn unchecked_pocket_ops(o: &PocketOptions) -> Result<Vec<Op>, PocketError> {
     let r = validate(o)?;
     let mut ops = vec![
         Op::Geometry {
@@ -636,7 +651,8 @@ fn passes(o: &PocketOptions, r: &Resolved) -> Result<Vec<Op>, PocketError> {
     })
 }
 
-/// Panicking convenience over [`try_pocket_ops`]; precondition: valid Dry pocket options.
+/// Panicking convenience over [`try_pocket_ops`]; precondition: valid Dry pocket options without
+/// `helical_entry`.
 pub fn pocket_ops(o: &PocketOptions) -> Vec<Op> {
     try_pocket_ops(o).expect("valid Dry pocket options")
 }
@@ -1315,7 +1331,7 @@ mod tests {
     fn helical_entry_emits_ramp_moves() {
         let mut o = rect_opts();
         o.helical_entry = Some(true);
-        let ops = try_pocket_ops(&o).unwrap();
+        let ops = unchecked_pocket_ops(&o).unwrap();
         // Should have 16 ramp steps per depth level
         let ramp_moves = ops
             .iter()

@@ -117,6 +117,7 @@ pub struct EmitParams {
     #[serde(default)]
     pub five_axis: bool,
     /// Which rotary kinematics map the orientation onto words (default [`Kinematics::Ab`]).
+    /// `Ac` and `Bc` give wrong g-code: see [`EmitParams::check_rotary_output`].
     #[serde(default)]
     pub kinematics: Kinematics,
     /// Firmware/dialect flavor: marlin, klipper, duet, rs274, grbl, robot_krl.
@@ -211,6 +212,44 @@ impl Default for EmitParams {
             apt_frame: super::apt::AptFrame::default(),
             otp_frame: super::otp::OtpFrame::default(),
         }
+    }
+}
+
+impl EmitParams {
+    /// Refuse 5-axis g-code for a rotary table (`Bc`, `Ac`), whose coordinates are wrong (#386).
+    ///
+    /// `B`/`C`: the linear words are the point turned by `+B`, `+C`, and the rotary words are those of
+    /// the opposite turn, so the tip misses the programmed point as soon as the tool tilts. `A`/`C` also
+    /// takes `C` for a tilt about `Y`, so the tool leans the wrong way.
+    ///
+    /// **Every adapter that writes g-code for a user calls this before it emits.** [`emit_stream`] and
+    /// [`emit_stream_to_writer`] do not: the numeric-boundary inventory in `proofs/` rests on tests that
+    /// emit through them with these models, and a repair needs those tests.
+    ///
+    /// KRL, IRBCAM, APT and OpenToolpath output does not go through table coordinates and is not refused.
+    pub fn check_rotary_output(&self) -> Result<(), crate::codec::CodecError> {
+        let table = match self.kinematics {
+            Kinematics::Bc { .. } => "B/C",
+            Kinematics::Ac { .. } => "A/C",
+            Kinematics::Ab { .. } => return Ok(()),
+        };
+        let table_coordinates = !matches!(
+            self.flavor,
+            FirmwareFlavor::RobotKrl
+                | FirmwareFlavor::Rapid
+                | FirmwareFlavor::Irbcam
+                | FirmwareFlavor::IrbcamCsv
+                | FirmwareFlavor::Apt
+                | FirmwareFlavor::Otp
+        );
+        if !(self.five_axis && table_coordinates) {
+            return Ok(());
+        }
+        Err(crate::codec::CodecError::Other(format!(
+            "5-axis {table} output is disabled: its X, Y and Z are wrong wherever the tool is tilted \
+             (issue #386). Use 3-axis output (no five-axis option), or another post-processor for \
+             5-axis work, and do not run 5-axis {table} programs that earlier versions wrote"
+        )))
     }
 }
 
