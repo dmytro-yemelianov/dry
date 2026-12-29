@@ -2,10 +2,12 @@ use super::rewrite::{dropped_word, standalone_feedrate, SourceContext};
 use super::{
     parse_gcode_lines_with_state, DistanceMode, ExtrusionMode, GcodeModalState, GcodeParseError,
     GcodeParser, GcodeRecord, MotionMode, ParsedGcodeLine, ProcessCommand, StateCommand, UnitMode,
+    FIRST_PSEUDO_TOOL,
 };
 use crate::emit::Kinematics;
 use crate::ir::{Meta, Segment, SegmentKind, Toolpath};
 use crate::units::{Angle, Area, Feedrate, Length, Volume};
+use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 use std::io::Read;
 
@@ -231,7 +233,15 @@ struct LiftState {
     pos: [Option<f64>; 3],
     e: f64,
     feedrate: Option<f64>,
-    temperature: Option<f64>,
+    /// The last temperature set without naming a tool, whichever tool was active.
+    shared_temperature: Option<f64>,
+    /// What each tool was itself set to, by name or while it was active.
+    tool_temperatures: BTreeMap<u32, f64>,
+    /// Firmware starts with tool 0 active. `tool` stays `None` until the file selects one.
+    hotend: u32,
+    /// Whether a heater command has named its tool. Until then the tools may be filaments that share one
+    /// nozzle, and a tool change keeps the temperature. From then on a tool has only its own.
+    names_hotends: bool,
     fan: Option<f64>,
     flow: f64,
     tool: Option<u32>,
@@ -247,11 +257,25 @@ impl Default for LiftState {
             pos: [None, None, None],
             e: 0.0,
             feedrate: None,
-            temperature: None,
+            shared_temperature: None,
+            tool_temperatures: BTreeMap::new(),
+            hotend: 0,
+            names_hotends: false,
             fan: None,
             flow: 1.0,
             tool: None,
             rotary: [None, None, None],
+        }
+    }
+}
+
+impl LiftState {
+    /// The temperature of the nozzle that prints, if the file states it.
+    fn temperature(&self) -> Option<f64> {
+        if self.names_hotends {
+            self.tool_temperatures.get(&self.hotend).copied()
+        } else {
+            self.shared_temperature
         }
     }
 }
@@ -642,7 +666,7 @@ fn lift_motion(
             kind: SegmentKind::Dwell,
             centre: None,
             clockwise: false,
-            temperature: state.temperature,
+            temperature: state.temperature(),
             fan: state.fan,
             flow: None,
             tool: state.tool,
@@ -731,7 +755,7 @@ fn lift_motion(
         kind,
         centre,
         clockwise,
-        temperature: state.temperature,
+        temperature: state.temperature(),
         fan: state.fan,
         flow,
         tool: state.tool,
@@ -804,10 +828,22 @@ fn apply_g92(line: &ParsedGcodeLine, state: &mut LiftState) -> Result<(), GcodeI
 
 fn apply_process(command: ProcessCommand, state: &mut LiftState) {
     match command {
-        ProcessCommand::NozzleTemperature(temp) => state.temperature = Some(temp),
+        ProcessCommand::NozzleTemperature(temp) => {
+            state.shared_temperature = Some(temp);
+            state.tool_temperatures.insert(state.hotend, temp);
+        }
+        ProcessCommand::ToolTemperature { tool, temperature } => {
+            state.names_hotends = true;
+            state.tool_temperatures.insert(tool, temperature);
+        }
         ProcessCommand::Fan(speed) => state.fan = Some(speed),
         ProcessCommand::Flow(ratio) => state.flow = ratio,
-        ProcessCommand::Tool(index) => state.tool = Some(index),
+        ProcessCommand::Tool(index) => {
+            state.tool = Some(index);
+            if index < FIRST_PSEUDO_TOOL {
+                state.hotend = index;
+            }
+        }
     }
 }
 

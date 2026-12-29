@@ -579,6 +579,9 @@ pub(super) fn dropped_word(line: &ParsedGcodeLine) -> Option<super::GcodeWord> {
     let motion = match &line.record {
         GcodeRecord::Motion(motion) => motion,
         GcodeRecord::Other { .. } => return None,
+        GcodeRecord::Process(ProcessCommand::Tool(_)) if beside_tool_change(line).is_some() => {
+            return beside_tool_change(line);
+        }
         _ if is_plain_g92(line) || owns_its_parameters(line) => return None,
         _ => {
             let axis = |word: &&super::GcodeWord| matches!(word.letter, 'X' | 'Y' | 'Z');
@@ -610,6 +613,26 @@ pub(super) fn dropped_word(line: &ParsedGcodeLine) -> Option<super::GcodeWord> {
             _ => true,
         })
         .copied()
+}
+
+/// What a reader has to check on a line that import reads as a tool change.
+///
+/// In `T1 M104 S200` it is the heater, fan or flow command, which import leaves out. In `G28 T3` it is the
+/// `T`, which a printer may take for a parameter. Nothing on the tool change of a mill.
+fn beside_tool_change(line: &ParsedGcodeLine) -> Option<super::GcodeWord> {
+    if super::is_mill_tool_change(&line.words) {
+        return None;
+    }
+    let modeled = |word: &&super::GcodeWord| {
+        word.letter == 'M' && matches!(tenths(word.value), 1040 | 1060 | 1070 | 1090 | 2210)
+    };
+    let selects = first_word(line).is_some_and(|word| word.letter == 'T');
+    line.words.iter().find(modeled).copied().or_else(|| {
+        line.words
+            .iter()
+            .rfind(|word| word.letter == 'T' && !selects)
+            .copied()
+    })
 }
 
 impl SourceContext {

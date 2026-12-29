@@ -15,7 +15,7 @@ Paths without a folder are in `crates/core/src`.
 | F1 | defect | `G0` with extrusion below the minimum temperature gives only a warning | `verify.rs:1320` | reproduced | fixed, #399 |
 | F2 | defect | Flow limit not checked when the start position or feedrate is unknown, and the report does not say so | `verify.rs:1285` | reproduced | fixed, #399; not after homing, see F32 |
 | F3 | defect | `--monotonic-z` compares only the ends of a move, so a spline can dip | `verify.rs:1308` | read in code | open, #384 |
-| F4 | defect | `M104 S200 T1` changes the active tool; it also hides cold extrusion after `M104 T1 S20` / `T1` | `gcode.rs:699` | reproduced | open, #385 |
+| F4 | defect | `M104 S200 T1` changes the active tool; it also hides cold extrusion after `M104 T1 S20` / `T1` | `gcode.rs:699` | reproduced | fixed, #400 |
 | F5 | gap | No independent program checked rewritten printer G-code | `tools/klipper_motion_diff.py` | Klipper | fixed for `--mode safe`, #398 |
 | F6 | unknown | Whether `M221` flow applies to retractions; needs a real printer | [limitations](14-known-limitations.md) | not decided | open, #391 |
 | F7 | unknown | `balanced` can write `F0` | `optimize/adaptive_speed.rs` | tried, not reproduced | open |
@@ -45,3 +45,5 @@ Paths without a folder are in `crates/core/src`.
 | F31 | defect | A wipe from an unknown start is judged as a stationary retraction and can fail its limits | `verify.rs` | reproduced | open |
 | F32 | defect | The importer keeps the old position across `G28`, so `M83`, `M104 S200`, `G1 X200 Y0 Z0.2 F6000`, `G28`, `G1 X200 E50` passes `verify --max-flow 10` as a prime | `gcode/lift.rs`, `Other` branch | reproduced | open |
 | F33 | defect | An authored unretract has volume 0, so `--min-temp` does not see that it is cold, while its emitted G-code fails | `verify.rs`, cold-extrusion | reproduced | open |
+| F34 | defect | `emit` writes no nozzle temperature, fan or tool change, and does not say so | `emit/gcode.rs` | reproduced | open |
+| F35 | defect | One of two commands on one line can be lost without notice, a heater or tool change included: after `M104 S200`, both `G90 M104 S20` and `M104 S20 M106 S255` leave 200 °C, so cold extrusion passes `--min-temp`; `G90 T1` and `M6 T1 M104 S20` lose the tool | `gcode.rs`, `classify_record` | reproduced | open |
