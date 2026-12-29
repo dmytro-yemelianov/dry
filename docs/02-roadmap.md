@@ -34,7 +34,8 @@ moved as its source did: ten differed and two were rejected. "Completed" and "Re
 table above therefore mean merged and shipped, not independently verified.
 
 - **Supported scope:** verification, import and `rewrite-gcode` for 3-axis FFF.
-- **Independent check:** a program we did not write reads the G-code. Klipper is the candidate (#395).
+- **Independent check:** a program we did not write reads the G-code. In CI, Klipper reads every
+  slicer corpus file before and after `rewrite-gcode --mode safe` (`tools/klipper_motion_diff.py`).
 - **Deferred (2026-12-29):** CNC. RS-274 stays Experimental in the
   [support matrix](16-support-matrix.md). The LinuxCNC comparison stays in CI, and no new CNC work starts.
 - **Frozen, not removed:** robots, 5-axis, lathe, TPMS, Studio, the hosted service and the licence issuer.

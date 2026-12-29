@@ -26,7 +26,7 @@ A card that cannot be finished in one pull request is split first.
 
 - A test that Dry reads its own output correctly does not show that a machine will. A change to import,
   rewrite or emit is compared with a program we did not write: LinuxCNC for RS-274
-  (`tools/linuxcnc_motion_diff.py`), and for printers the one chosen in #395.
+  (`tools/linuxcnc_motion_diff.py`), and Klipper for printers (`tools/klipper_motion_diff.py`).
 - The check must fail on a version known to be wrong. A check that has never failed proves nothing.
 
 ## Review

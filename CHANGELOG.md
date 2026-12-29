@@ -9,6 +9,11 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
 
 ## [Unreleased]
 
+### Added
+- CI compares how Klipper understands each slicer corpus file before and after `rewrite-gcode --mode safe`:
+  the same path, filament and speed, with every other command kept at its place. What a command does that
+  Klipper does not know, such as Bambu's, is not checked (#395).
+
 ## [0.13.0] - 2026-12-28
 
 This release changes what several commands output. Earlier versions could turn imported cuts into rapids
