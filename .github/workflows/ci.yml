@@ -512,6 +512,12 @@ jobs:
       # `crates/core/tests/tpms_options_schema.rs`) rides `cargo test --all` in the `core` job.
       - name: validate report schemas + example profiles + TPMS options
         run: python tools/validate_reports.py .
+      # What the printer firmwares do with each command (conformance/machine-model/README.md). The `klipper`
+      # job compares it with the real Klipper.
+      - name: the machine model is well formed and complete
+        run: |
+          python conformance/machine-model/check.py
+          python -m unittest discover -s tools/tests -p 'test_machine_model*.py'
 
   formal-assurance:
     name: formal assurance (claims + Lean proofs)
@@ -746,6 +752,9 @@ jobs:
           python3 -m unittest discover -s tools/tests -p 'test_klipper_*.py'
           cargo build -q --locked -p dry-cli
           python3 tools/klipper_motion_diff.py target/debug/dry
+      # The model that the engine will be checked against must itself agree with a firmware.
+      - name: the machine model has Klipper's state after every line
+        run: python3 tools/klipper_state_diff.py
 
   krl:
     name: krl (external grammar accepts the robot goldens)
