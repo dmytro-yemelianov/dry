@@ -692,7 +692,7 @@ Source: `sdk/ts/src/engine.ts`
 export function latheFacingOps(params: import('./ops').LatheFacingParams): Op[]
 ```
 
-Declared in the public API.
+Disabled: throws, because every cut came out as a G0 rapid (#386).
 
 ### Parameters
 
@@ -736,7 +736,7 @@ Source: `sdk/ts/src/engine.ts`
 export function latheTurningOps(params: import('./ops').LatheTurningParams): Op[]
 ```
 
-Declared in the public API.
+Disabled: throws, because every cut came out as a G0 rapid (#386).
 
 ### Parameters
 

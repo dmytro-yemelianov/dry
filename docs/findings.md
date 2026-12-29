@@ -22,18 +22,18 @@ Paths without a folder are in `crates/core/src`.
 | F8 | test | Fewer programs are reordered in the generated-print test (126 of 1000, was 166 of 600) | `crates/core/tests/gcode_feed_and_homing.rs` | measured | open, #391 |
 | F9 | test | No test covers the run-wide filament limit when merging | `optimize/merge.rs` | shown by mutation | open, #391 |
 | F10 | gap | Lines such as `G21 G90 G17 (SETUP)` or a move with a comment are refused or stop rewriting | [limitations](14-known-limitations.md) | reproduced | open, #391 |
-| F11 | defect | `balanced` and `max` lift CNC cuts | `optimize/` | `max` reproduced | deferred, #382 |
+| F11 | defect | `max` and `--optimize --reorder-travel` lift CNC cuts by 0.4 mm; `balanced` does not | `optimize/` | reproduced | refused for CNC programs in #403; repair deferred, #382 |
 | F12 | defect | Tool holder collision checks only the ends of a move | `verify/collision.rs:133` | read in code | deferred |
-| F13 | defect | Helical pocket entry cuts 3 mm into the wall | `generate/pocket.rs` | reproduced | deferred, #386 |
-| F14 | defect | Lathe cuts are emitted as `G0` | `generate/lathe.rs` | reproduced | frozen, #386 |
-| F15 | defect | 5-axis coordinates are wrong | `emit/` | B/C reproduced, A/C reported | frozen, #386 |
+| F13 | defect | Helical pocket entry cuts 3 mm into the wall | `generate/pocket.rs` | reproduced | disabled in #403 |
+| F14 | defect | Lathe cuts are emitted as `G0` | `generate/lathe.rs` | reproduced | disabled in #403 |
+| F15 | defect | 5-axis coordinates are wrong for B/C and A/C; A/C also tilts the wrong way | `emit/kinematics.rs` | reproduced | disabled in #403 |
 | F16 | defect | ABB RAPID: wrong speed unit, lost splines, tool direction | `emit/rapid.rs` | speed reproduced | disabled in #367 |
-| F17 | defect | Studio downloads the original lines as "optimized" | `OptimizerDiffs.tsx:40` | read in code | frozen, #386 |
-| F18 | defect | Studio export mixes absolute mode with relative extrusion | `web/src/data/exporters.ts` | reported | frozen, #386 |
-| F19 | defect | Four of six `/api/macros` succeed without any motion | `functions/api/macros.ts` | reproduced | frozen, #386 |
-| F20 | defect | STEP slicing ignores part placement and accepts other files |  | reported | frozen, #386 |
-| F21 | defect | MCP server: safety check passes unsafe code, pocket tool leaves the pocket | `sdk/mcp` | reported | frozen, #386 |
-| F22 | defect | Fusion post drops Z on helical arcs; FreeCAD arc centres are wrong | `integrations/` | reported | frozen, #386 |
+| F17 | defect | Studio downloads the original lines as "optimized" | `OptimizerDiffs.tsx:40` | read in code | frozen, #402 |
+| F18 | defect | Studio export mixes absolute mode with relative extrusion | `web/src/data/exporters.ts` | reported | frozen, #402 |
+| F19 | defect | Four of six `/api/macros` succeed without any motion | `functions/api/macros.ts` | reproduced | frozen, #402 |
+| F20 | defect | STEP slicing ignores part placement and accepts other files |  | reported | frozen, #402 |
+| F21 | defect | MCP server: safety check passes unsafe code, pocket tool leaves the pocket | `sdk/mcp` | reported | frozen, #402 |
+| F22 | defect | Fusion post drops Z on helical arcs; FreeCAD arc centres are wrong | `integrations/` | reported | frozen, #402 |
 | F23 | defect | Licence renewals and failed emails | `tools/license-issuer` | reported | frozen, #387 |
 | F24 | defect | Feed moves became rapids; moves after homing were lost | `gcode/`, `emit/` | LinuxCNC | fixed, #392 |
 | F25 | defect | Coasting, reordering and merging lost retractions or changed the bead | `optimize/` | reproduced | fixed, #392 |
@@ -49,3 +49,6 @@ Paths without a folder are in `crates/core/src`.
 | F35 | defect | One of two commands on one line can be lost without notice, a heater or tool change included: after `M104 S200`, both `G90 M104 S20` and `M104 S20 M106 S255` leave 200 °C, so cold extrusion passes `--min-temp`; `G90 T1` and `M6 T1 M104 S20` lose the tool | `gcode.rs`, `classify_record` | reproduced | open |
 | F36 | gap | The new use of the 1e-6 mm tolerance, in `monotonic-z` for splines, has no entry of its own in `proofs/verify-numeric-boundaries-v0.toml`, whose header still counts four predicates | `verify.rs` | read in code | open |
 | F37 | defect | In hand-edited IR, a spline whose last control point differs from its end (0.5 against 0.4) emits `Z0.5` and then `Z0.4` on the next line, and `verify` reports nothing; `resolve` cannot produce this | `verify.rs`, `emit/spline.rs` | reproduced | open |
+| F38 | defect | 5-axis A/B output has the sign of `A` reversed for a head that follows the right-hand rule (ISO 841): a tilt towards +Y comes out towards -Y. The `five_axis` vectors fix it as it is | `emit/kinematics.rs` | reproduced | frozen |
+| F39 | defect | The rotary travel and envelope rules of `verify` use the same wrong B/C and A/C coordinates | `verify.rs` | read in code | frozen |
+| F40 | defect | `optimize --reorder-travel` on a generated pocket leaves the last 0.3 mm of a ring uncut, because coasting takes the cut for an extrusion | `optimize/` | reproduced | deferred |

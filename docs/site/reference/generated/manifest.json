@@ -7,11 +7,11 @@
     },
     "tsDesign": {
       "path": "sdk/ts/src/design.ts",
-      "sha256": "d08be3b051d6059266c1384b97a0fc72e839eb794136ce908f1fad53470d1512"
+      "sha256": "7e8389e3dc7a063e4f48a3d23462fdd11e42d19e033fbc29c834b3586b662ca1"
     },
     "pythonSdk": {
       "path": "py/python/dry/__init__.py",
-      "sha256": "9ae8a3ac0a33982793cacbf1765ea95e734b8b18d4fc0da4e5bc9216a993080a"
+      "sha256": "dde7f0d3fac60ac56b7b112d31abceb6366b6fe828c34d9d1897304c4d310220"
     },
     "examples": {
       "path": "docs/site/reference/source/examples.json",
@@ -23,11 +23,11 @@
     },
     "cliMain": {
       "path": "crates/cli/src/main.rs",
-      "sha256": "d1eb2daad660b40d0eb6c5ed6c2ff099c619d4ed1d95165e233dced31233a58e"
+      "sha256": "cc4ad79b40706ee0e7e11dca9c2fb1ef00a958f396c19392b468195df25b73e1"
     },
     "cliCookbook": {
       "path": "docs/15-cli-cookbook.md",
-      "sha256": "ead20ee890b4218ffe7d3f5b78f4b59ed74759ef4f20fdfed1bf01913de02ba1"
+      "sha256": "9104b490dcaf4c401a6511f116c9c1ef6bfaa75aa2c07b99b5d4570954e4c748"
     },
     "irSpec": {
       "path": "docs/10-dry-ir-v0-spec.md",
@@ -35,17 +35,17 @@
     },
     "profilesReports": {
       "path": "docs/11-profiles-and-reports.md",
-      "sha256": "90f26ad1b924eb7dbda26a2564f47eba07d6ff82c14796f9cc5b865451a298ce"
+      "sha256": "6c082acdc76694c79fe62d65735a8889358f9beeb1fdee754844039782bdd8e5"
     },
     "supportMatrix": {
       "path": "docs/16-support-matrix.md",
-      "sha256": "97087d81f2bcb637e89495f8556c839fe1f8a14d29f854efe3d4b6fd567f02d5"
+      "sha256": "1209affc8e78156f58e850374c93d384e22ac396e48929ddf15e409f213206dc"
     }
   },
   "dynamic": {
     "cliHelp": {
       "command": "cargo run -q -p dry-cli -- --help",
-      "sha256": "889d9e869d9f1d7de8a88c7ed87ba345ebfb39c3fd6e49879202ced2c70bbd10"
+      "sha256": "63b7f299907e14dfc0d37637e6564d2d7ed7164c372c2772eaed7cc58c258a1a"
     }
   }
 }

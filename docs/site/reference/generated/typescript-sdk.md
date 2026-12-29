@@ -49,9 +49,9 @@ Generated from `sdk/ts/src/index.ts` and public re-export sources using the Type
 | `group` | function | [Core types](/reference/generated/typescript-sdk/types) | `sdk/ts/src/features.ts` |  | Preserve source order while composing feature nodes. |
 | `importStepNc` | function | [Core types](/reference/generated/typescript-sdk/types) | `sdk/ts/src/engine.ts` |  | Declared in the public API. |
 | `inch` | function | [Core types](/reference/generated/typescript-sdk/types) | `sdk/ts/src/units.ts` |  | Length in inches -&gt; converted to mm. |
-| `latheFacingOps` | function | [Core types](/reference/generated/typescript-sdk/types) | `sdk/ts/src/engine.ts` |  | Declared in the public API. |
+| `latheFacingOps` | function | [Core types](/reference/generated/typescript-sdk/types) | `sdk/ts/src/engine.ts` |  | Disabled: throws, because every cut came out as a G0 rapid (#386). |
 | `LatheFacingParams` | interface | [Core types](/reference/generated/typescript-sdk/types) | `sdk/ts/src/ops.ts` |  | Parameters for CNC Lathe Facing operation. |
-| `latheTurningOps` | function | [Core types](/reference/generated/typescript-sdk/types) | `sdk/ts/src/engine.ts` |  | Declared in the public API. |
+| `latheTurningOps` | function | [Core types](/reference/generated/typescript-sdk/types) | `sdk/ts/src/engine.ts` |  | Disabled: throws, because every cut came out as a G0 rapid (#386). |
 | `LatheTurningParams` | interface | [Core types](/reference/generated/typescript-sdk/types) | `sdk/ts/src/ops.ts` |  | Parameters for CNC Lathe Outer Diameter (OD) Roughing & Finishing. |
 | `MachineCapabilities` | interface | [Core types](/reference/generated/typescript-sdk/types) | `sdk/ts/src/design.ts` |  | Declared in the public API. |
 | `MachineCatalog` | class | [Core types](/reference/generated/typescript-sdk/types) | `sdk/ts/src/machine.ts` |  | Universal Machine Catalog client with offline built-in fallbacks. |

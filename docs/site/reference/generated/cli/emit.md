@@ -25,7 +25,7 @@ Options:
           Machine/material profile JSON to supply defaults and rotary model
 
       --five-axis
-          Emit rotary words from the toolframe orientation (5-axis)
+          Emit rotary words from the toolframe orientation (5-axis). G-code for the `bc` (default) and `ac` rotary axes is refused with an error: its coordinates are wrong (issue #386)
 
       --format <FORMAT>
           Emit RS-274 / GRBL / KRL output instead of the default FFF G-code target
@@ -50,7 +50,7 @@ Options:
       --rotary-axes <ROTARY_AXES>
           Rotary axes (ab/ac/bc) that carry the toolframe orientation for 5-axis words. (Accepts the legacy `--kinematics` alias; this is the rotary-axes STRING, not the motion-limits object.)
 
-          Defaults to the reference `bc` machine. Note that the Python and TypeScript SDKs default to `ab` instead, as does the `five_axis_drape` conformance vector, so the same IR emits a different 5-axis program depending on the front-end — `bc` rotates the workpiece frame, so the linear axes move too. State this explicitly when comparing across front-ends. `robot-krl` output is unaffected: that emitter resolves orientation through its own fixed `Bc` model regardless of this flag.
+          DISABLED for g-code: `bc` and `ac`, whose X, Y and Z are wrong wherever the tool is tilted (issue #386). `ab` is experimental and has never been compared with a machine. Without this flag or a profile the model is `bc`, so `--five-axis` alone is refused; the Python and TypeScript SDKs default to `ab`. `robot-krl` output is unaffected: that emitter resolves orientation through its own fixed `Bc` model regardless of this flag.
 
           [aliases: --kinematics]
           [possible values: ab, ac, bc]

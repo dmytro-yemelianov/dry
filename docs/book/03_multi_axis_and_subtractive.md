@@ -12,11 +12,12 @@ design.orient(i=0.7071, j=0.0, k=0.7071).point(x=50.0, y=50.0, z=15.0)
 ### Kinematics Solvers
 Dry provides analytic forward and inverse kinematics for standard machine topologies:
 * **AB Head-Head**: $B = \text{atan2}(i, k)$, $A = \text{atan2}(j, \sqrt{i^2 + k^2})$
-* **BC Table-Table**: Reference five-axis model with singular cone hold at pole $k = \pm 1$.
+* **BC Table-Table**: Reference five-axis model with singular cone hold at pole $k = \pm 1$. Its G-code is
+  [disabled](../14-known-limitations.md#disabled-outputs), as is that of AC, because its coordinates are wrong.
 
 ```python
-# Emit 5-axis G-code
-gcode_lines = design.gcode(five_axis=True, rotary_axes="bc")
+# Emit 5-axis G-code (experimental; never compared with a machine)
+gcode_lines = design.gcode(five_axis=True, rotary_axes="ab")
 ```
 
 ---

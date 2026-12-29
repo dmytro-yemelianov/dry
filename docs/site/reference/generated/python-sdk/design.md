@@ -422,7 +422,8 @@ Returns: `List[str]`
 Resolve + emit motion g-code (a list of lines).
 
 `rotary_axes` is the rotary-axes selector — the ab/ac/bc STRING choosing which two rotary
-axes carry the toolframe orientation in 5-axis emit (`five_axis=True`). NOTE: this is NOT the
+axes carry the toolframe orientation in 5-axis emit (`five_axis=True`). ``ac`` and ``bc`` raise
+``ValueError`` for g-code, because their coordinates are wrong (#386). NOTE: this is NOT the
 machine motion-limits object (see ``balanced_ir`` / ``verify``'s ``kinematics`` for that).
 `kinematics` is a deprecated alias for `rotary_axes`, kept for backward compatibility; when
 provided (not ``None``) it takes precedence.

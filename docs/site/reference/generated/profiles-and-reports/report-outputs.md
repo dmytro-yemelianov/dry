@@ -170,7 +170,8 @@ reject a span, so a stderr warning is printed. `travel-extrudes` left that list 
 (`z_hop` inserts travels at `volume = 0`, `merge_collinear` only combines segments that agree on
 the flag), and on imported G-code the rule already fires *before* the rewrite, so it was never a *new*
 rule there either. The legacy ungated `--optimize` / `--optimize --reorder-travel` flags are unchanged and
-run the geometry / aggressive pipelines without the gate.
+run the geometry / aggressive pipelines without the gate. `max` and `--optimize --reorder-travel` refuse CNC
+programs (`14` (`14-known-limitations.md#rewriting-an-existing-program`)).
 
 ### 3.5 `explain --json` → `ExplainBundle`
 

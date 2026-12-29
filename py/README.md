@@ -51,7 +51,7 @@ print("\n".join(gcode_lines[:5]))
 
 ### CNC Pocket Milling & S-Curves
 ```python
-# Create rectangular pocket with helical ramp descent
+# Create rectangular pocket
 pocket_ops = dry.pocket_ops(
     width=60.0,
     height=40.0,
@@ -62,17 +62,10 @@ pocket_ops = dry.pocket_ops(
 )
 ```
 
-### Parametric CNC Lathe Turning & Facing
-```python
-facing_ops = dry.lathe_facing_ops(
-    stock_diameter=50.0,
-    start_z=2.0,
-    target_z=0.0,
-    step_depth=1.0,
-    feedrate=150.0,
-    spindle_rpm=1200.0,
-)
-```
+### Disabled features
+`lathe_facing_ops`, `lathe_turning_ops`, the pocket option `helicalEntry` and 5-axis G-code for the `ac` and
+`bc` rotary axes raise `ValueError`, because their output was wrong
+([details](../docs/14-known-limitations.md#disabled-outputs)).
 
 ### 5-Axis Multi-Axis Toolframe Drape
 ```python

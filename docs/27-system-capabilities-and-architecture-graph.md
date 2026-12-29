@@ -25,7 +25,7 @@ graph TD
         L0_2["TPMS Lattice Metamaterials (10 Families)"]
         L0_3["5-Axis Conformal Mesh Drape (BVH)"]
         L0_4["Adaptive CNC Pocketing & Trochoidal Peeling"]
-        L0_5["CNC Lathe OD Turning & Facing"]
+        L0_5["CNC Lathe OD Turning & Facing (disabled)"]
         L0_6["Thread Milling & Chamfering"]
     end
 
@@ -120,10 +120,10 @@ solid = dry.BrepSolid.parse_step_iso10303(step_content)
 # slice_to_l1_ops(z_start, z_end, layer_height, samples_per_slice, feedrate)
 ops = solid.slice_to_l1_ops(0.0, 50.0, 0.20, 64, 1800.0)
 
-# 3. Resolve and emit 5-axis machine code
+# 3. Resolve and emit 3-axis machine code (5-axis B/C output is disabled, #386)
 design = dry.Design()
 design.ops.extend(ops)
-gcode = design.gcode(flavor="rs274", five_axis=True, rotary_axes="bc")
+gcode = design.gcode(flavor="rs274")
 ```
 
 ### Instruction 2: 5-Axis Multi-Axis Synchronized Lookahead Optimization

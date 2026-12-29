@@ -36,7 +36,8 @@ dry emit conformance/gcode/square.json
 # G1 Y10 E0.498902
 # …
 ```
-Flags: `--absolute-e`, `--five-axis` (+ `--kinematics ab|ac|bc`), `-o FILE`.
+Flags: `--absolute-e`, `-o FILE`, and `--five-axis --rotary-axes ab`, which is experimental. `--five-axis` with
+`bc`, the default, or `ac` is [disabled](14-known-limitations.md#disabled-outputs) for G-code.
 
 ### `optimize` — merge collinear moves
 ```sh
@@ -44,7 +45,8 @@ dry optimize conformance/gcode/square.json
 # optimize: … 5 → 5 segments (+0); … volume 4.8000mm^3 (Δ0.00e0) …
 ```
 A square has no collinear moves to merge, so it comes back unchanged.
-Add `--reorder-travel` to also reorder independent extrusion runs; `-o FILE` to write the optimized IR.
+Add `--reorder-travel` to also reorder independent extrusion runs, but not on the IR of a CNC program: it raises
+the cuts by 0.4 mm. `-o FILE` writes the optimized IR.
 
 ### `verify` — machine-safety contracts (exit 1 on errors)
 ```sh
@@ -296,7 +298,9 @@ unknown command) every axis is stated again, and units and modes are put back fo
 kept. A move that is not plain motion (`Z-1 M8`, a hole of a canned cycle, a `G18` arc) or starts from a
 position the file does not establish is copied as it is, and the command prints how many
 ([details](14-known-limitations.md#rewriting-an-existing-program)). Add
-`--reorder-travel` to reorder extrusion runs (changes print order). No mode fits arcs: that pass is
+`--reorder-travel` to `--optimize` to reorder extrusion runs (changes print order). For CNC programs use
+`--mode safe`: `--mode max` and `--optimize --reorder-travel` refuse them, because they would raise the cuts.
+No mode fits arcs: that pass is
 [disabled](14-known-limitations.md#disabled-outputs).
 
 ### `explain` — an offline LLM-explanation bundle

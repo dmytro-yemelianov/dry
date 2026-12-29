@@ -40,11 +40,12 @@ END-ISO-10303-21;
     metrics = design.simulate()
     print(f"✓ Simulated: {metrics['segment_count']} segments, {metrics['total_time_s']:.2f}s total duration.")
 
-    gcode_5axis = design.gcode(five_axis=True, rotary_axes="bc")
-    print(f"✓ Emitted {len(gcode_5axis)} lines of 5-axis (BC) G-code with exact surface normals.")
+    # 3-axis output: 5-axis output for a B/C table is disabled (#386).
+    gcode = design.gcode()
+    print(f"✓ Emitted {len(gcode)} lines of G-code.")
 
-    print("\n--- Sample 5-Axis (BC) G-code Lines ---")
-    for line in gcode_5axis[:8]:
+    print("\n--- Sample G-code Lines ---")
+    for line in gcode[:8]:
         print(f"   {line}")
 
 

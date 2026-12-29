@@ -14,6 +14,24 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
   the same path, filament and speed, with every other command kept at its place. What a command does that
   Klipper does not know, such as Bambu's, is not checked (#395).
 
+### Removed
+These wrote programs that move a machine wrongly. They now stop with an error and write no file, in the CLI
+and in every SDK. Do not run programs that earlier versions made with them (#386).
+- **Lathe:** `dry generate lathe-facing` and `lathe-turning`, `lathe_facing_ops` / `latheFacingOps` and
+  `lathe_turning_ops` / `latheTurningOps`. Every cut came out as a `G0` rapid. There is no replacement.
+- **Helical pocket entry:** `dry generate pocket --helical-entry true` and `helicalEntry: true`. The helix cut into
+  the wall of the pocket. Leave the option out for a straight plunge.
+- **5-axis G-code for B/C and A/C rotary axes.** X, Y and Z were wrong wherever the tool is tilted. `bc` is the
+  default of the CLI, so `dry emit --five-axis` alone now fails. Use 3-axis output. KRL, APT, IRBCAM and
+  OpenToolpath output, and A/B, still work; A/B is experimental.
+- **`rewrite-gcode --mode max`, `--optimize --reorder-travel` and `upload --rewrite max` on CNC programs.** They
+  raised every cut by 0.4 mm. Use `--mode safe`. Printer files are rewritten as before. A file that could be
+  either is rewritten with a warning, and `optimize --reorder-travel` warns when the feed moves of its input
+  deposit nothing. `explain --llm` no longer runs `max` on a CNC program (#382).
+
+### Changed
+- In Rust, `dry_llm::generate_offline_cam_from_prompt` returns a `Result`, because lathe prompts are refused (#386).
+
 ### Fixed
 - **`verify` and `review-gcode` no longer miss two unsafe moves.** An extruding `G0` below the minimum
   nozzle temperature is now a `cold-extrusion` error, as it already was for `G1`, so such a file now fails.

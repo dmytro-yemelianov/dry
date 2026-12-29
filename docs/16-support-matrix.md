@@ -5,7 +5,11 @@ What Dry supports today and at what level. This is the "what you can rely on" co
 [`09-customer-readiness.md`](09-customer-readiness.md) (the segment fit).
 
 **Levels:** **Supported** = covered by conformance gates / tests and intended for use · **Experimental** =
-present and usable, but not gated for production · **Out of scope** = not provided.
+present and usable, but not gated for production · **Out of scope** = not provided · **Disabled** = refuses to
+run, because its output was wrong.
+
+**Frozen** and **deferred** areas get no work until the owner reopens them, so known defects stay
+([`findings.md`](findings.md)). Frozen: robots, 5-axis, lathe, TPMS, Studio. Deferred: CNC.
 
 ## Firmware / dialects (g-code emission & import)
 
@@ -40,10 +44,14 @@ Prusa start g-code imports (`docs/14-known-limitations.md` states what still fai
 | Target | Level |
 |---|---|
 | FFF g-code (3-axis) | Supported |
-| FFF 5-axis / non-planar (rotary emit, toolframe) | Experimental (no kinematics/collision validation) |
-| CNC RS-274 (`emit --format rs274`) | Experimental (rect/circle pocket+profile via `dry generate pocket`; RS-274 program frame from `machine.cnc`, which is the *only* way it commands the spindle — a per-segment `power` channel is refused, not merged; not validated against a physical controller) |
-| GRBL (`emit --format grbl`) | Experimental (dialect scaffolding: word emission + Dry-parser round-trip only; `dry generate pocket` output emits as bare motion with no program frame. The one flavor that renders the per-segment spindle/laser `power` channel, as modal `S` with `M3`/`M5`; never validated against a real controller) |
-| KRL robot (`emit --format robot-krl`) | Experimental (dialect scaffolding: word emission + Dry-parser round-trip only; no program frame, and no rendering for the spindle/laser `power` channel — a toolpath carrying it is refused; never validated against a real controller) |
+| 5-axis G-code for B/C and A/C rotary axes | Disabled, frozen (X, Y and Z are wrong wherever the tool is tilted; use 3-axis output, #386) |
+| 5-axis G-code for A/B rotary axes, non-planar toolframe | Experimental, frozen (no kinematics/collision validation; the sign of `A` is reversed under ISO 841) |
+| Lathe facing and turning (`dry generate lathe-facing`, `lathe-turning`) | Disabled, frozen (every cut came out as a `G0` rapid, #386) |
+| Pocket with `--helical-entry true` | Disabled, deferred (the helix cuts into the wall; use the plain entry, #386) |
+| TPMS infill (`dry generate tpms`) | Experimental, frozen |
+| CNC RS-274 (`emit --format rs274`) | Experimental, deferred (rect/circle pocket+profile via `dry generate pocket`; RS-274 program frame from `machine.cnc`, which is the *only* way it commands the spindle — a per-segment `power` channel is refused, not merged; not validated against a physical controller) |
+| GRBL (`emit --format grbl`) | Experimental, deferred (dialect scaffolding: word emission + Dry-parser round-trip only; `dry generate pocket` output emits as bare motion with no program frame. The one flavor that renders the per-segment spindle/laser `power` channel, as modal `S` with `M3`/`M5`; never validated against a real controller) |
+| KRL robot (`emit --format robot-krl`) | Experimental, frozen (dialect scaffolding: word emission + Dry-parser round-trip only; no program frame, and no rendering for the spindle/laser `power` channel — a toolpath carrying it is refused; never validated against a real controller) |
 | GRBL laser mode (`emit_grbl_laser`, core API) | Prototype (renders `M3`/`M4`/`M5` and scaled `S`; core API only — no CLI flag, no emit flavor, no conformance golden, never on a controller) |
 | Plasma / waterjet (`emit_plasma_waterjet`, core API) | Prototype (pierce dwell, torch on/off, tangential lead-in/lead-out; core API only — no CLI flag, no emit flavor, no conformance golden, never on a controller) |
 | RS-274 canned cycles (`DrillCycle`, `PeckDrillCycle`, core API) | Prototype (`G81`/`G83` blocks; core API only — not reachable from `emit --format rs274`, no conformance golden) |
@@ -56,6 +64,7 @@ Prusa start g-code imports (`docs/14-known-limitations.md` states what still fai
 | Python wheels | manylinux x86_64, macOS arm64, Windows amd64 (cp39-abi3); sdist elsewhere | Supported |
 | npm package (`@dry/sdk`) | any Node 18+ (wasm engine) | Supported |
 | Browser / wasm demo | modern browsers | Experimental |
+| Studio (web app) | modern browsers | Experimental, frozen |
 
 See [`12-releasing.md`](12-releasing.md) for install-without-source instructions.
 
@@ -81,6 +90,8 @@ The binary does not meter that cap or phone home.
 | Authoring: generate → verify → emit (Python/TS) | Supported | [`pilots/authoring.md`](pilots/authoring.md) |
 | Post-slicer: review → trace → rewrite (CLI) | Supported | [`pilots/post-slicer-review.md`](pilots/post-slicer-review.md) |
 | SDK integration: reproduce a vector | Supported | [`pilots/sdk-integration.md`](pilots/sdk-integration.md) |
+| Rewrite a CNC program: `safe`, `balanced`, `--optimize` | Experimental, deferred | [`14-known-limitations.md`](14-known-limitations.md#rewriting-an-existing-program) |
+| Rewrite a CNC program: `max`, `--optimize --reorder-travel` | Disabled, deferred (raises every cut by 0.4 mm; use `safe`, #382) | [`14-known-limitations.md`](14-known-limitations.md#rewriting-an-existing-program) |
 | Optimize (merge collinear / travel-reorder) | Supported | [`15-cli-cookbook.md`](15-cli-cookbook.md) |
 | Arc fitting; ABB RAPID emit | Disabled (unsafe output) | [`14-known-limitations.md`](14-known-limitations.md#disabled-outputs) |
 | G-code forensics: slicer detection, feature attribution, layer/estimate | Experimental (first cut) | [`15-cli-cookbook.md`](15-cli-cookbook.md) |

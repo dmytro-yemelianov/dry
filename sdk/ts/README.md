@@ -8,9 +8,9 @@ same settings*.
 One default is not shared, and it changes the program rather than only its wording. With
 `fiveAxis` set and no rotary model given, this SDK and the Python SDK fall back to `ab`
 (`Kinematics::default()`), while `dry emit --five-axis` falls back to the reference `bc` machine.
-The `bc` model rotates the workpiece frame, so the linear axes land elsewhere too — the two outputs
-are different programs, not different spellings. Pass `rotaryAxes` (or `--rotary-axes`) explicitly
-whenever you compare across front-ends or care which machine model applies.
+G-code for `bc` and `ac` is refused on every front-end, because its coordinates are wrong (#386), so
+`--five-axis` alone fails there. Pass `rotaryAxes` (or `--rotary-axes`) explicitly. `latheFacingOps`,
+`latheTurningOps` and the pocket option `helicalEntry` are refused too.
 
 ```ts
 import { Design } from '@dry/sdk';

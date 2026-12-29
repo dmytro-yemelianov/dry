@@ -393,10 +393,12 @@ export function importStepNc(stepNcText: string): Op[] {
   return JSON.parse(bind().import_step_nc_to_ops(stepNcText));
 }
 
+/** Disabled: throws, because every cut came out as a G0 rapid (#386). */
 export function latheFacingOps(params: import('./ops').LatheFacingParams): Op[] {
   return JSON.parse(bind().generate_lathe_facing_ops_wasm(JSON.stringify(params)));
 }
 
+/** Disabled: throws, because every cut came out as a G0 rapid (#386). */
 export function latheTurningOps(params: import('./ops').LatheTurningParams): Op[] {
   return JSON.parse(bind().generate_lathe_od_turning_ops_wasm(JSON.stringify(params)));
 }

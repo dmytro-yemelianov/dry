@@ -308,7 +308,8 @@ class Design:
         """Resolve + emit motion g-code (a list of lines).
 
         `rotary_axes` is the rotary-axes selector — the ab/ac/bc STRING choosing which two rotary
-        axes carry the toolframe orientation in 5-axis emit (`five_axis=True`). NOTE: this is NOT the
+        axes carry the toolframe orientation in 5-axis emit (`five_axis=True`). ``ac`` and ``bc`` raise
+        ``ValueError`` for g-code, because their coordinates are wrong (#386). NOTE: this is NOT the
         machine motion-limits object (see ``balanced_ir`` / ``verify``'s ``kinematics`` for that).
         `kinematics` is a deprecated alias for `rotary_axes`, kept for backward compatibility; when
         provided (not ``None``) it takes precedence.
@@ -645,6 +646,7 @@ def pocket_ops(options: PocketOptions) -> List[Op]:
     `options` specifies shape (e.g. `{"shape": "rect", "x": 0, "y": 0, "width": 50, "height": 30}`
     or `{"shape": "circle", "cx": 25, "cy": 25, "radius": 20}`), `toolDiameter`, `depth`,
     and optional `stepover`, `depthPerPass`, `safeZ`, `zTop`, `cutFeed`, `plungeFeed`, `mode` ("pocket" | "profile").
+    `helicalEntry: True` raises `ValueError`, because the helix can cut into the wall (#386).
     """
     return json.loads(_native.pocket_ops_json(json.dumps(options)))
 
@@ -726,12 +728,12 @@ def slice_brep_assembly(
 
 
 def lathe_facing_ops(params: Dict[str, Any]) -> List[Op]:
-    """Generate CNC Lathe Facing L1 ops from parameters dict."""
+    """Disabled: raises `ValueError`, because every cut came out as a G0 rapid (#386)."""
     return json.loads(_native.lathe_facing_ops_json(json.dumps(params)))
 
 
 def lathe_turning_ops(params: Dict[str, Any]) -> List[Op]:
-    """Generate CNC Lathe OD Turning (roughing & finishing) L1 ops from parameters dict."""
+    """Disabled: raises `ValueError`, because every cut came out as a G0 rapid (#386)."""
     return json.loads(_native.lathe_od_turning_ops_json(json.dumps(params)))
 
 

@@ -114,6 +114,7 @@ python = { path = "py/src/lib.rs", symbol = "drape_ops_json", status = "reachabl
 wasm = { path = "crates/wasm/src/lib.rs", symbol = "drape_ops_wasm", status = "reachable" }
 ts = { path = "sdk/ts/src/engine.ts", symbol = "export function drapeOps", status = "reachable" }
 
+# Every surface refuses (#386): "reachable" here means only that the function is exported.
 [[capability]]
 id = "lathe"
 title = "CNC lathe turning / facing generation"

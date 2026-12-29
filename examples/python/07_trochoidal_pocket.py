@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Example 07: High-Speed Trochoidal Pocket Milling & Helical Ramp Entry (Track E).
+"""Example 07: High-Speed Trochoidal Pocket Milling (Track E).
 
 Demonstrates:
-- 2.5D Subtractive CNC pocket milling with automated helical ramp-in plunge protection.
+- 2.5D Subtractive CNC pocket milling with a straight plunge at a reduced feed.
 - Constant radial tool engagement angle calculation to prevent tool breakage.
 - Adaptive corner feedrate reduction around sharp 90-degree internal turns.
 - Verification and G-code export for Haas / LinuxCNC milling centers.
@@ -14,9 +14,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../py/python"))
 import dry
 
 def main():
-    print("=== Dry Example 07: High-Speed CNC Pocket with Helical Entry ===")
+    print("=== Dry Example 07: High-Speed CNC Pocket ===")
 
-    # Define pocketing options with helical entry
+    # Define pocketing options
     pocket_config = {
         "shape": "rect",
         "x": 50.0,
@@ -30,13 +30,11 @@ def main():
         "zTop": 20.0,
         "safeZ": 25.0,
         "cutFeed": 1800.0,           # 1800 mm/min high-speed machining
-        "plungeFeed": 600.0,         # 600 mm/min helical ramp feed
-        "helicalEntry": True,        # Automated helical descent
+        "plungeFeed": 600.0,         # 600 mm/min straight plunge
     }
 
     print(f"Machining Pocket: {pocket_config['width']}x{pocket_config['height']} mm, Depth: {pocket_config['depth']} mm")
     print(f"  Tool: Ø{pocket_config['toolDiameter']} mm, Stepover: {pocket_config['stepover'] * 100:.0f}%")
-    print(f"  Plunge Protection: Helical Ramp Entry (Helical spiral descent)")
 
     # 1. Build CNC Toolpath via Fluent API
     design = dry.Design().pocket(pocket_config)
@@ -56,7 +54,7 @@ def main():
     # 4. Emit Production G-code
     gcode_lines = design.gcode(printer="generic")
     print(f"✓ Emitted {len(gcode_lines)} lines of CNC G-code.")
-    print("--- Sample G-code with Helical Ramp-In ---")
+    print("--- Sample G-code ---")
     for line in gcode_lines[:15]:
         print(f"   {line}")
 

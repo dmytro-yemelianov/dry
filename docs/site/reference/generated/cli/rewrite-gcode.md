@@ -30,9 +30,9 @@ Options:
       --optimize
           Optimise each contiguous source motion span before splicing it back
       --reorder-travel
-          Also reorder independent extrusion runs to reduce travel. Changes print order
+          With `--optimize`, also reorder independent extrusion runs to reduce travel. Changes print order. Refused for CNC programs, like `--mode max`
       --mode <MODE>
-          Gated optimisation mode (`safe`|`balanced`|`max`). When set, each motion span is rewritten only if it introduces no new verifier error: `safe` merges collinear moves, `balanced` adds adaptive-speed shaping, `max` also reorders travel and adds z-hop [possible values: safe, balanced, max]
+          Gated optimisation mode (`safe`|`balanced`|`max`). When set, each motion span is rewritten only if it introduces no new verifier error: `safe` merges collinear moves, `balanced` adds adaptive-speed shaping, `max` also reorders travel and adds z-hop. `max` is refused for CNC programs, whose cuts it would raise by 0.4 mm (issue #382): use `safe` [possible values: safe, balanced, max]
       --json
           Emit a `RewriteReport` as JSON to stdout (requires `--out` for the rewritten G-code)
   -o, --out <OUT>
