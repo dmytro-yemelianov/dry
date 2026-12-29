@@ -38,7 +38,7 @@ Generated from `py/python/dry/__init__.py` using Python AST extraction.
 | `pocket_gcode` | `def pocket_gcode(options: PocketOptions, printer: str = 'generic', relative_e: bool = True, travel_g1_e0: bool = False, five_axis: bool = False, rotary_axes: str = 'ab') -&gt; List[str]` |  | Generate CNC pocket/profile milling g-code from an options dict. |
 | `drape_ops` | `def drape_ops(options: Dict[str, Any]) -&gt; List[Op]` |  | Generate 5-axis conformal mesh draping L1 ops over a 3D triangle mesh. |
 | `parse_obj_mesh` | `def parse_obj_mesh(obj_text: str) -&gt; Dict[str, Any]` |  | Parse Wavefront OBJ format string into a serialized TriangleMesh dict. |
-| `slice_step_solid` | `def slice_step_solid(step_content: str, z_start: float = 0.0, z_end: float = 10.0, layer_height: float = 0.2, samples_per_slice: int = 36, feedrate: float = 1800.0) -&gt; List[Op]` |  | Slice an ISO 10303-21 STEP CAD solid directly into L1 ops with analytical surface normals. |
+| `slice_step_solid` | `def slice_step_solid(step_content: str, z_start: float = 0.0, z_end: float = 10.0, layer_height: float = 0.2, samples_per_slice: int = 36, feedrate: float = 1800.0) -&gt; List[Op]` |  | Disabled: raises `ValueError`, because STEP placements are ignored and other files accepted (#402). |
 | `lathe_facing_ops` | `def lathe_facing_ops(params: Dict[str, Any]) -&gt; List[Op]` |  | Disabled: raises `ValueError`, because every cut came out as a G0 rapid (#386). |
 | `lathe_turning_ops` | `def lathe_turning_ops(params: Dict[str, Any]) -&gt; List[Op]` |  | Disabled: raises `ValueError`, because every cut came out as a G0 rapid (#386). |
 | `check_tool_holder_collision` | `def check_tool_holder_collision(toolpath: Union[Toolpath, Dict[str, Any]], holder: Dict[str, Any], stock_bounds: Sequence[float]) -&gt; List[Dict[str, Any]]` |  | Check toolpath for tool holder collisions against stock volume bounds. |
@@ -244,7 +244,7 @@ def slice_step_solid(step_content: str, z_start: float = 0.0, z_end: float = 10.
 
 Returns: `List[Op]`
 
-Slice an ISO 10303-21 STEP CAD solid directly into L1 ops with analytical surface normals.
+Disabled: raises `ValueError`, because STEP placements are ignored and other files accepted (#402).
 
 ### `lathe_facing_ops`
 

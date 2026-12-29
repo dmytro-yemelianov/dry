@@ -201,9 +201,184 @@ export interface ExportContext {
   machine: MachineProfile;
   params: ResolveParams;
   designLabel: string;
+  /** `gcodeLines` come from a loaded file, not from the engine, so their E mode is the file's own. */
+  imported: boolean;
+}
+
+const MACRO_BEGIN = '; --- Dry Studio macro: ';
+const MACRO_END = '; --- end of Dry Studio macro ---';
+
+/** Put a macro into the program between markers, so that an export can tell its lines from the rest. */
+export function injectMacro(program: string[], macro: string[], name: string, at: 'start' | 'end'): string[] {
+  const block = [`${MACRO_BEGIN}${name} ---`, ...macro, MACRO_END];
+  return at === 'start' ? [...block, ...program] : [...program, ...block];
+}
+
+/** A line's G-code words in upper case, without comments, strings, line number or checksum. */
+function gcodeWords(line: string): string {
+  const words = line
+    .replace(/"[^"]*"/g, ' ')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/;.*/, '')
+    .replace(/\*\d+\s*$/, '')
+    .toUpperCase()
+    .replace(/^\s*N\d+/, '')
+    .trim();
+  // Klipper's named commands and the text of M117 and M118 hold no words.
+  return /^[GMTXYZEF][-+.\d]/.test(words) && !/^M11[78]/.test(words) ? words : '';
+}
+
+/** Whether any line moves Z. A macro that does must not follow the program it is added to. */
+export function movesZ(lines: string[]): boolean {
+  return lines.map(gcodeWords).some((words) => /^G0*[0-3](?!\d)/.test(words) && /(?<![A-Z_])Z[-+.\d]/.test(words));
+}
+
+/** A move of the head or of filament. */
+function isMove(words: string): boolean {
+  return /^([GXYZEF])/.test(words) && !/^G92(?!\d)/.test(words) && /(?<![A-Z_])[XYZE][-+]?\.?\d/.test(words);
+}
+
+/** Whether a macro's lines can change what E values push: E words, G92, M82/M83, or a G90/G91 that sets E. */
+function touchesE(lines: string[], gSetsE: boolean): boolean {
+  const effect = gSetsE ? /(?<![A-Z_])E[-+.\d]|G92(?!\d)|M0*8[23](?!\d)|G0*9[01](?![\d.])/ : /(?<![A-Z_])E[-+.\d]|G92(?!\d)|M0*8[23](?!\d)/;
+  return lines.map(gcodeWords).some((words) => !words.startsWith('M1') && effect.test(words));
+}
+
+/** Whether a loaded program extrudes outside its macros from line `from` on. */
+function extrudesAfter(program: string[], from: number): boolean {
+  let inMacro = false;
+  return program.slice(from).some((line) => {
+    if (line.startsWith(MACRO_BEGIN)) inMacro = true;
+    else if (line === MACRO_END) inMacro = false;
+    else if (!inMacro) {
+      const words = gcodeWords(line);
+      return isMove(words) && /(?<![A-Z_])E[-+]?\.?\d/.test(words);
+    }
+    return false;
+  });
+}
+
+function macroName(line: string): string {
+  return `the macro "${line.slice(MACRO_BEGIN.length).replace(/ ---$/, '')}"`;
+}
+
+/** `index` counts from 0 in the final text. */
+function refusal(ctx: ExportContext, index: number, culprit: string, what: string, line: string): string {
+  return (
+    `Export disabled: with ${culprit}, line ${index + 1} (${line.trim()}) ${what} (issue #402). ` +
+    'Nothing was written. Export without macros: load the program again without Studio macros and use the ' +
+    `plain "G-code" format.${ctx.imported ? '' : ' A design also exports as "G-code + macros" with Header and "Relative E" ticked.'}`
+  );
+}
+
+/** Where a macro stands, whatever the mode: before a loaded file's moves, or behind the program. */
+function misplacedMacro(ctx: ExportContext, offset: number, gSetsE: boolean): string | null {
+  const program = ctx.gcodeLines;
+  let moved = false;
+  let inMacro = false;
+  for (const [index, line] of program.entries()) {
+    if (line === MACRO_END) inMacro = false;
+    else if (line.startsWith(MACRO_BEGIN)) {
+      inMacro = true;
+      const end = program.indexOf(MACRO_END, index);
+      const body = program.slice(index + 1, end < 0 ? program.length : end);
+      const refuse = (what: string) => refusal(ctx, offset + index, macroName(line), what, line);
+      if (moved && movesZ(body)) return refuse('starts a macro that would drive the head over the finished part');
+      if (ctx.imported && touchesE(body, gSetsE) && extrudesAfter(program, index)) {
+        return refuse('starts a macro that Studio cannot join to a loaded file, because it can change what the file extrudes');
+      }
+    } else if (!inMacro && isMove(gcodeWords(line))) moved = true;
+  }
+  return null;
+}
+
+/**
+ * Why this export would push other filament than its lines were written to push, or `null` (#402).
+ * It reads the final text once, with the E mode as the target firmware sees it: M82/M83 everywhere,
+ * and G90/G91 too except on Klipper. The engine's and the export's own E values are relative, so in a
+ * program that holds any macro they need that mode in force. A loaded file's own moves are not judged,
+ * so no macro that touches E may stand before them, and none may change the mode. No macro that moves Z
+ * may follow the program's moves.
+ */
+export function exportRefusal(ctx: ExportContext): string | null {
+  if (ctx.format !== 'gcode' && ctx.format !== 'gcode-macros') return null;
+  const wrapped = ctx.format === 'gcode-macros';
+  const prefix = wrapped ? macroPrefixLines(ctx.macros, ctx.machine, ctx.params, ctx.designLabel) : [];
+  const suffix = wrapped ? macroSuffixLines(ctx.macros, ctx.machine, ctx.params) : [];
+  const lines = [...prefix, ...ctx.gcodeLines, ...suffix];
+  const holdsMacro = wrapped || ctx.gcodeLines.some((line) => line.startsWith(MACRO_BEGIN));
+  const gSetsE = ctx.machine.firmware !== 'klipper';
+
+  const misplaced = misplacedMacro(ctx, prefix.length, gSetsE);
+  if (misplaced) return misplaced;
+
+  type Mode = 'relative' | 'absolute';
+  let mode: Mode | undefined;
+  let modeFromFile = false;
+  // Who set the mode, and the last macro seen: what a refusal names.
+  let setBy: string | undefined;
+  let lastMacro: string | undefined;
+  // The E position, where the text states it.
+  let position: number | null = null;
+  let block: { name: string; before: Mode | undefined; relative: boolean } | null = null;
+
+  for (const [index, line] of lines.entries()) {
+    const ownLine = index >= prefix.length && index < prefix.length + ctx.gcodeLines.length;
+    const refuse = (what: string) =>
+      refusal(ctx, index, block?.name ?? setBy ?? lastMacro ?? 'the start macros', what, line);
+    if (ownLine && line.startsWith(MACRO_BEGIN)) {
+      const name = macroName(line);
+      lastMacro = name;
+      block = { name, before: mode, relative: false };
+      continue;
+    }
+    if (block && line === MACRO_END) {
+      if (ctx.imported && mode !== block.before) return refuse('ends a macro that changes the extrusion mode');
+      block = null;
+      continue;
+    }
+
+    const words = gcodeWords(line);
+    for (const [, m, g] of words.matchAll(/M0*8([23])(?![\d.])|G0*9([01])(?![\d.])/g)) {
+      if (g && block) block.relative = g === '1';
+      if (g && !gSetsE) continue;
+      mode = m === '3' || g === '1' ? 'relative' : 'absolute';
+      setBy = block?.name ?? (ownLine ? 'the loaded file' : ctx.macros.header ? 'the header' : 'the start macros');
+      if (ownLine && !block) modeFromFile = true;
+    }
+
+    const e = /(?<![A-Z_])E([-+]?(\d+\.?\d*|\.\d+))/.exec(words)?.[1];
+    if (e === undefined || words.startsWith('M')) continue;
+    if (/^G92(?!\d)/.test(words)) {
+      position = Number(e);
+      continue;
+    }
+
+    if (block) {
+      // From position 0 both modes push the same.
+      if (position !== 0 && mode !== (block.relative ? 'relative' : 'absolute')) {
+        return refuse(`would push the wrong amount: its E value is ${block.relative ? 'relative' : 'absolute'}`);
+      }
+      position = block.relative ? (position === null ? null : position + Number(e)) : Number(e);
+      continue;
+    }
+
+    position = null;
+    if (ownLine && ctx.imported) {
+      if (mode && !modeFromFile) {
+        return refuse('moves filament before the first mode word of this G-code, so the macros would choose its mode');
+      }
+    } else if (holdsMacro && mode !== 'relative') {
+      const state = mode ? 'in absolute mode (M82)' : 'with no M83 in force, so it may be in M82';
+      return refuse(`would run ${state}, but its E value is relative`);
+    }
+  }
+  return null;
 }
 
 export function buildExportText(ctx: ExportContext): string {
+  const refusal = exportRefusal(ctx);
+  if (refusal) throw new Error(refusal);
   switch (ctx.format) {
     case 'gcode':
       return `${ctx.gcodeLines.join('\n')}\n`;

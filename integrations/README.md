@@ -12,8 +12,8 @@ Official integrations, plugins, and bridge tools connecting the **Dry** determin
 
 | Package | Host Application | Category | Description |
 |---|---|---|---|
-| [`fusion360/`](fusion360/) | Autodesk Fusion 360 | CAD / CAM | Add-In & JavaScript CAM Post-Processor for B-Rep CSG slicing, TPMS infill, and 5-axis RS-274 code (output is not verified). |
-| [`freecad/`](freecad/) | FreeCAD | CAD / CAM | Python module for FreeCAD Path workbench, STEP solid slicing, and parametric pocket generation. |
+| [`fusion360/`](fusion360/) | Autodesk Fusion 360 | CAD / CAM | Add-In & JavaScript CAM Post-Processor for TPMS infill and RS-274 code (output is not verified). STEP slicing and helical or vertical-plane arcs are disabled (#402). |
+| [`freecad/`](freecad/) | FreeCAD | CAD / CAM | Python module for FreeCAD Path workbench and parametric pocket generation. STEP slicing and arc conversion are disabled (#402). |
 | [`linuxcnc/`](linuxcnc/) | LinuxCNC / Machinekit | CNC Controller | **Disabled:** refuses every program until a Python verifier exists. |
 | [`mastercam_nx/`](mastercam_nx/) | Mastercam, Siemens NX, CATIA | Enterprise CAM | ISO 4343 APT-CL & NCI cutter location data pipeline (superseded by native CLI `dry import-apt`). |
 | [`slicers/`](slicers/) | OrcaSlicer, PrusaSlicer, BambuStudio | 3D Printing / Slicing | **Disabled:** post-processing script that refuses every file until a Python verifier exists. |

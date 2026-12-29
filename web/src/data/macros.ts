@@ -5,15 +5,6 @@ const ON: Op = { op: 'extruder', on: true };
 const OFF: Op = { op: 'extruder', on: false };
 const SPEED = (v: number): Op => ({ op: 'speed', print: v });
 const M = (x?: number | null, y?: number | null, z?: number | null): Op => ({ op: 'move', x, y, z });
-const ARC = (cx: number, cy: number, x: number | null, y: number | null, z: number | null, clockwise: boolean): Op => ({
-  op: 'arc',
-  cx,
-  cy,
-  x,
-  y,
-  z,
-  clockwise,
-});
 const RETRACT = (distance: number, speed: number): Op => ({ op: 'retract', distance, speed });
 const UNRETRACT = (distance: number, speed: number): Op => ({ op: 'unretract', distance, speed });
 const TEMP = (c: number): Op => ({ op: 'temperature', nozzle: c });
@@ -27,9 +18,20 @@ export interface MacroDef {
   category: 'startup' | 'shutdown' | 'calibration' | 'toolhead' | 'cnc_laser';
   description: string;
   params: ParameterDef[];
+  /** Why the macro is refused; both generators then throw it. */
+  disabled?: string;
   generateOps: (params: Record<string, number>) => Op[];
   generateGcode: (params: Record<string, number>, target: MacroTarget) => string;
 }
+
+const COASTING_DISABLED =
+  'Disabled: it wrote a relative wipe (G1 X+2) in absolute mode, which drives the head to X2 (issue #402). Set coasting and wipe in your slicer.';
+const LEADIN_DISABLED =
+  'Disabled: it wrote a relative arc (G3 X+3 Y+3) in absolute mode, so the arc ends at X3 Y3 (issue #402). Make the lead-in in your CAM program.';
+
+const refuse = (reason: string) => (): never => {
+  throw new Error(reason);
+};
 
 export const MACRO_LIBRARY: MacroDef[] = [
   {
@@ -101,18 +103,9 @@ export const MACRO_LIBRARY: MacroDef[] = [
       { id: 'coastDist', label: 'Coast Distance', defaultValue: 1.5, min: 0.2, max: 6.0, step: 0.1, unit: 'mm' },
       { id: 'wipeDist', label: 'Wipe Distance', defaultValue: 2.0, min: 0.5, max: 8.0, step: 0.1, unit: 'mm' },
     ],
-    generateOps: ({ coastDist = 1.5, wipeDist = 2.0 }) => [
-      OFF,
-      M(null, null, null),
-      RETRACT(0.4, 3000),
-      M(null, null, null),
-    ],
-    generateGcode: ({ coastDist = 1.5, wipeDist = 2.0 }, target) => {
-      if (target === 'klipper') {
-        return `[gcode_macro COAST_WIPE]\ngcode:\n  ; Coasting last ${coastDist}mm without E\n  G1 E-0.4 F3000\n  G1 X+${wipeDist} F4000 ; Tangent wipe into perimeter interior`;
-      }
-      return `; --- Dry Macro: Coasting Seam Wipe ---\n; Coasting last ${coastDist}mm without E\nG1 E-0.4 F3000\nG1 X+${wipeDist} F4000 ; Tangent wipe`;
-    },
+    disabled: COASTING_DISABLED,
+    generateOps: refuse(COASTING_DISABLED),
+    generateGcode: refuse(COASTING_DISABLED),
   },
   {
     id: 'chamber_heatsoak',
@@ -167,15 +160,8 @@ export const MACRO_LIBRARY: MacroDef[] = [
       { id: 'radius', label: 'Arc Radius', defaultValue: 3.0, min: 0.5, max: 15.0, step: 0.5, unit: 'mm' },
       { id: 'powerPct', label: 'Max Power', defaultValue: 80, min: 10, max: 100, step: 5, unit: '%' },
     ],
-    generateOps: ({ radius = 3.0 }) => [
-      OFF,
-      M(null, null, null),
-      ON,
-      ARC(radius, 0, radius, radius, null, false),
-    ],
-    generateGcode: ({ radius = 3.0, powerPct = 80 }, target) => {
-      const pwm = Math.round((powerPct / 100) * 255);
-      return `; --- Dry Macro: Laser Arc Lead-In ---\nM3 S${pwm} ; Laser On (PWM ${pwm})\nG3 X+${radius} Y+${radius} I0 J${radius} F1800 ; Tangential lead-in arc`;
-    },
+    disabled: LEADIN_DISABLED,
+    generateOps: refuse(LEADIN_DISABLED),
+    generateGcode: refuse(LEADIN_DISABLED),
   },
 ];

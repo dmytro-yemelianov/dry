@@ -11,7 +11,7 @@
     },
     "pythonSdk": {
       "path": "py/python/dry/__init__.py",
-      "sha256": "411519168ef033c3b4edc5ee46e7b2501c3c803c07f0678720364972d5bf1c04"
+      "sha256": "5fce474d5079b61cb100ea7bad371b1ee96f3daa2c632cc4dd84da666fa939d2"
     },
     "examples": {
       "path": "docs/site/reference/source/examples.json",
@@ -23,7 +23,7 @@
     },
     "cliMain": {
       "path": "crates/cli/src/main.rs",
-      "sha256": "12b401bf6de5d27142436867dbb671298b6a11cbfcb8460388506c25d9a0d879"
+      "sha256": "ef634748160650170129cb4a6809c7fbbdb63fe9c1914e131400a77f76475284"
     },
     "cliCookbook": {
       "path": "docs/15-cli-cookbook.md",
@@ -39,13 +39,13 @@
     },
     "supportMatrix": {
       "path": "docs/16-support-matrix.md",
-      "sha256": "512a220f3c3a5826daac287e749b2d97699542b6183a3c13f87ec559bcf09a31"
+      "sha256": "262da472ef0f9d3d2b092486925746599b87436542108273737f8a3b816cea7e"
     }
   },
   "dynamic": {
     "cliHelp": {
       "command": "cargo run -q -p dry-cli -- --help",
-      "sha256": "c80c288bba487d02a1f82e8161079d83fa3674fa1b88e2ca62b4eb65988b6110"
+      "sha256": "b8b5d966135c8a2f6641142eb91008c9876544bd4b42584b5b8e59bfd81cac91"
     }
   }
 }

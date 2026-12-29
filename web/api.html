@@ -102,18 +102,19 @@
     <div class="endpoint-card" style="border-left: 4px solid #a371f7;">
       <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
         <div style="font-size: 16px; font-weight: 700; color: #d2a8ff;">🤖 Local MCP Server</div>
-        <span style="font-size: 11px; background: rgba(163, 113, 247, 0.15); color: #d2a8ff; padding: 2px 8px; border-radius: 12px; font-weight: 600;">Published as @dry/mcp</span>
+        <span style="font-size: 11px; background: rgba(163, 113, 247, 0.15); color: #d2a8ff; padding: 2px 8px; border-radius: 12px; font-weight: 600;">Not published: build from source</span>
       </div>
       <p style="font-size: 13px; color: #8b949e;">
-        Start the package on your machine. The former unauthenticated Pages MCP endpoint is retired and is not a hosted verification tier:
+        <code>@dry/mcp</code> is not published. In a checkout of the repository run
+        <code>cd sdk/mcp &amp;&amp; npm ci &amp;&amp; npm run build</code>, then point your client at the built file. The former unauthenticated Pages MCP endpoint is retired and is not a hosted verification tier:
       </p>
 
       <h4 style="color: #f0f6fc; margin: 14px 0 6px;">Claude Desktop / local MCP client config</h4>
       <pre><code>{
   "mcpServers": {
     "dry-machina": {
-      "command": "npx",
-      "args": ["-y", "@dry/mcp"]
+      "command": "node",
+      "args": ["/path/to/dry/sdk/mcp/dist/index.js"]
     }
   }
 }</code></pre>
@@ -138,13 +139,13 @@
         <span class="method-badge method-post">POST</span>
         <span class="endpoint-uri">/api/macros</span>
       </div>
-      <p style="font-size: 13px; color: #8b949e;">Compile a parameterized macro into native Klipper (.cfg), Marlin, Bambu, or Dry IR.</p>
+      <p style="font-size: 13px; color: #8b949e;">Compile <code>nozzle_prime_blob</code> into Klipper (.cfg) or plain G-code. The other five catalog macros are disabled and answer 501, because their output was wrong or empty.</p>
       <pre><code>curl -X POST https://drymachina.com/api/macros \
   -H "Content-Type: application/json" \
   -d '{
-    "macro_id": "adaptive_purge_line",
+    "macro_id": "nozzle_prime_blob",
     "target": "klipper",
-    "params": { "startX": 15, "startY": 15, "length": 50 }
+    "params": { "cornerX": 5, "cornerY": 5, "dwellSec": 2 }
   }'</code></pre>
     </div>
 

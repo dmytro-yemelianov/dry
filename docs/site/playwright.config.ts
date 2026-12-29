@@ -2,6 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: './smoke',
+  testIgnore: '**/*.unit.test.ts',
   webServer: {
     command: 'npm run preview',
     url: 'http://localhost:4173/',

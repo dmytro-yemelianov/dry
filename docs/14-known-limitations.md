@@ -90,6 +90,30 @@ earlier versions made with them.
 - **Rewriting a CNC program with `--mode max`**, `--optimize --reorder-travel` or `upload --rewrite max`. Use
   `--mode safe`; the [next section](#rewriting-an-existing-program) has the details (#382).
 
+### Outside the CLI and core
+
+Also off since #402. Each refuses with an error or says what it did not check.
+
+- **STEP slicing** (`dry generate brep`, `slice_step_solid`, `sliceStepSolid` and the assembly and CSG functions).
+  Every surface was placed at the origin with a made-up size, and a file that is not STEP was sliced as a
+  cylinder at X50 Y50. Use a slicer and check its G-code with `dry review-gcode`. The Rust API
+  (`dry_core::BrepSolid`) still has the defect.
+- **Studio:** "Download Optimized G-Code" held the original lines. The "G-code + macros" export refuses to put
+  `M82` before relative E values; tick "Relative E". It also refuses a loaded file that declares neither `M82`
+  nor `M83`. A G-code export with a Macros panel macro is refused when a move would be read in another E mode than it was
+  written for: `G90` of the purge line, prime blob and timelapse macros turns relative E off on Marlin. A macro that
+  touches E cannot be joined to the start of a loaded file at all, and the purge line and prime blob cannot be put at
+  the end, where they would drive the head over the finished part. The coasting
+  seam wipe and the laser lead-in of the Macros panel wrote relative moves in absolute mode and are off.
+- **`/api/macros` and the MCP macro tool:** the purge line retracted 28.8 mm in absolute mode or pushed 16 mm
+  over a 0.6 mm move in relative mode; it and the macros that produced only a comment now fail.
+- **MCP server:** `dry_generate_pocket` cut outside the pocket. `dry_verify_safety` reads only part of G-code,
+  so it answers `is_machine_safe: false` or `null`, never `true`.
+- **Fusion 360 post:** helical arcs, and arcs outside the XY plane, lost their Z motion. Use Autodesk's
+  LinuxCNC post for them.
+- **FreeCAD module:** arcs carried the absolute centre as `I` and `J`, and splines and clothoids were
+  dropped. Use `dry emit`.
+
 ## Rewriting an existing program
 
 `rewrite-gcode` and `upload --rewrite` replace plain motion and copy every other line. A line is
@@ -203,7 +227,7 @@ additions are reachable only from `dry-core` and, in part, the CLI:
 |---|---|---|---|---|---|
 | TPMS lattice infill | yes | yes | yes | yes | yes |
 | Pocket / profile milling | yes | yes | yes | yes | yes |
-| STEP single-solid slicing | yes | yes | yes | yes | yes |
+| STEP single-solid slicing | yes (wrong) | **disabled** | **disabled** | **disabled** | **disabled** |
 | Mesh heightfield 5-axis drape | yes | yes | yes | yes | yes |
 | Lathe turning / facing | **disabled** | **disabled** | **disabled** | **disabled** | **disabled** |
 | Siemens / Haas / Heidenhain emit | yes | `--format` | yes | yes | yes |
@@ -211,7 +235,7 @@ additions are reachable only from `dry-core` and, in part, the CLI:
 | CNC machine preamble (`cnc_frame`) | yes | profile | yes | yes | yes |
 | 5-axis jerk-limited lookahead | yes | **no** | yes | yes | yes |
 | Machining physics | yes | **no** | yes | yes | yes |
-| STEP multi-solid assembly + CSG | yes | **no** | yes | yes | yes |
+| STEP multi-solid assembly + CSG | yes (wrong) | **no** | **disabled** | **disabled** | **disabled** |
 | Dexel stock simulation | yes | **no** | yes | yes | yes |
 | Tool holder collision | yes | **no** | yes | yes | yes |
 
@@ -232,7 +256,7 @@ same physics numbers through two different FFI paths (native PyO3 and wasm), and
 bit.
 
 **Every generator now has a CLI surface.** `dry generate` carries `pocket`, `tpms`, `brep`, `drape`,
-`lathe-facing` and `lathe-turning`; the last two are [disabled](#disabled-outputs). TPMS was the notable gap — H1.4 called it "the most-exposed
+`lathe-facing` and `lathe-turning`; those two and `brep` are [disabled](#disabled-outputs). TPMS was the notable gap — H1.4 called it "the most-exposed
 generator (wasm + PyO3 + TS)" while it was absent from the product that actually ships. Facing and
 turning are separate subcommands because their parameters genuinely differ (turning is specified by
 raw/target diameter, cut length and depth of cut; facing by a target Z and pass count), so a merged
@@ -245,9 +269,8 @@ a file input or a fetch just as easily. `drapeOps` and `parseObjMesh` close it.
 
 Still absent from the **CLI**, and these are analyses rather than generators: the lookahead optimiser,
 the physics simulator, dexel stock simulation and tool-holder collision. STEP **multi-solid** assembly
-slicing with CSG void subtraction is also CLI-absent — `dry generate brep` slices a single solid, and
-expressing an assembly needs a way to name several STEP files with additive/subtractive roles that no
-flag set here covers yet.
+slicing with CSG void subtraction is also CLI-absent. STEP slicing is [disabled](#disabled-outputs) on
+every surface outside the Rust API.
 
 ## Sharp edges in what Dry does do
 

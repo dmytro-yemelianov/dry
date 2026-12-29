@@ -46,7 +46,8 @@ export const ApiPortal: React.FC = () => {
           <div className="optimizer-card">
             <div className="opt-card-title">🤖 Local Model Context Protocol (MCP)</div>
             <div style={{ fontSize: '11px', color: 'var(--fg-muted)', marginBottom: '8px' }}>
-              Run the published <code>@dry/mcp</code> package on your machine. The former
+              <code>@dry/mcp</code> is not published: build it from a checkout with{' '}
+              <code>cd sdk/mcp &amp;&amp; npm ci &amp;&amp; npm run build</code>. The former
               unauthenticated Pages MCP endpoint is retired and is not a hosted verification tier.
             </div>
 
@@ -55,7 +56,7 @@ export const ApiPortal: React.FC = () => {
                 <span style={{ fontSize: '10.5px', fontWeight: 700, color: 'var(--accent)' }}>Claude Desktop Config</span>
                 <button
                   className="param-reset-btn"
-                  onClick={() => navigator.clipboard?.writeText(JSON.stringify({ mcpServers: { "dry-machina": { command: "npx", args: ["-y", "@dry/mcp"] } } }, null, 2))}
+                  onClick={() => navigator.clipboard?.writeText(JSON.stringify({ mcpServers: { "dry-machina": { command: "node", args: ["/path/to/dry/sdk/mcp/dist/index.js"] } } }, null, 2))}
                 >
                   Copy
                 </button>
@@ -74,8 +75,8 @@ export const ApiPortal: React.FC = () => {
 {`{
   "mcpServers": {
     "dry-machina": {
-      "command": "npx",
-      "args": ["-y", "@dry/mcp"]
+      "command": "node",
+      "args": ["/path/to/dry/sdk/mcp/dist/index.js"]
     }
   }
 }`}

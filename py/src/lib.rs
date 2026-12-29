@@ -429,6 +429,12 @@ fn parse_obj_mesh_json(obj_text: &str) -> PyResult<String> {
     serde_json::to_string(&mesh).map_err(|e| PyValueError::new_err(e.to_string()))
 }
 
+const STEP_SLICING_DISABLED: &str =
+    "STEP slicing is disabled and nothing was written: it ignores the placement of every \
+    surface, so a part is sliced at the origin at a made-up size, and a file that is not \
+    STEP is sliced as a default cylinder (issue #402). Slice the part with a slicer, then \
+    check its G-code with `dry review-gcode`.";
+
 /// Slice a STEP ISO 10303-21 CAD file directly into L1 ops.
 #[pyfunction]
 fn slice_step_solid_json(
@@ -439,12 +445,15 @@ fn slice_step_solid_json(
     samples_per_slice: usize,
     feedrate: f64,
 ) -> PyResult<String> {
-    let solid = dry_core::BrepSolid::parse_step_iso10303(step_content)
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
-    let ops = solid
-        .slice_to_l1_ops(z_start, z_end, layer_height, samples_per_slice, feedrate)
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
-    serde_json::to_string(&ops).map_err(|e| PyValueError::new_err(e.to_string()))
+    let _ = (
+        step_content,
+        z_start,
+        z_end,
+        layer_height,
+        samples_per_slice,
+        feedrate,
+    );
+    Err(PyValueError::new_err(STEP_SLICING_DISABLED))
 }
 
 /// Generate CNC Lathe Facing operations from parameters JSON.
@@ -523,18 +532,15 @@ fn slice_brep_assembly_json(
     samples_per_slice: usize,
     feedrate: f64,
 ) -> PyResult<String> {
-    let step_solids: Vec<String> = serde_json::from_str(assembly_json)
-        .map_err(|e| PyValueError::new_err(format!("invalid assembly json: {e}")))?;
-    let mut asm = dry_core::generate::BrepAssembly::new("python_brep_assembly");
-    for step in step_solids {
-        let solid = dry_core::BrepSolid::parse_step_iso10303(&step)
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        asm.add_solid(solid, dry_core::generate::BrepBodyRole::AdditiveBody);
-    }
-    let ops = asm
-        .slice_to_l1_ops(z_start, z_end, layer_height, samples_per_slice, feedrate)
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
-    serde_json::to_string(&ops).map_err(|e| PyValueError::new_err(e.to_string()))
+    let _ = (
+        assembly_json,
+        z_start,
+        z_end,
+        layer_height,
+        samples_per_slice,
+        feedrate,
+    );
+    Err(PyValueError::new_err(STEP_SLICING_DISABLED))
 }
 
 /// Slice a multi-solid B-Rep assembly with CSG boolean void subtraction in Python.
@@ -548,26 +554,16 @@ fn slice_brep_assembly_csg_json(
     samples_per_slice: usize,
     feedrate: f64,
 ) -> PyResult<String> {
-    let step_additives: Vec<String> = serde_json::from_str(additives_json)
-        .map_err(|e| PyValueError::new_err(format!("invalid additives json: {e}")))?;
-    let step_voids: Vec<String> = serde_json::from_str(voids_json)
-        .map_err(|e| PyValueError::new_err(format!("invalid voids json: {e}")))?;
-
-    let mut asm = dry_core::generate::BrepAssembly::new("python_csg_assembly");
-    for step in step_additives {
-        let solid = dry_core::BrepSolid::parse_step_iso10303(&step)
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        asm.add_solid(solid, dry_core::generate::BrepBodyRole::AdditiveBody);
-    }
-    for step in step_voids {
-        let solid = dry_core::BrepSolid::parse_step_iso10303(&step)
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        asm.add_solid(solid, dry_core::generate::BrepBodyRole::SubtractiveVoid);
-    }
-    let ops = asm
-        .slice_with_csg(z_start, z_end, layer_height, samples_per_slice, feedrate)
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
-    serde_json::to_string(&ops).map_err(|e| PyValueError::new_err(e.to_string()))
+    let _ = (
+        additives_json,
+        voids_json,
+        z_start,
+        z_end,
+        layer_height,
+        samples_per_slice,
+        feedrate,
+    );
+    Err(PyValueError::new_err(STEP_SLICING_DISABLED))
 }
 
 /// Optimize toolpath for Constant Material Removal Rate (MRR) in Python.

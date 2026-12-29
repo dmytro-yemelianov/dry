@@ -8,6 +8,14 @@ same settings*.
 Some options throw, because their output is wrong (#386): `fiveAxis` for G-code, with any `rotaryAxes`, the
 pocket option `helicalEntry`, `latheFacingOps` and `latheTurningOps`. `dry emit --five-axis` and the Python SDK
 refuse the same.
+`sliceStepSolid`, `sliceBrepAssembly` and `sliceBrepAssemblyCsg` throw too: STEP part placement was ignored (#402).
+
+The package is not published. Build it from a checkout (needs Rust and the `wasm-bindgen` CLI, exactly version 0.2.123), then install the folder:
+
+```bash
+cd sdk/ts && npm ci && npm run build
+cd /path/to/your/project && npm install /path/to/dry/sdk/ts
+```
 
 ```ts
 import { Design } from '@dry/sdk';

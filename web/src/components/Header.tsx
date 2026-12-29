@@ -1,7 +1,7 @@
 import React from 'react';
 import { useStudioStore } from '../store/useStudioStore';
 import { DESIGN_DEFS, FULLCONTROL_GALLERY, RESOLVE_PARAMS } from '../data/designs';
-import { buildExportText, exportFilename } from '../data/exporters';
+import { buildExportText, exportFilename, exportRefusal } from '../data/exporters';
 import type { DesignDef } from '../types/domain';
 
 /** The /web/ portal pages ship with that deploy only; other mounts (e.g. /gallery/) lack them. */
@@ -17,6 +17,7 @@ export const Header: React.FC = () => {
   const metrics = useStudioStore((state) => state.metrics);
   const activeDesignKey = useStudioStore((state) => state.activeDesignKey);
   const activeParams = useStudioStore((state) => state.activeParams);
+  const bodyCompiled = useStudioStore((state) => state.bodyCompiled);
 
   // The button follows the format chosen in the Export panel. Emitting G-code regardless would
   // quietly ignore that choice and hand back the wrong file type.
@@ -26,7 +27,7 @@ export const Header: React.FC = () => {
     const def = allDefs[activeDesignKey];
     const designLabel = def?.title ?? def?.label ?? activeDesignKey;
     const ops = def?.ops ?? (def?.build ? def.build(activeParams) : []);
-    const text = buildExportText({
+    const context = {
       format: exportFormat,
       gcodeLines,
       ops,
@@ -35,7 +36,14 @@ export const Header: React.FC = () => {
       machine: activeMachine,
       params: RESOLVE_PARAMS,
       designLabel,
-    });
+      imported: !bodyCompiled,
+    };
+    const refusal = exportRefusal(context);
+    if (refusal) {
+      window.alert(refusal);
+      return;
+    }
+    const text = buildExportText(context);
     if (!text.trim()) return;
     const blob = new Blob([text], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);

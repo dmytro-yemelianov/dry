@@ -8,9 +8,11 @@ Official Autodesk Fusion 360 integration tools for **Dry CAM Studio**.
 
 1. **Fusion 360 Python Add-In (`dry_fusion_addin.py`)**:
    - Parametric TPMS Lattice generation inside selected solid CAD bodies.
-   - Direct B-Rep / STEP solid export and multi-solid CSG slicing with 5-axis surface normals.
+   - STEP export of a body. Slicing the STEP file is disabled (#402).
 2. **Autodesk CAM Post-Processor (`dry_fusion_postprocessor.cps`)**:
-   - Converts Fusion 360 2.5D, 3D, and 5-Axis Milling toolpaths into RS-274 / LinuxCNC / GRBL CNC code.
+   - Converts Fusion 360 milling toolpaths into RS-274 / LinuxCNC / GRBL CNC code.
+   - Refuses helical arcs and arcs outside the XY plane, which it wrote without Z (#402). Use
+     Autodesk's LinuxCNC post for them.
    - Does **not** verify its output or check machine limits. Run `dry review-gcode <file>` on it.
 
 ---

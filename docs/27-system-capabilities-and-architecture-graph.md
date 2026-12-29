@@ -21,7 +21,7 @@ graph TD
     end
 
     subgraph S2["2. L0 Manufacturing Intent Dialect"]
-        L0_1["Direct B-Rep Solid & CSG Slicing"]
+        L0_1["Direct B-Rep Solid & CSG Slicing (disabled)"]
         L0_2["TPMS Lattice Metamaterials (10 Families)"]
         L0_3["5-Axis Conformal Mesh Drape (BVH)"]
         L0_4["Adaptive CNC Pocketing & Trochoidal Peeling"]
@@ -105,26 +105,10 @@ The compilation pipeline strictly enforces four formal representation levels:
 
 ### Instruction 1: Direct STEP CAD B-Rep Solid Slicing
 
-To slice an exact STEP AP203/AP214/AP242 CAD model without mesh tessellation:
+Disabled (#402): part placement is ignored and other files are accepted as STEP
+([details](14-known-limitations.md#disabled-outputs)). Slice the part with a slicer.
 
-```python
-import dry
-
-# 1. Parse analytical B-Rep solid from STEP content
-with open("bracket.stp", "r") as f:
-    step_content = f.read()
-
-solid = dry.BrepSolid.parse_step_iso10303(step_content)
-
-# 2. Slice directly into L1 operations with exact 5-axis surface normal vectors
-# slice_to_l1_ops(z_start, z_end, layer_height, samples_per_slice, feedrate)
-ops = solid.slice_to_l1_ops(0.0, 50.0, 0.20, 64, 1800.0)
-
-# 3. Resolve and emit 3-axis machine code (5-axis output is disabled, #386)
-design = dry.Design()
-design.ops.extend(ops)
-gcode = design.gcode(flavor="rs274")
-```
+---
 
 ### Instruction 2: 5-Axis Multi-Axis Synchronized Lookahead Optimization
 

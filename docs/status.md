@@ -17,8 +17,8 @@ slicer files from 3 slicers.
 | #384 | Verifier: `--monotonic-z` looks only at end points | done, #401 |
 | #403 | Metrics of the work, and one tool that runs a card | done, #404 |
 | #386 | Frozen and deferred features say so, or refuse to run | done, #405 |
-| #402 | The same for Studio, the MCP server and the posts | next |
-| #391 | Follow-ups from the rewrite review | waits |
+| #402 | The same for Studio, the MCP server and the posts | done, #406 |
+| #391 | Follow-ups from the rewrite review | next |
 
 **Deferred by the owner (2026-12-29):** CNC. The LinuxCNC comparison stays in CI, nothing new is built.
 

@@ -1,5 +1,5 @@
 {
- "collected_at": "2026-12-29T11:16Z",
+ "collected_at": "2026-12-29T12:50Z",
  "pull_requests": {
   "397": {
    "opened": "2026-12-28T23:46:16Z",
@@ -264,6 +264,58 @@
      "seconds": 253
     }
    ]
+  },
+  "405": {
+   "opened": "2026-12-29T12:02:13Z",
+   "merged": "2026-12-29T12:09:47Z",
+   "added": 1924,
+   "removed": 993,
+   "first_commit": "2026-12-29T03:47:16Z",
+   "review_rounds": 3,
+   "runs": [
+    {
+     "workflow": "CI",
+     "commit": "053649987309",
+     "conclusion": "success",
+     "seconds": 430
+    },
+    {
+     "workflow": "CodeQL Security Analysis",
+     "commit": "053649987309",
+     "conclusion": "success",
+     "seconds": 105
+    },
+    {
+     "workflow": "Codecov",
+     "commit": "053649987309",
+     "conclusion": "success",
+     "seconds": 251
+    },
+    {
+     "workflow": "Documentation & The Dry Book",
+     "commit": "053649987309",
+     "conclusion": "success",
+     "seconds": 52
+    },
+    {
+     "workflow": "Secret & Credential Scanning",
+     "commit": "053649987309",
+     "conclusion": "success",
+     "seconds": 32
+    },
+    {
+     "workflow": "deploy-verify",
+     "commit": "053649987309",
+     "conclusion": "success",
+     "seconds": 211
+    },
+    {
+     "workflow": "verify-runner-ci",
+     "commit": "053649987309",
+     "conclusion": "success",
+     "seconds": 284
+    }
+   ]
   }
  },
  "required_checks": [
@@ -286,7 +338,7 @@
   "workspace coverage (llvm-cov, 85% line floor)"
  ],
  "main_ci": {
-  "commit": "6368aa56d2ee",
+  "commit": "5ab2216a1f9a",
   "jobs": {
    "TypeScript SDK (build + reproduces the oracle)": "success",
    "archived cloud feasibility spike (workers-rs wasm32 build)": "success",

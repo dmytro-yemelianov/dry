@@ -3664,27 +3664,29 @@ mod generate_surfaces {
     const PLANE_OBJ: &str = "v 0 0 5\nv 40 0 5\nv 40 40 5\nv 0 40 5\nf 1 2 3\nf 1 3 4\n";
 
     #[test]
-    fn brep_slices_a_step_solid() {
+    fn brep_refuses_step_slicing_and_writes_nothing() {
         let step = tmp("brep", "step", STEP);
+        let ir = step.with_extension("json");
         let out = Command::new(bin())
+            .args(["generate", "brep", "--step", step.to_str().unwrap()])
             .args([
-                "generate",
-                "brep",
-                "--step",
-                step.to_str().unwrap(),
                 "--z-start",
                 "2",
                 "--z-end",
                 "10",
                 "--layer-height",
                 "2",
+                "-o",
             ])
+            .arg(&ir)
             .output()
             .unwrap();
-        assert!(
-            !ir_of(&out).segments.is_empty(),
-            "a sliced cylinder must produce motion"
-        );
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("STEP slicing is disabled"), "{err}");
+        assert!(err.contains("#402"), "{err}");
+        assert!(!ir.exists(), "a refusal writes no file");
         let _ = std::fs::remove_file(&step);
     }
 
