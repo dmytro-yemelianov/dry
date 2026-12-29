@@ -840,11 +840,9 @@ impl SourceContext {
         let states_motion = g_codes().any(|code| matches!(code, 0 | 10 | 20 | 30));
         let mut traits = LineTraits {
             states_e: states_e && matches!(line.record, GcodeRecord::Motion(_)),
-            // In a mode that depends on the firmware it does both.
+            // Also in a mode that depends on the firmware. Such a line is never rewritten.
             reads_e: states_e && (absolute_e || !assumed.extrusion) && !is_plain_g92(line),
-            splits_e: states_e
-                && (!absolute_e || !assumed.extrusion)
-                && matches!(line.record, GcodeRecord::Motion(_)),
+            splits_e: states_e && !absolute_e,
             states_motion,
             continues_motion: !owned
                 && !states_motion

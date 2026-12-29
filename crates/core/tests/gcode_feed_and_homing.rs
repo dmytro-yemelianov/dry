@@ -904,6 +904,9 @@ fn the_coordinate_is_stated_only_where_a_copied_line_needs_it() {
     assert_eq!(states(&format!("{print}G92 E0\nG1 X30 E3 S1\n")), 1);
     assert_eq!(states(&format!("{print}G1 X30 S1\n")), 0);
     assert_eq!(states(&print.replace("M82", "M83")), 0);
+    // Klipper and Marlin do not run this `M83`, so there the last line counts from E2 at the full factor.
+    let unclear = format!("M221 S90\n{print}G1 X24 M83\nG1 X30 E3 S1\n");
+    assert_eq!(states(&unclear), 1);
 }
 
 /// A file that mixes the modes itself has two amounts for the first absolute `E`, and keeps both.
