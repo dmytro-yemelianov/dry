@@ -47,8 +47,9 @@ Do not rely on Dry for any of these today:
 - **A complete non-planar / 5-axis workflow.** The toolframe orientation is a first-class IR property and
   5-axis rotary emission exists, but there is no kinematics validation, collision/singularity handling, or
   real-machine gating. G-code with rotary words is wrong and [disabled](#disabled-outputs).
-  The `rotary-travel` and `orientation-reachability` rules of `verify` use the same wrong B/C and A/C
-  coordinates, so do not rely on them: they can fail a good toolpath and pass a bad one.
+  The `rotary-travel` and `orientation-reachability` rules of `verify` use the same wrong
+  coordinates and the same wrong sign of `A`, for all three models. Do not rely on them: they can fail a good
+  toolpath and pass a bad one.
 - **A frozen external IR standard.** Dry IR v0 is published and conformance-gated
   (`docs/10-dry-ir-v0-spec.md`), but it is **v0** — expect evolution under the documented compatibility
   policy, not an immutable standard.
@@ -136,14 +137,15 @@ reports how many motion lines it kept.
   `--reorder-travel` without `--optimize` or a mode has no effect: moves are written again, but not merged.
 - **How a program is recognised.** Two things speak for a mill: a profile whose firmware has no extruder
   (`rs274`, `grbl`, `haas`, ...), and a command for a spindle, coolant or tool change (`M3`-`M9`, `M13`,
-  `M14`), `G40`, `G41`, `G43`, `G49`, `G64`, `G93`-`G97`, or a canned cycle with `Z` and `R`. Three speak for a
-  printer: a profile whose firmware has an extruder, an `E` word outside threading (`G32`, `G33`, `G76`), and
-  an extruder mode or heater command (`M82`, `M83`, `M104`, `M109`, `M140`, `M190`). The last does not count in
-  a file that starts a spindle, because Haas uses some of these codes for other things. A program is refused
-  only if something speaks for a mill and nothing for a printer.
+  `M14`), `G40`, `G41`, `G43`, `G49`, `G64`, `G93`-`G97`, or a canned cycle with `Z` and `R`. Two speak for a
+  printer: an `E` word outside threading (`G32`, `G33`, `G76`), and an extruder mode or heater command (`M82`,
+  `M83`, `M104`, `M109`, `M140`, `M190`). The last does not count in a file that starts a spindle, because Haas
+  uses some of these codes for other things. A program is refused only if something speaks for a mill,
+  nothing for a printer, and the profile's firmware is not a printer's (`marlin`, `klipper`, `duet`).
 - **Some programs do not say what they are for.** A file with neither kind of evidence, or with both, is
   **not refused**: `max` rewrites it and warns on stderr that moves without extrusion are raised. If any of
-  them cuts, do not run the result. A mill program reviewed with a printer's profile is such a file. `explain
+  them cuts, do not run the result. A mill program rewritten with a printer's profile always gets this
+  warning instead of the refusal, because mills run printer firmware too. `explain
   --llm` does not try `max` on it. `dry optimize --reorder-travel` cannot tell at all, because the IR does
   not keep spindle commands, so it warns whenever feed moves deposit nothing.
 - **`M221` scales extrusion but not retraction.** Import applies the flow factor to positive `E` only, so

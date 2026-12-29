@@ -342,8 +342,7 @@ fn a_cnc_program_is_known_by_its_commands_or_its_profile() {
     ] {
         assert!(matches!(kind(MOVES, Some(flavor)), ProgramKind::Cnc(_)));
     }
-    // An extruder or a heater makes it a printer's, and so does a printer's profile, unless something
-    // else speaks for a mill.
+    // An extruder or a heater makes it a printer's, unless something else speaks for a mill.
     for line in ["M83", "M104 S200", "M190 S60", "G1 X30 E1"] {
         let source = format!("{line}\n{MOVES}");
         assert_eq!(kind(&source, None), ProgramKind::Printer, "{line}");
@@ -362,7 +361,12 @@ fn a_cnc_program_is_known_by_its_commands_or_its_profile() {
         FirmwareFlavor::Klipper,
         FirmwareFlavor::Duet,
     ] {
-        assert_eq!(kind(MOVES, Some(flavor)), ProgramKind::Printer);
+        // The profile alone is not enough: mills run such firmware too.
+        let alone = kind(MOVES, Some(flavor));
+        assert!(
+            matches!(&alone, ProgramKind::Unclear(why) if why.contains("profile")),
+            "{alone:?}"
+        );
         for command in ["M3 S8000", "M5"] {
             let mixed = kind(&format!("{command}\n{MOVES}"), Some(flavor));
             assert!(

@@ -318,6 +318,13 @@ mod tests {
     fn a_rewrite_that_may_lift_cuts_is_not_executed() {
         let mill = "G21\nM3 S8000\nG1 X0 Y0 Z-1 F300\nG1 X20\nM5\n";
         let unclear = "G21\nG1 X0 Y0 Z-1 F300\nG1 X20\n";
+        // A printer's profile does not make a mill program a printer's.
+        let program = import_gcode_with_map(unclear, &GcodeImportParams::default()).unwrap();
+        let max = rec(ActionKind::Rewrite, Some("max"), None, None);
+        assert!(matches!(
+            classify_for_program(&max, &program, Some(FirmwareFlavor::Marlin)),
+            Classified::Advisory(_)
+        ));
         for (source, mode, runs) in [
             (mill, "max", false),
             (unclear, "max", false),

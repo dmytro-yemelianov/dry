@@ -391,7 +391,7 @@ struct LineTraits {
 /// What an imported program is for, as far as the program and the machine profile say.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProgramKind {
-    /// The program or the profile is a printer's, and nothing speaks for a mill.
+    /// It uses an extruder or a heater, and nothing speaks for a mill.
     Printer,
     /// Nothing speaks for a printer, and this is a mill's, a router's or a laser's.
     Cnc(String),
@@ -976,7 +976,11 @@ impl ImportedGcode {
             None => None,
         };
         match (printer, mill) {
-            (Some(_), None) => ProgramKind::Printer,
+            (Some(_), None) if self.context.prints => ProgramKind::Printer,
+            // Mills run printer firmware too, so the profile only keeps the program from being refused.
+            (Some(profile), None) => {
+                ProgramKind::Unclear(format!("{profile}, but nothing extrudes or heats"))
+            }
             (None, Some(mill)) => ProgramKind::Cnc(format!("{mill}, and nothing extrudes")),
             (Some(printer), Some(mill)) => ProgramKind::Unclear(format!("{printer}, but {mill}")),
             (None, None) => ProgramKind::Unclear(

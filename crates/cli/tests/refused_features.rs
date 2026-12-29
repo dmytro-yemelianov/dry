@@ -199,20 +199,23 @@ fn a_program_that_could_be_either_is_rewritten_with_a_warning() {
     }
 }
 
-/// A printer's profile says what the file is for, so such a file is never refused.
+/// With a printer's profile nothing is refused, but a file that does not print is warned about.
 #[test]
 fn a_printer_profile_keeps_a_file_without_extrusion_from_being_refused() {
     let dir = Dir::new();
     let travels = "G28\nM106 S255\nG1 X10 Y10 Z5 F3000\nG1 X60 Y10\nM5\n";
     let file = dir.file("travels.gcode", travels);
     let mill = dir.file("mill.nc", MILL);
+    // Mills run printer firmware too, and nothing in this one says what it is.
+    let cuts = "G21 G90\nM106 S255\nG0 X0 Y0 Z5\nG1 Z-1 F300\nG1 X20 Y0\n";
+    let cuts = dir.file("cuts.nc", cuts);
     for flavor in ["marlin", "klipper", "duet"] {
         let profile = dir.file(
             "profile.json",
             &format!(r#"{{"version": 1, "firmware": {{"flavor": "{flavor}"}}}}"#),
         );
         for flags in LIFTING {
-            for file in [&file, &mill] {
+            for file in [&file, &mill, &cuts] {
                 let args = [&rewrite(file, flags)[..], &["--profile", &profile]].concat();
                 let out = dry(&args);
                 assert!(out.status.success(), "{args:?}: {}", stderr(&out));

@@ -2,6 +2,7 @@
 // Usage: node web/smoke.cjs <pkg-node-dir> <gcode-dir> <simulate-dir>
 const fs = require('fs');
 const path = require('path');
+const { isDeepStrictEqual } = require('node:util');
 
 const pkgDir = process.argv[2];
 const gcodeDir = process.argv[3];
@@ -143,7 +144,7 @@ const drapeEmitted = (fiveAxis) => dry.resolve_gcode(
   drapeOps, drapeParams, drapeEmit.relative_e, drapeEmit.travel_g1_e0, fiveAxis, drapeRotary,
 );
 // G-code with rotary words is wrong and refused (#386); the engine's own tests hold it to
-// expected.gcode. The orientations are compared in the IR instead.
+// expected.gcode. The whole IR is compared instead.
 let drapeRefusal = '';
 try {
   drapeEmitted(true);
@@ -154,13 +155,17 @@ if (!drapeRefusal.includes('5-axis A/B output is disabled')) {
   console.error('[five_axis_drape] 5-axis g-code must be refused, got', drapeRefusal || 'a program');
   process.exit(1);
 }
-const orientations = (ir) => ir.segments.map((s) => s.orientation ?? null);
-const drapeIr = orientations(JSON.parse(dry.resolve_ir(drapeOps, drapeParams)));
-const drapeExpected = orientations(JSON.parse(fs.readFileSync(path.join(drapeDir, 'input.json'), 'utf8')));
-if (JSON.stringify(drapeIr) !== JSON.stringify(drapeExpected) || drapeIr.filter(Boolean).length < 4) {
-  console.error('[five_axis_drape] ORIENTATION MISMATCH');
+const drapeIr = JSON.parse(dry.resolve_ir(drapeOps, drapeParams));
+const drapeExpected = JSON.parse(fs.readFileSync(path.join(drapeDir, 'input.json'), 'utf8'));
+if (!isDeepStrictEqual(drapeIr, drapeExpected)) {
+  console.error('[five_axis_drape] IR MISMATCH');
   console.error('  expected:', JSON.stringify(drapeExpected));
   console.error('  got:     ', JSON.stringify(drapeIr));
+  process.exit(1);
+}
+// Equal files without orientations would prove nothing about them.
+if (drapeIr.segments.filter((s) => s.orientation).length < 4) {
+  console.error('[five_axis_drape] expected oriented segments in the IR, got', drapeIr);
   process.exit(1);
 }
 const rotaryWord = new RegExp(`^[${drapeRotary.toUpperCase()}]-?[\\d.]+$`);
@@ -195,5 +200,5 @@ for (const [key, want] of Object.entries(drapeExpectedMetrics)) {
 console.log(
   `wasm engine reproduced the oracle for ${checked} designs (incl spiral_vase), plus ` +
   `${tpmsSurfaces.length} TPMS surfaces and the five_axis_drape oriented design ` +
-  `(orientations in the IR; 5-axis g-code refused)`,
+  `(whole IR; 5-axis g-code refused)`,
 );
