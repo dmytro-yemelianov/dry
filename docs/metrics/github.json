@@ -1,0 +1,271 @@
+{
+ "collected_at": "2026-12-29T10:58Z",
+ "pull_requests": {
+  "397": {
+   "opened": "2026-12-28T23:46:16Z",
+   "merged": "2026-12-28T23:54:15Z",
+   "added": 151,
+   "removed": 16,
+   "first_commit": "2026-12-28T23:30:26Z",
+   "review_rounds": null,
+   "runs": [
+    {
+     "workflow": "CI",
+     "commit": "ff5b0ca439df",
+     "conclusion": "success",
+     "seconds": 462
+    },
+    {
+     "workflow": "Codecov",
+     "commit": "ff5b0ca439df",
+     "conclusion": "success",
+     "seconds": 250
+    },
+    {
+     "workflow": "Documentation & The Dry Book",
+     "commit": "ff5b0ca439df",
+     "conclusion": "success",
+     "seconds": 25
+    },
+    {
+     "workflow": "Secret & Credential Scanning",
+     "commit": "ff5b0ca439df",
+     "conclusion": "success",
+     "seconds": 14
+    }
+   ]
+  },
+  "398": {
+   "opened": "2026-12-29T00:48:21Z",
+   "merged": "2026-12-29T00:55:11Z",
+   "added": 535,
+   "removed": 6,
+   "first_commit": "2026-12-29T00:10:22Z",
+   "review_rounds": null,
+   "runs": [
+    {
+     "workflow": "CI",
+     "commit": "123951d854d2",
+     "conclusion": "success",
+     "seconds": 375
+    },
+    {
+     "workflow": "Codecov",
+     "commit": "123951d854d2",
+     "conclusion": "success",
+     "seconds": 165
+    },
+    {
+     "workflow": "Documentation & The Dry Book",
+     "commit": "123951d854d2",
+     "conclusion": "success",
+     "seconds": 29
+    },
+    {
+     "workflow": "Secret & Credential Scanning",
+     "commit": "123951d854d2",
+     "conclusion": "success",
+     "seconds": 17
+    }
+   ]
+  },
+  "399": {
+   "opened": "2026-12-29T01:23:40Z",
+   "merged": "2026-12-29T01:50:04Z",
+   "added": 256,
+   "removed": 22,
+   "first_commit": "2026-12-29T01:02:34Z",
+   "review_rounds": null,
+   "runs": [
+    {
+     "workflow": "CI",
+     "commit": "973daf8fba7a",
+     "conclusion": "success",
+     "seconds": 381
+    },
+    {
+     "workflow": "CodeQL Security Analysis",
+     "commit": "973daf8fba7a",
+     "conclusion": "success",
+     "seconds": 108
+    },
+    {
+     "workflow": "Codecov",
+     "commit": "973daf8fba7a",
+     "conclusion": "success",
+     "seconds": 199
+    },
+    {
+     "workflow": "Documentation & The Dry Book",
+     "commit": "973daf8fba7a",
+     "conclusion": "success",
+     "seconds": 30
+    },
+    {
+     "workflow": "Secret & Credential Scanning",
+     "commit": "973daf8fba7a",
+     "conclusion": "success",
+     "seconds": 13
+    },
+    {
+     "workflow": "deploy-verify",
+     "commit": "973daf8fba7a",
+     "conclusion": "success",
+     "seconds": 213
+    },
+    {
+     "workflow": "verify-runner-ci",
+     "commit": "973daf8fba7a",
+     "conclusion": "success",
+     "seconds": 1565
+    }
+   ]
+  },
+  "400": {
+   "opened": "2026-12-29T02:17:10Z",
+   "merged": "2026-12-29T02:40:14Z",
+   "added": 508,
+   "removed": 17,
+   "first_commit": "2026-12-29T02:01:50Z",
+   "review_rounds": null,
+   "runs": [
+    {
+     "workflow": "CI",
+     "commit": "38cf3edc7600",
+     "conclusion": "success",
+     "seconds": 290
+    },
+    {
+     "workflow": "CodeQL Security Analysis",
+     "commit": "38cf3edc7600",
+     "conclusion": "success",
+     "seconds": 66
+    },
+    {
+     "workflow": "Codecov",
+     "commit": "38cf3edc7600",
+     "conclusion": "success",
+     "seconds": 167
+    },
+    {
+     "workflow": "Documentation & The Dry Book",
+     "commit": "38cf3edc7600",
+     "conclusion": "success",
+     "seconds": 42
+    },
+    {
+     "workflow": "Secret & Credential Scanning",
+     "commit": "38cf3edc7600",
+     "conclusion": "success",
+     "seconds": 15
+    },
+    {
+     "workflow": "deploy-verify",
+     "commit": "38cf3edc7600",
+     "conclusion": "success",
+     "seconds": 172
+    },
+    {
+     "workflow": "verify-runner-ci",
+     "commit": "38cf3edc7600",
+     "conclusion": "success",
+     "seconds": 1350
+    }
+   ]
+  },
+  "401": {
+   "opened": "2026-12-29T03:08:59Z",
+   "merged": "2026-12-29T03:31:37Z",
+   "added": 297,
+   "removed": 7,
+   "first_commit": "2026-12-29T02:49:29Z",
+   "review_rounds": null,
+   "runs": [
+    {
+     "workflow": "CI",
+     "commit": "e23760635c67",
+     "conclusion": "success",
+     "seconds": 333
+    },
+    {
+     "workflow": "CodeQL Security Analysis",
+     "commit": "e23760635c67",
+     "conclusion": "success",
+     "seconds": 60
+    },
+    {
+     "workflow": "Codecov",
+     "commit": "e23760635c67",
+     "conclusion": "success",
+     "seconds": 177
+    },
+    {
+     "workflow": "Documentation & The Dry Book",
+     "commit": "e23760635c67",
+     "conclusion": "success",
+     "seconds": 33
+    },
+    {
+     "workflow": "Secret & Credential Scanning",
+     "commit": "e23760635c67",
+     "conclusion": "success",
+     "seconds": 12
+    },
+    {
+     "workflow": "deploy-verify",
+     "commit": "e23760635c67",
+     "conclusion": "success",
+     "seconds": 170
+    },
+    {
+     "workflow": "verify-runner-ci",
+     "commit": "e23760635c67",
+     "conclusion": "success",
+     "seconds": 1312
+    }
+   ]
+  }
+ },
+ "required_checks": [
+  "TypeScript SDK (build + reproduces the oracle)",
+  "archived cloud feasibility spike (workers-rs wasm32 build)",
+  "benches (compile gate)",
+  "core (fmt + clippy + test, native + wasm)",
+  "dependency security audit",
+  "docs & book (vitepress build + link verification)",
+  "docs site (typecheck + unit + smoke)",
+  "formal assurance (claims + Lean proofs)",
+  "gitleaks (credential & token leak audit)",
+  "krl (external grammar accepts the robot goldens)",
+  "license-issuer (typecheck + unit)",
+  "linuxcnc (reference interpreter accepts the CNC goldens)",
+  "python SDK (maturin build + pytest)",
+  "spec vectors (independent python validator, no dry-core)",
+  "verify-runner (build + test)",
+  "wasm binding (build + node reproduces the oracle)",
+  "workspace coverage (llvm-cov, 85% line floor)"
+ ],
+ "main_ci": {
+  "commit": "6368aa56d2ee",
+  "jobs": {
+   "TypeScript SDK (build + reproduces the oracle)": "success",
+   "archived cloud feasibility spike (workers-rs wasm32 build)": "success",
+   "benches (compile gate)": "success",
+   "core (fmt + clippy + test, native + wasm)": "success",
+   "dependency security audit": "success",
+   "docs & book (vitepress build + link verification)": "success",
+   "docs site (typecheck + unit + smoke)": "success",
+   "formal assurance (claims + Lean proofs)": "success",
+   "klipper (reference firmware reads rewritten slicer files)": "success",
+   "krl (external grammar accepts the robot goldens)": "success",
+   "license-issuer (typecheck + unit)": "success",
+   "linuxcnc (reference interpreter accepts the CNC goldens)": "success",
+   "python SDK (maturin build + pytest)": "success",
+   "services/cloud (typecheck + Worker-runtime tests)": "success",
+   "spec vectors (independent python validator, no dry-core)": "success",
+   "test weakening (changed tests are named)": "success",
+   "verify-runner (build + test)": "success",
+   "wasm binding (build + node reproduces the oracle)": "success"
+  }
+ }
+}

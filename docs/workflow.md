@@ -22,6 +22,16 @@ A card that cannot be finished in one pull request is split first.
 4. `crates/core`, `proofs/`, `formal/`, `spec/` and `conformance/` go to `kernel-engineer`, and an
    independent `reviewer` checks the result ([AGENTS.md](../AGENTS.md)).
 
+The steps are run by one tool, which refuses a step whose condition is not met:
+
+```
+tools/card.py start ISSUE SLUG           # only a card that is next, in its own worktree
+tools/card.py check                      # every CI step that runs here
+tools/card.py open --title T --body-file F
+tools/card.py wait PR
+tools/card.py merge PR --accepted SHA --rounds N    # only the commit the reviewer accepted, all checks green
+```
+
 ## Checking against something real
 
 - A test that Dry reads its own output correctly does not show that a machine will. A change to import,
@@ -40,6 +50,18 @@ A card that cannot be finished in one pull request is split first.
 - `tools/check_all.py` before every push. It runs the steps of CI and stamps the commit.
 - A changed or removed test expectation needs a `Test-change: <test>: <reason>` trailer in its own commit.
 - `tools/setup_hooks.sh` makes git enforce both, once per clone.
+
+## Metrics
+
+[metrics.md](metrics.md) is computed by `tools/metrics.py`; nobody types a figure into it.
+
+- In every card's pull request: add its entry to `docs/metrics/records.json`, then run
+  `tools/metrics.py collect`. `card.py merge` writes the number of review rounds into the pull request, and the
+  next card collects it. CI refuses a page that does not match the files, or that lacks an earlier card.
+- A defect that a finished card brought in is a findings row, and its number goes into that card's `escaped`.
+- When a card is done, read the page before taking the next one. A missed target is a reason to propose a
+  card, not to widen the running one. Targets are changed by the owner.
+- Figures never fail a build, so that recording a defect stays free.
 
 ## After a merge
 
