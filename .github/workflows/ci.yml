@@ -103,7 +103,9 @@ jobs:
       - name: hosted verification has one public ingress
         id: hosted_topology
         continue-on-error: true
-        run: python3 tools/check_hosted_verification_topology.py
+        run: |
+          python3 tools/check_hosted_verification_topology.py
+          python3 -m unittest discover -s tools/tests -p 'test_check_hosted_verification_topology.py'
       # An ordering comparison is false for NaN, so a guard written as one fails open. This review
       # found that shape seven times, three of them in safety checks.
       - name: NaN-permeable ordering guards
@@ -357,6 +359,12 @@ jobs:
       - name: test (the SDK reproduces the oracle, clean-room)
         working-directory: sdk/ts
         run: npm test
+      - name: test (the MCP server refuses what is known to be wrong)
+        working-directory: sdk/mcp
+        run: |
+          npm ci
+          node ../../tools/npm-audit.mjs
+          npm test
 
   docs-site:
     name: docs site (typecheck + unit + smoke)

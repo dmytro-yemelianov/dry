@@ -433,9 +433,7 @@ export function verifyGcode(
   return JSON.parse(bind().verify_gcode_to_report_wasm(gcodeText, contractsJson));
 }
 
-/**
- * Slice an ISO 10303-21 STEP CAD solid directly into L1 ops with analytical surface normals.
- */
+/** Disabled: throws, because STEP placements are ignored and other files are accepted (#402). */
 export function sliceStepSolid(
   stepContent: string,
   zStart: number = 0.0,
@@ -456,9 +454,7 @@ export function sliceStepSolid(
   );
 }
 
-/**
- * Slice a multi-solid B-Rep assembly directly into L1 ops with 5-axis surface normals.
- */
+/** Disabled: throws, because STEP placements are ignored and other files are accepted (#402). */
 export function sliceBrepAssembly(
   stepSolids: string[],
   zStart: number = 0.0,
@@ -479,9 +475,7 @@ export function sliceBrepAssembly(
   );
 }
 
-/**
- * Slice a multi-solid B-Rep assembly with CSG boolean subtraction of voids from additive solids.
- */
+/** Disabled: throws, because STEP placements are ignored and other files are accepted (#402). */
 export function sliceBrepAssemblyCsg(
   stepAdditives: string[],
   stepVoids: string[],

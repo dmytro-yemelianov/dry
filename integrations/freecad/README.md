@@ -6,8 +6,8 @@ FreeCAD integration connecting FreeCAD Part/B-Rep objects to Dry's deterministic
 
 ## 1. Features
 
-- **Direct B-Rep CSG Slicing**: Slices FreeCAD 3D solid geometry into continuous L1 toolpaths with analytical 5-axis surface normals.
-- **Path Command Conversion**: Converts Dry operations into native FreeCAD `Path.Command` (`G1`, `G2`, `G3`, `G4`) structures.
+- **STEP slicing**: disabled, because part placement was ignored (#402).
+- **Path Command Conversion**: Converts Dry operations into native FreeCAD `Path.Command` (`G1`, `G4`) structures. Arcs are refused (#402).
 - **Parametric Pocketing**: Generates multi-depth pocketing directly on FreeCAD sketches and faces.
 
 ---

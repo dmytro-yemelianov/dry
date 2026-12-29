@@ -382,7 +382,9 @@ interface StudioState {
   jumpToSection: (sectionIndex: number) => void;
   nextSection: () => void;
   prevSection: () => void;
-  importCustomGcode: (text: string, filename: string) => void;
+  /** The lines in `gcodeLines` were compiled here, so their E values are relative. */
+  bodyCompiled: boolean;
+  importCustomGcode: (text: string, filename: string, compiled?: boolean) => void;
   recompileCurrentDesign: () => void;
   setBoundsInput: (value: string) => void;
   setExportFormat: (format: ExportFormat) => void;
@@ -450,6 +452,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   activeParams: {},
   toolpath: null,
   gcodeLines: [],
+  bodyCompiled: false,
   gcodeSections: [],
   segmentSections: [],
   multiTagRows: [],
@@ -706,7 +709,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
   },
 
-  importCustomGcode: (text: string) => {
+  importCustomGcode: (text: string, _filename: string, compiled = false) => {
     try {
       const tp = importGcode(text);
       const lines = text.split('\n').filter((l) => l.trim().length > 0);
@@ -724,6 +727,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         multiTagRows,
         hierarchyTree,
         activeDesignKey: 'custom_import',
+        bodyCompiled: compiled,
         currentTime: 0,
         maxTime: 10,
         focusedLineIndex: null,
@@ -767,6 +771,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       set({
         toolpath: ir,
         gcodeLines: gcode,
+        bodyCompiled: true,
         gcodeSections: sections,
         effectiveGroupingKind: effectiveKind,
         segmentSections,

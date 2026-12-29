@@ -1,5 +1,5 @@
 {
- "collected_at": "2026-12-29T12:45Z",
+ "collected_at": "2026-12-29T13:05Z",
  "pull_requests": {
   "397": {
    "opened": "2026-12-28T23:46:16Z",
@@ -323,6 +323,47 @@
     }
    ],
    "open_defects": 8
+  },
+  "406": {
+   "opened": "2026-12-29T12:58:22Z",
+   "merged": "2026-12-29T13:04:56Z",
+   "added": 1367,
+   "removed": 651,
+   "first_commit": "2026-12-29T12:22:04Z",
+   "open_defects": 9,
+   "review_rounds": 4,
+   "runs": [
+    {
+     "workflow": "CI",
+     "commit": "83adc58e2d90",
+     "conclusion": "success",
+     "seconds": 358
+    },
+    {
+     "workflow": "CodeQL Security Analysis",
+     "commit": "83adc58e2d90",
+     "conclusion": "success",
+     "seconds": 78
+    },
+    {
+     "workflow": "Codecov",
+     "commit": "83adc58e2d90",
+     "conclusion": "success",
+     "seconds": 189
+    },
+    {
+     "workflow": "Documentation & The Dry Book",
+     "commit": "83adc58e2d90",
+     "conclusion": "success",
+     "seconds": 30
+    },
+    {
+     "workflow": "Secret & Credential Scanning",
+     "commit": "83adc58e2d90",
+     "conclusion": "success",
+     "seconds": 17
+    }
+   ]
   }
  },
  "required_checks": [

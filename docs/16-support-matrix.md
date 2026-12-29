@@ -62,11 +62,33 @@ Prusa start g-code imports (`docs/14-known-limitations.md` states what still fai
 |---|---|---|
 | CLI binaries | linux x86_64, macOS aarch64 + x86_64, Windows x86_64 | Supported |
 | Python wheels | manylinux x86_64, macOS arm64, Windows amd64 (cp39-abi3); sdist elsewhere | Supported |
-| npm package (`@dry/sdk`) | any Node 18+ (wasm engine) | Supported |
+| npm package (`@dry/sdk`, not published: build from source) | any Node 18+ (wasm engine) | Supported |
 | Browser / wasm demo | modern browsers | Experimental |
 | Studio (web app) | modern browsers | Experimental, frozen |
+| Local MCP server (`@dry/mcp`, not published: build from source) | Node | Experimental; its safety check and pocket tool are limited or disabled, see below |
 
 See [`12-releasing.md`](12-releasing.md) for install-without-source instructions.
+
+## Outside the CLI and core
+
+| Feature | Level |
+|---|---|
+| Studio "Download Optimized G-Code" | Disabled, frozen (it held the original lines, #402) |
+| Studio export "G-code + macros" | Refused when it would mix M82 with relative E values, or when a loaded file declares neither M82 nor M83 (#402) |
+| Studio G-code export of a program with a Panel macro | Refused when a move would be read in another E mode than it was written for, and always for a macro that touches E before a loaded file's moves (#402) |
+| Studio purge line and prime blob at the end of a program | Disabled (they drive over the finished part, #402) |
+| Studio Macros panel: coasting seam wipe, laser lead-in | Disabled, frozen (relative moves written in absolute mode, #402) |
+| Studio Macros panel: Klipper output, the default | Does not load into the program; only the browser console says so |
+| `/api/macros` `nozzle_prime_blob` | Experimental |
+| `/api/macros` `adaptive_purge_line` | Disabled (retracts 28.8 mm or floods 0.6 mm of travel, depending on the E mode; answers 501, #402) |
+| `/api/macros` `coasting_seam_wipe`, `chamber_heatsoak`, `timelapse_park_shutter`, `laser_ramp_leadin` | Disabled (nothing was generated; answers 501, #402) |
+| STEP slicing (`dry generate brep`, `slice_step_solid` / `sliceStepSolid`, assemblies and CSG) | Disabled (part placement ignored; other files accepted, #402). Rust callers of `dry_core::BrepSolid` are not covered |
+| MCP `dry_verify_safety` | Rejects what it sees; never reports a file as safe (#402) |
+| MCP `dry_generate_pocket` | Disabled (cut outside the pocket, #402) |
+| MCP `dry_generate_macro` | Disabled (wrong E values or no motion, #402) |
+| Fusion 360 post: helical arcs and arcs outside the XY plane | Disabled, frozen (written without Z, #402) |
+| FreeCAD module: arc conversion | Disabled, frozen (absolute centres as I and J, #402) |
+| FreeCAD module: `spline`, `clothoid`, `bezier`, `polyline` | Disabled, frozen (were dropped, #402) |
 
 ## Commercial licensing
 

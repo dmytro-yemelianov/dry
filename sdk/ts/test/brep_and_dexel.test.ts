@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test, { describe } from 'node:test';
 import {
-  sliceBrepAssemblyCsg,
   optimizeConstantMrr,
   simulateDexelStock,
   segmentToSegmentDistance3d,
@@ -10,39 +9,6 @@ import {
 } from '../src/index';
 
 describe('B-Rep CSG, Dexel Simulation & Continuous Distance Suite', () => {
-  const outerStep = `
-ISO-10303-21;
-HEADER;
-FILE_DESCRIPTION(('STEP AP242'),'2;1');
-ENDSEC;
-DATA;
-#10 = CARTESIAN_POINT('', (0.0, 0.0, 0.0));
-#20 = DIRECTION('', (0.0, 0.0, 1.0));
-#100 = CYLINDRICAL_SURFACE('', #10, 25.0);
-ENDSEC;
-END-ISO-10303-21;
-`;
-
-  const voidStep = `
-ISO-10303-21;
-HEADER;
-FILE_DESCRIPTION(('STEP AP242'),'2;1');
-ENDSEC;
-DATA;
-#10 = CARTESIAN_POINT('', (0.0, 0.0, 0.0));
-#20 = DIRECTION('', (0.0, 0.0, 1.0));
-#100 = CYLINDRICAL_SURFACE('', #10, 10.0);
-ENDSEC;
-END-ISO-10303-21;
-`;
-
-  test('slices B-Rep assembly with CSG boolean void subtraction', () => {
-    const ops = sliceBrepAssemblyCsg([outerStep], [voidStep], 2.0, 6.0, 2.0, 36, 1500.0);
-    assert(ops.length > 0);
-    const hasOrient = ops.some((op) => op.op === 'orient');
-    assert.equal(hasOrient, true);
-  });
-
   test('optimizes toolpath for Constant MRR', () => {
     const ops: Op[] = [
       { op: 'geometry', width: 0.5, height: 0.2 },

@@ -1,8 +1,8 @@
 """FreeCAD Path & CAM Workbench Module for Dry.
 
-Connects FreeCAD solid shapes and STEP models to Dry for:
-1. Multi-Solid CSG boolean slicing with 5-axis surface normals.
-2. Conversion of Dry L1/L2 toolpaths into native FreeCAD Path commands.
+Connects FreeCAD to Dry for:
+1. STEP slicing (disabled, #402).
+2. Conversion of Dry L1/L2 toolpaths into native FreeCAD Path commands (arcs are refused, #402).
 3. Parametric 3D stepped pocket and lathe OD turning toolpath generation.
 """
 
@@ -32,6 +32,12 @@ except ImportError:
         dry = None
 
 
+STEP_SLICING_DISABLED = (
+    "STEP slicing is disabled: part placement is ignored and files that are not STEP are accepted "
+    "(issue #402). Slice the part with a slicer."
+)
+
+
 def convert_dry_ops_to_path_commands(ops: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Convert Dry L1/L2 operations to FreeCAD Path command structures."""
     commands = []
@@ -47,18 +53,16 @@ def convert_dry_ops_to_path_commands(ops: List[Dict[str, Any]]) -> List[Dict[str
                 "parameters": {"X": x, "Y": y, "Z": z, "F": feed}
             })
         elif op_type == "arc":
-            clockwise = op.get("clockwise", False)
-            cmd_name = "G2" if clockwise else "G3"
-            commands.append({
-                "name": cmd_name,
-                "parameters": {
-                    "X": op.get("x"),
-                    "Y": op.get("y"),
-                    "Z": op.get("z"),
-                    "I": op.get("cx"),
-                    "J": op.get("cy"),
-                }
-            })
+            raise ValueError(
+                "FreeCAD arc conversion is disabled: it wrote the absolute centre as I and J, which a "
+                "Path command reads from the start of the arc (issue #402). Write G-code for this "
+                "toolpath with `dry emit` instead."
+            )
+        elif op_type in ("spline", "clothoid", "bezier", "polyline"):
+            raise ValueError(
+                f"FreeCAD conversion of {op_type} is disabled: the op was dropped, so its motion was "
+                "lost (issue #402). Write G-code for this toolpath with `dry emit` instead."
+            )
         elif op_type == "dwell":
             commands.append({
                 "name": "G4",
@@ -74,17 +78,8 @@ def slice_freecad_shape_with_dry(
     layer_height: float = 0.2,
     feedrate: float = 1500.0,
 ) -> List[Dict[str, Any]]:
-    """Slice an ISO-10303 STEP representation of a FreeCAD Shape into Dry L1 ops."""
-    if dry is None:
-        return []
-
-    return dry.slice_step_solid(
-        step_string,
-        z_start=z_start,
-        z_end=z_end,
-        layer_height=layer_height,
-        feedrate=feedrate,
-    )
+    """Disabled: raises `ValueError`, because STEP slicing is wrong (#402)."""
+    raise ValueError(STEP_SLICING_DISABLED)
 
 
 def generate_freecad_pocket(

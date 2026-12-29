@@ -30,7 +30,7 @@ Dry solves this by treating machine motion as a **formal compiler pipeline**:
 ```
   Authoring Front-Ends                Rust Core Engine                       Target Machine Dialects
 ┌──────────────────────┐    ┌───────────────────────────────────┐    ┌───────────────────────────────────┐
-│ • Python SDK (PyO3)  │───►│ L0: Feature Program & STEP Solids │───►│ • 3D Printing: Marlin, Klipper,   │
+│ • Python SDK (PyO3)  │───►│ L0: Feature Program               │───►│ • 3D Printing: Marlin, Klipper,   │
 │ • TypeScript / Wasm  │    │ L1: Ordered Ops (Arc/Clothoid)    │    │   Duet, RepRapFirmware            │
 │ • Rust Native API    │    │ L2: Kinematic Toolpaths & Physics │    │ • CNC Milling: RS-274, GRBL       │
 │ • AI MCP Agent Server│    │ L3: Optimizer & Verifier Engine   │    │ • Industrial Robotics: KUKA KRL,  │
@@ -126,7 +126,9 @@ curl -X POST http://localhost:8080/verify \
 ```
 
 ### E. AI Model Context Protocol (MCP) Server (`sdk/mcp/`)
-Connect Claude Desktop, Cursor, or autonomous AI agents directly to Dry:
+Build the server first (`cd sdk/mcp && npm ci && npm run build`; the package is not published). Connect Claude
+Desktop, Cursor, or autonomous AI agents to it. Its safety check never reports a file as
+safe and its pocket tool is [disabled](docs/14-known-limitations.md#disabled-outputs):
 ```json
 {
   "mcpServers": {

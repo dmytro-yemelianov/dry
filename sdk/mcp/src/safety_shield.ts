@@ -1,6 +1,6 @@
 /**
  * 5-Layer Physical Machine Safety Shield for Dry Machina CAM
- * Audits G-code and Dry IR to guarantee zero machine crashes, hotend clogs, or thermal overruns.
+ * A partial check of G-code. It can reject a file; it cannot show that one is safe (#402).
  */
 
 export interface MachineEnvelope {
@@ -70,8 +70,16 @@ export const VERIFIED_MACHINE_PROFILES: Record<string, MachineEnvelope> = {
   },
 };
 
+/** Said with every result that has no violation: finding none is not a pass (#402). */
+export const NOT_CHECKED =
+  'NOT VERIFIED (issue #402): only space-separated G0-G3, M104, M109, M140 and M190 written in that form are read, ' +
+  'every position and E value is taken as absolute millimetres (G91, G92, G20 and M83 are ignored), and the path ' +
+  'of an arc is not followed, so unsafe code can go unnoticed. Check the file with `dry review-gcode` and a profile.';
+
 export interface SafetyAuditResult {
-  passed: boolean;
+  /** `false` when a violation was found, `null` otherwise. This check never passes a file. */
+  passed: false | null;
+  notChecked: string;
   totalMoves: number;
   violations: Array<{
     line: number;
@@ -91,7 +99,13 @@ export interface SafetyAuditResult {
 }
 
 export function auditGcodeSafety(gcodeLines: string[], machineId = 'bambu_x1c'): SafetyAuditResult {
-  const machine = VERIFIED_MACHINE_PROFILES[machineId] || VERIFIED_MACHINE_PROFILES['bambu_x1c'];
+  if (!Object.prototype.hasOwnProperty.call(VERIFIED_MACHINE_PROFILES, machineId)) {
+    throw new Error(
+      `Unknown machine "${machineId}": it was checked against the bambu_x1c limits (issue #402). ` +
+        `Use one of ${Object.keys(VERIFIED_MACHINE_PROFILES).join(', ')}.`,
+    );
+  }
+  const machine = VERIFIED_MACHINE_PROFILES[machineId];
   const violations: SafetyAuditResult['violations'] = [];
 
   let curX = 0, curY = 0, curZ = 0, curE = 0, curF = 1200;
@@ -224,7 +238,8 @@ export function auditGcodeSafety(gcodeLines: string[], machineId = 'bambu_x1c'):
   }
 
   return {
-    passed: violations.length === 0,
+    passed: violations.length === 0 ? null : false,
+    notChecked: NOT_CHECKED,
     totalMoves: gcodeLines.length,
     violations,
     metrics: {
