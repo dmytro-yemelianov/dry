@@ -211,5 +211,14 @@ class System(unittest.TestCase):
             self.assertEqual(check_system.main([], self.root), 2)
 
 
+class ColouredCargoOutput(unittest.TestCase):
+    def test_a_coloured_list_reads_like_a_plain_one(self):
+        # CI sets CARGO_TERM_COLOR=always.
+        plain = "     Running unittests src/lib.rs (target/a)\nx::one: test\n     Running tests/b.rs (target/b)\ntwo: test\n"
+        coloured = plain.replace("     Running", "\x1b[1m\x1b[92m     Running\x1b[0m")
+        self.assertEqual(check_system.listed(plain), {"src": {"x::one"}, "tests/b.rs": {"two"}})
+        self.assertEqual(check_system.listed(coloured), check_system.listed(plain))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -61,7 +61,7 @@ def runs(source, name):
 def listed(text):
     """-> {file as cargo names it: test names}; unit tests of every crate are together under `src`"""
     out, file = {}, None
-    for line in text.splitlines():
+    for line in re.sub(r"\x1b\[[0-9;]*m", "", text).splitlines():   # cargo colours its output in CI
         if m := re.match(r"\s*Running (unittests )?(\S+) \(", line):
             file = "src" if m[1] else m[2]
         elif (m := re.fullmatch(r"(\S+): test", line)) and file:
