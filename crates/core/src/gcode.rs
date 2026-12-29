@@ -110,7 +110,13 @@ pub enum StateCommand {
 /// A known process-state command that affects subsequent motion.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ProcessCommand {
+    /// For the active tool (`M104 S210`).
     NozzleTemperature(f64),
+    /// For the tool the command names, active or not (`M104 T1 S210`).
+    ToolTemperature {
+        tool: u32,
+        temperature: f64,
+    },
     Fan(f64),
     Flow(f64),
     Tool(u32),
@@ -637,6 +643,12 @@ fn classify_record(
     // The line's axis words belong to one of its other commands, not to the active motion command.
     let mut owned = false;
     let mut replaces_motion = false;
+    let leading = words.iter().find(|word| word.letter != 'N');
+    let begins_with_tool = leading.is_some_and(|word| word.letter == 'T');
+    let mill_change = is_mill_tool_change(words);
+    let owns_tool = !begins_with_tool && !mill_change && words.iter().any(takes_tool_parameter);
+    // The tool that a heater or flow command on this line names.
+    let named_tool = word_value(words, 'T').filter(|_| !mill_change);
     for word in words {
         match (word.letter, rounded_code(word.value)) {
             ('G', Some(0)) => {
@@ -697,10 +709,18 @@ fn classify_record(
                 owned = true;
             }
             ('M', Some(104 | 109)) => {
-                if let Some(temp) = word_value(words, 'S').or_else(|| word_value(words, 'R')) {
-                    process_record = Some(ProcessCommand::NozzleTemperature(temp));
-                } else {
-                    other.get_or_insert(('M', word.value));
+                let temperature = word_value(words, 'S').or_else(|| word_value(words, 'R'));
+                match (temperature, named_tool, named_tool.and_then(hotend_index)) {
+                    (Some(temperature), None, _) => {
+                        process_record = Some(ProcessCommand::NozzleTemperature(temperature));
+                    }
+                    (Some(temperature), _, Some(tool)) => {
+                        process_record =
+                            Some(ProcessCommand::ToolTemperature { tool, temperature });
+                    }
+                    _ => {
+                        other.get_or_insert(('M', word.value));
+                    }
                 }
                 owned = true;
             }
@@ -714,14 +734,16 @@ fn classify_record(
                 owned = true;
             }
             ('M', Some(221)) => {
-                if let Some(percent) = word_value(words, 'S') {
+                // With a `T` it is the factor of that tool, which need not be the active one.
+                let percent = word_value(words, 'S').filter(|_| named_tool.is_none());
+                if let Some(percent) = percent {
                     process_record = Some(ProcessCommand::Flow(flow_ratio_from_percent(percent)));
                 } else {
                     other.get_or_insert(('M', word.value));
                 }
                 owned = true;
             }
-            ('T', Some(tool)) if tool >= 0 => {
+            ('T', Some(tool)) if tool >= 0 && !owns_tool => {
                 process_record = Some(ProcessCommand::Tool(tool as u32));
             }
             ('N', _) => {}
@@ -736,6 +758,15 @@ fn classify_record(
                 owned |= !leaves_axes_to_motion(letter, code);
             }
             _ => {}
+        }
+    }
+
+    // Printer firmware runs one command per line: in `T1 M104 S200` it is the tool change.
+    let displaced = !matches!(process_record, None | Some(ProcessCommand::Tool(_)));
+    if begins_with_tool && !mill_change && displaced {
+        let tool = leading.and_then(|word| rounded_code(word.value));
+        if let Some(tool) = tool.and_then(|tool| u32::try_from(tool).ok()) {
+            process_record = Some(ProcessCommand::Tool(tool));
         }
     }
 
@@ -844,6 +875,55 @@ fn classify_record(
     } else {
         GcodeRecord::Comment
     }
+}
+
+/// Whether the line changes a tool the way a mill does: `M6`, or `G43` and its variants. A `T` on it selects.
+fn is_mill_tool_change(words: &[GcodeWord]) -> bool {
+    words
+        .iter()
+        .any(|word| match (word.letter, rewrite::tenths(word.value)) {
+            ('M', tenths) => tenths == 60,
+            ('G', tenths) => (430..440).contains(&tenths),
+            _ => false,
+        })
+}
+
+/// Whether a `T` word on the line of this command is a parameter of it: the hotend to heat, the extruder
+/// to set up, a travel acceleration. Printer firmware selects a tool only with a line that begins with `T`.
+///
+/// On a mill a `T` selects a tool on any line, so this lists the commands that the documentation of
+/// Marlin, Klipper or RepRapFirmware gives a `T` parameter and that LinuxCNC does not have. `M107` and
+/// `M140` have none and ignore it. `M620.1 T240` is a temperature in Bambu files. The `T` of any other
+/// command selects, and import reports it.
+fn takes_tool_parameter(command: &GcodeWord) -> bool {
+    let tenths = rewrite::tenths(command.value);
+    let code = tenths.div_euclid(10);
+    match command.letter {
+        'G' => matches!(tenths, 120 | 290 | 310 | 340 | 4250),
+        'M' => match code {
+            21 | 24 | 42 | 43 | 86 | 92 => true,
+            104..=107 | 109 | 140 | 166 | 190 => true,
+            200 | 201 | 203..=207 | 218 | 221 | 280 | 291 => true,
+            303 | 305 | 306 | 308 | 420 | 453 | 486 | 494..=496 => true,
+            552 | 558 | 569 | 570 | 581 | 582 | 586 | 589 | 593 => true,
+            600 | 603 | 665 | 669 | 670 | 701 | 702 => true,
+            860..=869 | 900 | 905 | 906 | 913 | 915..=919 => true,
+            950 | 959 | 999 => true,
+            _ => tenths == 6201,
+        },
+        _ => false,
+    }
+}
+
+/// Tool numbers from here on are not tools. Bambu printers unload with `T255` and change the coordinate
+/// offset with `T1000` and `T1100`.
+const FIRST_PSEUDO_TOOL: u32 = 255;
+
+/// The hotend that a `T` word names, if it can be one.
+fn hotend_index(tool: f64) -> Option<u32> {
+    rounded_code(tool)
+        .and_then(|tool| u32::try_from(tool).ok())
+        .filter(|tool| *tool < FIRST_PSEUDO_TOOL)
 }
 
 /// Whether an unmodeled RS-274 command leaves the axis words on its line to the active motion command.

@@ -21,6 +21,17 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
   the first line of a file, or when no `F` came before it; the report now says so with an `unmodeled-gcode`
   warning instead of "no findings". `upload --print` stops on that warning, as on any other. A move after
   homing (`G28`) is not covered yet: the importer keeps the position from before it (#383).
+- **Import no longer takes the `T` of a printer command for a tool change.** `M104 S200 T1` selected tool 1 and
+  lost the temperature, and `M204 T4000` selected tool 4000. The temperature now belongs to the tool the
+  command names, so `verify --min-temp` finds cold extrusion after `M104 T1 S20` and `T1`, and heating one
+  tool does not change the moves of another. Once a file heats a tool by number, a tool that it never heats
+  counts as cold. This also affects printers with several filaments in one nozzle: a file with `M104 S220 T0`
+  now fails `--min-temp` after `T1`, and a nozzle cooled under one tool number can look hot under another.
+  Leave the tool number out of all heater commands there. Commands such as `M204 T4000` and `M221 S90 T1`
+  are now reported as `unmodeled-gcode`, so `review-gcode` shows more warnings. `T` still selects a tool in
+  CNC lines such as `M6 T1`. Beside another command, as in `M5 T1`, the selection is now reported, and beside
+  one that has its own `T` on printers (such as `G12`, `G29`, `G31`, `G34`, `M21`, `M24`) it no longer
+  selects (#385).
 
 ## [0.13.0] - 2026-12-28
 

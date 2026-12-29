@@ -122,8 +122,19 @@ reports how many motion lines it kept.
   millimetre, to within 0.00001 mm of `E` and 0.001 mm of length, the steps in which programs are
   written. A move that extrudes, one that takes filament back and one without extrusion are never merged
   with each other. `E` stated to fewer than five decimals can leave straight moves unmerged.
-- **A `T` word on a heater, fan or flow command is read as a tool change.** After `M104 S200 T1` the IR names
-  tool 1 and does not have the temperature. The line itself is copied.
+- **Dry cannot tell whether tools share a nozzle.** Until a heater command names its tool (`M104 T1 S210`),
+  a tool change keeps the temperature, which is right for several filaments in one nozzle. With separate
+  nozzles it hides that the new one was never heated. After a heater command has named a tool, each tool has
+  only the temperature it was itself given, and a tool that was given none counts as cold in `--min-temp`.
+  If the tools are filaments that share the nozzle, that can be a false error, and it can also hide cold
+  extrusion: after `T1` and `M104 S20`, a return to `T0` shows the temperature T0 was given earlier. To avoid
+  both, leave the tool number out of every heater command, start and end G-code included. Tool numbers from
+  255 on (Bambu's `T255`, `T1000`, `T1100`) never change the temperature.
+- **Before the first tool change, temperatures are those of tool 0**, the tool Marlin and Klipper start with.
+  RepRapFirmware selects tool 1 on `M109 T1 S210` if no tool is active; Dry does not.
+- **A `T` on some commands is still read as a tool change.** On a mill `T` selects a tool on any line, so
+  after a command that Dry does not know to take a `T` parameter (`G28 T3`, `G33 T3`, `M5 T3`) it selects, and
+  the line is reported. The factor of `M221 S90 T1` is not applied, and is reported.
 
 A `G1`/`G2`/`G3` without an `E` word is a non-depositing travel in the IR, for slicer files and mills
 alike. It carries `at_feed`, and no output turns it into a rapid. Two consequences remain:
@@ -142,6 +153,8 @@ program lacks them**: spindle and coolant words, canned cycles and the holes tha
 outside `G17`, tool-length and work offsets, and every command Dry does not know. `import-gcode` lists
 the affected lines on stderr and `review-gcode` reports them as `unmodeled-gcode`. The library and SDK
 import functions return only the toolpath, without that list; in Rust, `import_gcode_with_map` has it.
+**Nozzle temperature, fan and tool are in the IR but not in emitted G-code**, and neither `import-gcode` nor
+`emit` warns about that. The start G-code of the printer has to heat every tool that prints.
 A dwell whose time is in `X` or `U` (`G4 X2`) is listed too. A left-out arc also leaves a gap that `verify` reports as `continuity`. Feedrates under `G93`/`G95` are
 read as mm/min, coordinates under `G70` as the units last stated, and `G4 P` always as milliseconds. To
 change a program and keep its other commands, use `rewrite-gcode`.
