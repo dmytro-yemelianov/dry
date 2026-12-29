@@ -23,14 +23,16 @@ slicer files from 3 slicers.
 | #411 | Verifier: says what it cannot check, and judges nothing from a half-known move | done, #412 |
 | #414 | Fewer wasted full checks; defects found, fixed and brought in by each card | done, #415 |
 | #413 | Import: loses no command when a line holds several | done, #416 |
+| #417 | A machine model: what each command does on three firmwares, checked against Klipper | done, #418 |
 | #391 | Follow-ups from the rewrite review | waits |
 
 **Next, decided by the owner (2026-12-29), in this order; issues not opened yet:**
 
-1. The position in import: F32, the position part of F57, and F56, see [ADR 0004](adr/0004-program-ir.md).
-2. F69: a bead without a width or height is "not checked". The golden `structural` may change for it.
-3. Slicer files from Cura and PrusaSlicer.
-4. The steps to `Program` of ADR 0004.
+1. Import, verify, rewrite and emit run against the [machine model](../conformance/machine-model/README.md).
+2. The position in import: F32, the position part of F57, and F56, see [ADR 0004](adr/0004-program-ir.md).
+3. F69: a bead without a width or height is "not checked". The golden `structural` may change for it.
+4. Slicer files from Cura and PrusaSlicer.
+5. The steps to `Program` of ADR 0004.
 
 #391 waits.
 
@@ -40,4 +42,5 @@ slicer files from 3 slicers.
 
 ## Waiting on the owner
 
+- F80: may its repair go before item 1? It can push far too much filament on RepRapFirmware.
 - Five people who run someone else's or generated G-code, to try the before/after comparison.

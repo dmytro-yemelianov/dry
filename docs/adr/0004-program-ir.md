@@ -7,7 +7,8 @@
 ## Decisions of the owner
 
 **Decided on 2026-12-29: the order.** First verify learns to handle unknown values (F28 to F31, F60), then today's import is
-repaired: F35 (done, #416), then F32, F56 and the position part of F57 in one card. Then F69, where a bead without a width
+repaired: F35 (done, #416), then the machine model and the engine run against it, then F32, F56 and the position part of
+F57 in one card. Then F69, where a bead without a width
 or height becomes "not checked" and the golden `structural` may change for it, then slicer files from Cura and
 PrusaSlicer, then the move to `Program` begins. The other order gives false errors, see [Migration](#migration). This
 ADR itself is still a proposal.
