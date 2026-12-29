@@ -134,13 +134,19 @@ there, and the report has one `not-checked` finding for each rule and missing va
 the id of the rule, then gives the number of moves and the value; `segment` is the first of them:
 
 ```
-[Error] bounds seg 0: X = 500 is outside the build volume [0, 200]
-[Warning] not-checked seg 0: bounds was not checked on 1 move: its Y position is unknown
+[Error] bounds seg 2: X = 500 is outside the build volume [0, 200]
+[Warning] not-checked seg 2: bounds was not checked on 1 move: its Z position is unknown
 [Warning] not-checked seg 7: max-flow was not checked on 12 moves, this is the first: its start X is unknown
 ```
 
 It is a warning, because it says nothing against the program: `ok` and the exit code stay as they are. As with
 any warning, `upload --print` stops on it.
+
+Every program begins with axes that it has not stated yet: `G1 Z5` after homing says nothing about X. While the
+machine only travels, or primes in place, that is not reported, so a clean file has no `not-checked` finding. It is
+reported for a move that turns the filament on its way, and for every move after the first one that deposits
+along a path. An axis that was stated once and is unknown later is reported at once, on a travel too. A cut with
+a laser or a tool turns no filament, so an axis that such a program never states is not reported.
 
 | Rule | Asks for |
 |---|---|
@@ -151,15 +157,16 @@ any warning, `upload --print` stops on it.
 | `bead` | whether the move has a path, if the bead is not positive |
 | `monotonic-z` | Z before and after a move that sets Z, and nothing else |
 | `retraction-distance`, `retraction-speed` | the feedrate (speed only); above the limit, also whether the move stays in place |
-| `travel-without-retraction` | the whole length; a run that is too long on the known axes alone is reported all the same |
+| `travel-without-retraction` | the whole length; a run that is too long on the known axes alone, an arc along its curve, is reported all the same |
 | `peak-acceleration` | the radius, so the start in X and Y; the feedrate |
 | `junction-velocity` | direction and feedrate of both moves, and that they touch |
 | `rotary-feed`, `orientation-reachability` | the length and the feedrate; the end on all axes |
-| `continuity` | where the move before ended and where this one starts; at the first move there is nothing to ask |
+| `continuity` | where the machine stands and where this move starts, if it moves the axis; a move that states no position leaves the machine where it was, so a gap is found across it |
 
 "Whether the move has a path" is unknown only if no known axis moves: `G1 X10 E1` from an unknown X may be a
 bead or a prime at X10. If such a move is lower than the first known layer, it is open which layer is the
-lowest, and the first-layer rules say so. Two rules do not ask, on purpose. `segment-length` and `arc-length` compare two things
+lowest, and the first-layer rules say so. A missing check of the first layer is dropped only when a lower layer
+turns up. Two rules do not ask, on purpose. `segment-length` and `arc-length` compare two things
 the IR says; from an unknown start it states no length, no rule uses the number that stands there, and the first
 move of every program is such a move. `cold-extrusion` and `bead` require that a temperature and a bead are
 stated, so a missing one is an error, not an unknown value.

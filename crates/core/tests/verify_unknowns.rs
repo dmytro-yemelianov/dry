@@ -6,9 +6,9 @@
 
 use dry_core::verify::{KinematicContracts, RotaryContracts};
 use dry_core::{
-    apply_gated, import_gcode, resolve, verify, verify_stream, Contracts, Design, Feedrate,
-    GcodeImportParams, Length, OptimizeMode, Report, ResolveParams, Segment, SegmentKind, Severity,
-    Toolpath, Volume,
+    apply_gated, emit_stream, import_gcode, resolve, verify, verify_stream, Contracts, Design,
+    EmitParams, Feedrate, GcodeImportParams, Length, OptimizeMode, Report, ResolveParams, Segment,
+    SegmentKind, Severity, Toolpath, Volume,
 };
 
 const ALL_MODES: [OptimizeMode; 3] = [
@@ -127,9 +127,161 @@ fn volume_200() -> Contracts {
     }
 }
 
+fn monotonic() -> Contracts {
+    Contracts {
+        monotonic_z: true,
+        ..limits()
+    }
+}
+
+/// A move that lays nothing.
+fn travel(start: Point, end: Point) -> Segment {
+    let mut s = line(start, end);
+    s.travel = true;
+    (s.volume, s.filament) = (Volume::ZERO, Length::ZERO);
+    s
+}
+
+/// A retraction as other producers may write it: it states no position.
+fn retraction() -> Segment {
+    let mut s = travel(NOWHERE, NOWHERE);
+    s.travel = false;
+    s.filament = Length::mm(-0.8);
+    s
+}
+
+// --- clean files ----------------------------------------------------------------------------------
+
+/// Every limit that a profile or a flag sets on a print.
+fn all_limits() -> Contracts {
+    Contracts {
+        monotonic_z: true,
+        min_temp: Some(180.0),
+        speed_range: Some([100.0, 9000.0]),
+        max_flow: Some(15.0),
+        max_retraction_speed: Some(2100.0),
+        max_retraction_distance: Some(1.0),
+        max_travel_without_retract: Some(30.0),
+        first_layer_height_range: Some([0.18, 0.3]),
+        first_layer_speed_range: Some([600.0, 3000.0]),
+        ..kinematics_of(10_000.0, 1_000.0, volume_200())
+    }
+}
+
+/// Every program begins with axes that it has not stated yet. While it only travels, and while it primes in
+/// place, that is no missing check; warnings on clean files would block `upload --print`.
+#[test]
+fn a_clean_file_has_no_unchecked_rule() {
+    let body = "M104 S210\nM83\nG1 E2 F300\nG1 X10 Y10 F6000\nG1 Z0.2\nG1 X50 E1.5 F1200\nG1 E-0.8 F2100\n\
+                G1 X10 Y20 F6000\nG1 E0.8 F2100\nG1 X50 E1.5 F1200\n";
+    for start in [
+        "",
+        "G28\nG1 Z5 F600\n",
+        "G28\nG92 E0\n",
+        "G0 X0 F6000\nG0 Y0\n",
+    ] {
+        let r = review(&format!("{start}{body}"), &all_limits());
+        assert!(
+            of(&r, "not-checked").is_empty(),
+            "{start}: {:?}",
+            r.findings
+        );
+    }
+
+    let ops = r#"{"ops":[{"op":"temperature","nozzle":210},{"op":"geometry","width":0.4,"height":0.2},
+        {"op":"extruder","on":false},{"op":"move","x":10,"y":10,"z":0.2},
+        {"op":"extruder","on":true},{"op":"move","x":50}]}"#;
+    let design: Design = serde_json::from_str(ops).unwrap();
+    let tp = resolve(&design, &ResolveParams::default());
+    let r = verify(&tp, &all_limits());
+    assert!(of(&r, "not-checked").is_empty(), "{:?}", r.findings);
+    // Another producer may leave a start out until it matters.
+    let flat = [Some(20.0), Some(0.0), None];
+    let segments = vec![
+        travel(NOWHERE, flat),
+        travel(at(20.0, 0.0, 0.2), at(30.0, 0.0, 0.2)),
+    ];
+    let r = check(segments, &all_limits());
+    assert!(of(&r, "not-checked").is_empty(), "{:?}", r.findings);
+
+    let emitted = emit_stream(tp.segments.into_iter().map(Ok), &EmitParams::default())
+        .unwrap()
+        .join("\n");
+    let r = review(&emitted, &all_limits());
+    assert!(
+        of(&r, "not-checked").is_empty(),
+        "{emitted}: {:?}",
+        r.findings
+    );
+}
+
+/// The first move that deposits with the axis unknown is reported, and from there on every one.
+#[test]
+fn an_axis_never_stated_is_reported_when_the_program_prints_without_it() {
+    let c = volume_200();
+    let r = review("M83\nG1 X10 Y10 F600\nG1 X20\nG1 X30 E1\nG1 X40\n", &c);
+    assert_eq!(
+        unchecked(&r, "bounds"),
+        [(
+            2,
+            "2 moves, this is the first: its Z position is unknown".to_string()
+        )]
+    );
+    // A `G0` that pushes filament out along its way prints too, and a wipe is more than a travel.
+    for source in [
+        "M83\nG0 X0 Y0 F600\nG0 X30 E1\n",
+        "M83\nG1 X0 Y0 F600\nG1 X30 E-1\n",
+    ] {
+        let r = review(source, &c);
+        assert_eq!(unchecked(&r, "bounds"), [once(1, "its Z position")]);
+    }
+    // Material without filament, as other producers may state it, is a deposit as well.
+    let mut deposit = line([Some(0.0), Some(0.0), None], [Some(9.0), Some(0.0), None]);
+    deposit.filament = Length::ZERO;
+    let r = check(vec![deposit], &c);
+    assert_eq!(unchecked(&r, "bounds"), [once(0, "its Z position")]);
+    // A move that may have printed counts too: from here on Z is missed.
+    let r = review("M83\nG1 X10 Y10 E1 F600\nG1 X20\n", &c);
+    assert_eq!(
+        unchecked(&r, "bounds"),
+        [(
+            0,
+            "2 moves, this is the first: its Z position is unknown".to_string()
+        )]
+    );
+    // The first Z of a program falls from nowhere, unless it prints on the way.
+    let r = review("M83\nG1 X10 Y10 F600\nG1 X20 Z0.2 E1\n", &monotonic());
+    assert_eq!(unchecked(&r, "monotonic-z"), [once(1, "its start Z")]);
+}
+
+/// An axis that was stated and is unknown later is reported at once, on a travel too.
+#[test]
+fn an_axis_that_was_lost_is_reported_at_once() {
+    let known = travel(NOWHERE, at(10.0, 10.0, 5.0));
+    let up = travel([Some(10.0), Some(10.0), None], at(10.0, 10.0, 7.0));
+    let r = check(vec![known.clone(), up], &monotonic());
+    assert_eq!(unchecked(&r, "monotonic-z"), [once(1, "its start Z")]);
+
+    let lost = [Some(20.0), Some(10.0), None];
+    let r = check(
+        vec![known.clone(), travel([Some(10.0), Some(10.0), None], lost)],
+        &volume_200(),
+    );
+    assert_eq!(unchecked(&r, "bounds"), [once(1, "its Z position")]);
+    // It is enough that a move started from it.
+    let r = check(
+        vec![
+            travel(at(10.0, 10.0, 5.0), lost),
+            travel(lost, [Some(30.0), Some(10.0), None]),
+        ],
+        &volume_200(),
+    );
+    assert_eq!(unchecked(&r, "bounds"), [once(1, "its Z position")]);
+}
+
 // --- bounds ---------------------------------------------------------------------------------------
 
-/// F60. The known axis is judged; the ones left out are named.
+/// F60. The known axis is judged; the ones left out are named once the program prints without them.
 #[test]
 fn bounds_judges_the_known_axis_and_names_the_others() {
     let r = review("G28\nG1 X500\n", &volume_200());
@@ -137,11 +289,14 @@ fn bounds_judges_the_known_axis_and_names_the_others() {
     assert_eq!(found.len(), 1, "{:?}", r.findings);
     assert_eq!(found[0].0, Severity::Error);
     assert!(found[0].2.starts_with("X = 500"), "{}", found[0].2);
+    assert!(unchecked(&r, "bounds").is_empty());
+    assert!(!r.ok());
+    let r = review("G28\nM83\nG1 X500 E1\n", &volume_200());
+    assert_eq!(of(&r, "bounds").len(), 1, "{:?}", r.findings);
     assert_eq!(
         unchecked(&r, "bounds"),
         [once(0, "its Y position"), once(0, "its Z position")]
     );
-    assert!(!r.ok());
 
     // Only the end counts: where the move came from is judged, or reported, with the move before it.
     let r = review("G1 X10 Y10 Z0.2\nG1 X20\n", &volume_200());
@@ -160,6 +315,16 @@ fn bounds_of_an_arc_from_an_unknown_start() {
     let r = check(vec![arc], &volume_200());
     assert_eq!(of(&r, "bounds").len(), 1, "{:?}", r.findings);
     assert_eq!(unchecked(&r, "bounds"), [once(0, "its start X")]);
+
+    let mut arc = line([Some(5.0), None, Some(0.2)], at(15.0, 5.0, 0.2));
+    arc.kind = SegmentKind::Arc;
+    arc.centre = Some([Length::mm(10.0), Length::mm(5.0)]);
+    let r = check(vec![arc.clone()], &volume_200());
+    assert_eq!(unchecked(&r, "bounds"), [once(0, "its start Y")]);
+    // The height of an arc lies between its ends, as on a straight move.
+    arc.start = [Some(5.0), Some(5.0), None].map(|v| v.map(Length::mm));
+    let r = check(vec![arc], &volume_200());
+    assert!(unchecked(&r, "bounds").is_empty(), "{:?}", r.findings);
 }
 
 /// The start of a spline was taken for 0, a place the program never names. What emit writes is still judged.
@@ -293,12 +458,8 @@ fn a_bead_of_zero_from_an_unknown_start_is_not_checked() {
 /// F29.
 #[test]
 fn monotonic_z_needs_z_and_nothing_else() {
-    let c = Contracts {
-        monotonic_z: true,
-        ..limits()
-    };
-    let r = review("G1 X5\nG1 Z0.4\nG1 X10 Y10 Z0.2\n", &c);
-    assert_eq!(unchecked(&r, "monotonic-z"), [once(1, "its start Z")]);
+    let r = review("G1 X5\nG1 Z0.4\nG1 X10 Y10 Z0.2\n", &monotonic());
+    assert!(unchecked(&r, "monotonic-z").is_empty(), "{:?}", r.findings);
     let found = of(&r, "monotonic-z");
     assert_eq!(found.len(), 1, "X and Y do not matter: {:?}", r.findings);
     assert_eq!(found[0].1, Some(2));
@@ -307,10 +468,7 @@ fn monotonic_z_needs_z_and_nothing_else() {
 /// The fall between the control points is there wherever the spline started.
 #[test]
 fn a_spline_from_an_unknown_z_still_shows_its_own_fall() {
-    let c = Contracts {
-        monotonic_z: true,
-        ..limits()
-    };
+    let c = monotonic();
     let spline = |points: [[f64; 3]; 2]| {
         let mut s = line([Some(0.0), Some(0.0), None], points[1].map(Some));
         s.kind = SegmentKind::Spline;
@@ -348,6 +506,15 @@ fn a_wipe_from_an_unknown_start_is_not_a_retraction_in_place() {
         assert_eq!(of(&r, rule).len(), 1, "{:?}", r.findings);
         assert!(unchecked(&r, rule).is_empty());
     }
+    // Filament that comes back without a deposit is held to the speed too.
+    let mut unretract = retraction();
+    (unretract.filament, unretract.speed) = (Length::mm(1.0), Feedrate(3000.0));
+    let r = check(vec![unretract.clone()], &c);
+    assert_eq!(of(&r, "retraction-speed").len(), 1, "{:?}", r.findings);
+    unretract.end[0] = Some(Length::mm(10.0));
+    let r = check(vec![unretract], &c);
+    assert!(of(&r, "retraction-speed").is_empty(), "{:?}", r.findings);
+    assert_eq!(unchecked(&r, "retraction-speed"), [once(0, "its start X")]);
     // Its speed needs a feedrate, its distance does not.
     let r = review("M83\nG1 E-1\n", &c);
     assert_eq!(unchecked(&r, "retraction-speed"), [once(0, "its feedrate")]);
@@ -364,12 +531,6 @@ fn a_travel_run_with_an_unknown_part() {
         max_travel_without_retract: Some(30.0),
         ..limits()
     };
-    let travel = |start, end| {
-        let mut s = line(start, end);
-        s.travel = true;
-        (s.volume, s.filament) = (Volume::ZERO, Length::ZERO);
-        s
-    };
     let print = line(at(0.0, 0.0, 0.2), at(10.0, 0.0, 0.2));
     let from = |x| [Some(x), None, Some(0.2)];
 
@@ -383,11 +544,58 @@ fn a_travel_run_with_an_unknown_part() {
         [once(1, "its start Y")]
     );
 
-    let r = check(vec![print, travel(from(10.0), at(60.0, 90.0, 0.2))], &c);
+    let r = check(
+        vec![print.clone(), travel(from(10.0), at(60.0, 90.0, 0.2))],
+        &c,
+    );
     let found = of(&r, "travel-without-retraction");
     assert_eq!(found.len(), 1, "{:?}", r.findings);
     assert!(found[0].2.contains("at least 50.000 mm"), "{}", found[0].2);
     assert!(unchecked(&r, "travel-without-retraction").is_empty());
+
+    // Every known axis counts.
+    let start = [Some(10.0), Some(0.0), None];
+    let r = check(vec![print.clone(), travel(start, at(40.0, 40.0, 0.4))], &c);
+    let found = of(&r, "travel-without-retraction");
+    assert!(found[0].2.contains("at least 50.000 mm"), "{}", found[0].2);
+    let start = [None, Some(0.0), Some(0.2)];
+    let r = check(vec![print.clone(), travel(start, at(10.0, 0.0, 40.2))], &c);
+    let found = of(&r, "travel-without-retraction");
+    assert!(found[0].2.contains("at least 40.000 mm"), "{}", found[0].2);
+
+    // Printing starts a new run, and that one is known.
+    let r = check(
+        vec![
+            print.clone(),
+            travel(from(10.0), at(15.0, 0.0, 0.2)),
+            line(at(15.0, 0.0, 0.2), at(20.0, 0.0, 0.2)),
+            travel(at(20.0, 0.0, 0.2), at(60.0, 0.0, 0.2)),
+        ],
+        &c,
+    );
+    let found = of(&r, "travel-without-retraction");
+    assert_eq!(found.len(), 1, "{:?}", r.findings);
+    assert!(found[0].2.contains("distance 40.000 mm"), "{}", found[0].2);
+    // An unknown part stays in the run when a known one follows.
+    let r = check(
+        vec![
+            print.clone(),
+            travel(from(10.0), at(30.0, 0.0, 0.2)),
+            travel(at(30.0, 0.0, 0.2), at(50.0, 0.0, 0.2)),
+        ],
+        &c,
+    );
+    let found = of(&r, "travel-without-retraction");
+    assert!(found[0].2.contains("at least 40.000 mm"), "{}", found[0].2);
+
+    // A full circle ends where it starts, and is long all the same. What it climbs is not known.
+    let mut circle = travel([Some(10.0), Some(0.0), None], at(10.0, 0.0, 0.4));
+    circle.kind = SegmentKind::Arc;
+    circle.centre = Some([Length::mm(50.0), Length::ZERO]);
+    let r = check(vec![print, circle], &c);
+    let found = of(&r, "travel-without-retraction");
+    assert_eq!(found.len(), 1, "{:?}", r.findings);
+    assert!(found[0].2.contains("at least 251.327 mm"), "{}", found[0].2);
 }
 
 // --- first layer ------------------------------------------------------------------------------------
@@ -443,16 +651,102 @@ fn first_layer_rules_name_what_is_missing() {
     );
 }
 
+/// A check of the first layer is dropped only for a layer below it. Another bead on the same layer proves
+/// nothing about the move that was not checked.
+#[test]
+fn an_open_first_layer_check_is_dropped_only_for_a_lower_layer() {
+    let speed = Contracts {
+        first_layer_speed_range: Some([300.0, 1500.0]),
+        ..limits()
+    };
+    let height = Contracts {
+        first_layer_height_range: Some([0.25, 0.3]),
+        ..limits()
+    };
+    let fast_then =
+        |z: &str| format!("M83\nG1 Z0.2 F600\nG1 X50 E2 F6000\nG1 {z}F600\nG1 X90 E1\n");
+    let start = [once(1, "its start X")];
+    // The same layer.
+    let r = review(&fast_then(""), &speed);
+    assert_eq!(
+        unchecked(&r, "first-layer-speed"),
+        start,
+        "{:?}",
+        r.findings
+    );
+    let r = review(&fast_then(""), &height);
+    assert_eq!(
+        unchecked(&r, "first-layer-height"),
+        start,
+        "{:?}",
+        r.findings
+    );
+    assert_eq!(of(&r, "first-layer-height").len(), 1);
+    // A layer above: the open move may be on the first one, so this one is not judged either.
+    let r = review(&fast_then("Z0.4 "), &speed);
+    assert_eq!(
+        unchecked(&r, "first-layer-speed"),
+        start,
+        "{:?}",
+        r.findings
+    );
+    // A layer below: whatever the open move did, it was not on the first layer.
+    let r = review(&fast_then("Z0.1 "), &speed);
+    assert!(r.findings.is_empty(), "{:?}", r.findings);
+
+    // The same for a feedrate that is missing on a bead that is known.
+    let no_feed = |z: f64| {
+        let mut s = line(at(0.0, 0.0, z), at(10.0, 0.0, z));
+        s.speed = Feedrate::ZERO;
+        s
+    };
+    let bead = |z: f64| line(at(10.0, 0.0, z), at(20.0, 0.0, z));
+    let r = check(vec![no_feed(0.2), bead(0.2)], &speed);
+    assert_eq!(
+        unchecked(&r, "first-layer-speed"),
+        [once(0, "its feedrate")]
+    );
+    let r = check(vec![no_feed(0.2), bead(0.1)], &speed);
+    assert!(unchecked(&r, "first-layer-speed").is_empty());
+    // At an unknown Z it may be the lowest of all, whatever comes later.
+    let mut nowhere = line([Some(0.0), Some(0.0), None], [Some(10.0), Some(0.0), None]);
+    nowhere.speed = Feedrate(6000.0);
+    let r = check(vec![nowhere, bead(0.2), bead(0.1)], &speed);
+    assert_eq!(
+        unchecked(&r, "first-layer-speed"),
+        [once(0, "its Z position")]
+    );
+    // The lowest of several open moves decides, not the last.
+    let open = |z: f64| line([None, Some(0.0), Some(z)], at(10.0, 0.0, z));
+    let slow = Contracts {
+        first_layer_speed_range: Some([300.0, 600.0]),
+        ..limits()
+    };
+    let r = check(vec![open(0.1), open(0.3), bead(0.2)], &slow);
+    assert!(of(&r, "first-layer-speed").is_empty(), "{:?}", r.findings);
+    // Dropping them leaves the checks of other rules alone.
+    let c = Contracts {
+        max_flow: Some(10.0),
+        ..speed.clone()
+    };
+    let r = check(vec![no_feed(0.2), bead(0.1)], &c);
+    assert_eq!(unchecked(&r, "max-flow"), [once(0, "its feedrate")]);
+}
+
 // --- kinematics ------------------------------------------------------------------------------------
 
-fn kinematics() -> Contracts {
+fn kinematics_of(acceleration: f64, junction: f64, rest: Contracts) -> Contracts {
     Contracts {
         kinematics: Some(KinematicContracts {
-            max_acceleration_mm_s2: Some(500.0),
-            max_junction_velocity_mm_s: Some(8.0),
+            max_acceleration_mm_s2: Some(acceleration),
+            max_junction_velocity_mm_s: Some(junction),
         }),
-        ..limits()
+        ..rest
     }
+}
+
+fn kinematics() -> Contracts {
+    kinematics_of(500.0, 8.0, limits())
 }
 
 #[test]
@@ -471,6 +765,16 @@ fn peak_acceleration_needs_the_radius_and_the_feedrate() {
         &kinematics(),
     );
     assert_eq!(unchecked(&r, "peak-acceleration"), [once(0, "its start X")]);
+    let r = check(
+        vec![arc([Some(5.0), None, Some(0.2)], 6000.0)],
+        &kinematics(),
+    );
+    assert_eq!(unchecked(&r, "peak-acceleration"), [once(0, "its start Y")]);
+    let r = check(
+        vec![arc([Some(5.0), Some(0.0), None], 6000.0)],
+        &kinematics(),
+    );
+    assert_eq!(of(&r, "peak-acceleration").len(), 1, "{:?}", r.findings);
     let r = check(vec![arc(known, 0.0)], &kinematics());
     assert_eq!(
         unchecked(&r, "peak-acceleration"),
@@ -521,6 +825,24 @@ fn a_junction_needs_both_directions_and_both_speeds() {
         line([Some(10.0), Some(9.0), None], [Some(10.0), Some(0.0), None]),
     ]);
     assert_eq!(of(&r, "junction-velocity").len(), 2, "{:?}", r.findings);
+    // Whether two moves touch needs every axis that either of them states.
+    let flat = |start: [f64; 2], end: [f64; 2], from: Option<f64>, to: Option<f64>| {
+        let point = |p: [f64; 2], z| [Some(p[0]), Some(p[1]), z];
+        line(point(start, from), point(end, to))
+    };
+    let r = run(vec![
+        flat([0.0, 0.0], [10.0, 0.0], Some(0.2), None),
+        flat([10.0, 0.0], [10.0, 9.0], Some(0.2), Some(0.2)),
+    ]);
+    assert_eq!(
+        unchecked(&r, "junction-velocity"),
+        [once(1, "the Z where the move before it ended")]
+    );
+    let r = run(vec![
+        flat([0.0, 0.0], [10.0, 0.0], Some(0.2), Some(0.2)),
+        flat([10.0, 0.0], [10.0, 9.0], None, None),
+    ]);
+    assert_eq!(unchecked(&r, "junction-velocity"), [once(1, "its start Z")]);
     // The first move of a file and one after a gap have no junction to check.
     let r = run(vec![
         line(NOWHERE, at(0.0, 0.0, 0.2)),
@@ -571,26 +893,68 @@ fn rotary_rules_need_the_time_and_the_place() {
 
 // --- rules about what the IR itself says ----------------------------------------------------------
 
-/// A position lost between two moves hides a gap. At the first move there is nothing before it.
+/// Emit writes nothing for a move that states no position, so the machine still stands where the last
+/// stated end left it, and cuts across from there.
 #[test]
-fn continuity_reports_a_position_lost_on_the_way() {
-    let a = line(NOWHERE, at(10.0, 0.0, 0.2));
-    let lost = line([Some(10.0), None, Some(0.2)], [Some(12.0), None, Some(0.2)]);
-    let again = line(at(12.0, 7.0, 0.2), at(13.0, 7.0, 0.2));
-    let r = check(vec![a.clone(), lost, again], &limits());
+fn a_gap_is_found_across_moves_that_state_no_position() {
+    let to_20 = line(NOWHERE, at(20.0, 0.0, 0.2));
+    let from_60 = line(at(60.0, 0.0, 0.2), at(80.0, 0.0, 0.2));
+    let mut dwell = travel(NOWHERE, NOWHERE);
+    (dwell.kind, dwell.dwell_s) = (SegmentKind::Dwell, Some(1.0));
+    for between in [vec![], vec![dwell.clone()], vec![retraction(), dwell]] {
+        let n = between.len();
+        let segments = [vec![to_20.clone()], between, vec![from_60.clone()]].concat();
+        let r = check(segments, &limits());
+        let found = of(&r, "continuity");
+        assert_eq!(found.len(), 1, "{:?}", r.findings);
+        assert_eq!(found[0].1, Some(n + 1));
+        assert!(unchecked(&r, "continuity").is_empty());
+    }
+}
+
+/// After a command that may move the machine, like `T1`, an importer may forget the position. The next move
+/// has no start to compare: that is reported, and never a gap.
+#[test]
+fn a_forgotten_position_is_no_gap() {
+    let r = check(
+        vec![
+            line(NOWHERE, at(20.0, 0.0, 0.2)),
+            retraction(),
+            travel([None, None, Some(0.2)], [Some(60.0), None, Some(0.2)]),
+            line([Some(60.0), None, Some(0.2)], at(60.0, 9.0, 0.2)),
+            line(at(60.0, 9.0, 0.2), at(70.0, 9.0, 0.2)),
+        ],
+        &limits(),
+    );
     assert!(of(&r, "continuity").is_empty(), "{:?}", r.findings);
     assert_eq!(
         unchecked(&r, "continuity"),
-        [
-            once(1, "its start Y"),
-            once(2, "the Y where the move before it ended")
-        ]
+        [once(2, "its start X"), once(3, "its start Y")]
     );
+    // Where a move before ended is unknown if none ever said.
     let r = check(
-        vec![a, line(at(50.0, 0.0, 0.2), at(60.0, 0.0, 0.2))],
+        vec![
+            line(NOWHERE, [Some(20.0), Some(0.0), None]),
+            line(at(20.0, 0.0, 0.2), at(30.0, 0.0, 0.2)),
+        ],
         &limits(),
     );
-    assert_eq!(of(&r, "continuity").len(), 1, "the X gap: {:?}", r.findings);
+    assert_eq!(
+        unchecked(&r, "continuity"),
+        [once(1, "the Z where the move before it ended")]
+    );
+    // Verbatim G-code says for itself that it is not checked.
+    let mut verbatim = travel(NOWHERE, NOWHERE);
+    (verbatim.kind, verbatim.manual_gcode) = (SegmentKind::ManualGcode, Some("G28".into()));
+    let r = check(
+        vec![
+            line(NOWHERE, at(20.0, 0.0, 0.2)),
+            verbatim,
+            line(at(60.0, 0.0, 0.2), at(70.0, 0.0, 0.2)),
+        ],
+        &limits(),
+    );
+    assert_eq!(r.findings.len(), 1, "{:?}", r.findings);
 }
 
 /// Without a start the IR states no length, and no rule uses the number that stands there. So there is
@@ -662,9 +1026,9 @@ fn only_rules_in_force_are_reported() {
 
 // --- the gate of the optimiser -----------------------------------------------------------------------
 
-/// Warnings about checks that were not made neither accept nor reject a rewrite.
+/// A check that could not be made in the input either neither accepts nor rejects a rewrite.
 #[test]
-fn the_gate_does_not_count_checks_that_were_not_made() {
+fn the_gate_does_not_count_checks_that_the_input_did_not_allow() {
     let run = |start: Point| {
         vec![
             line(start, at(10.0, 0.0, 0.2)),
@@ -697,4 +1061,99 @@ fn the_gate_does_not_count_checks_that_were_not_made() {
             assert!(free.accepted, "{mode:?}: {:?}", free.new_error_rules);
         }
     }
+}
+
+/// `max` splits a move to coast at its end. From an unknown start its flow is not judged, so the declared
+/// length has to show that the parts are no worse: here rounding lifts one over a ceiling the whole meets.
+#[test]
+fn the_gate_compares_moves_from_an_unknown_start_by_their_declared_length() {
+    let mut s = line([None, Some(0.0), None], [Some(40.0), Some(40.0), None]);
+    s.volume = Volume(4.218833804356158);
+    s.filament = Length::mm(1.7539740591012172);
+    s.speed = Feedrate(3000.0);
+    let input = toolpath(vec![s]);
+    let at_the_ceiling = 5.2735422554451965;
+    let gated = |max| apply_gated(&input, &flow(max), OptimizeMode::Max, None);
+    let tight = gated(at_the_ceiling);
+    assert!(!tight.accepted);
+    assert_eq!(tight.new_error_rules, ["max-flow"]);
+    assert_eq!(tight.toolpath, input);
+    // Above it nothing changes, and over it the input was no better.
+    assert!(gated(at_the_ceiling * 1.001).accepted);
+    assert!(gated(at_the_ceiling * 0.999).accepted);
+    // The same for a known start, where the flow is judged.
+    let known = toolpath(vec![line(at(0.0, 0.0, 0.2), at(10.0, 0.0, 0.2))]);
+    let gated = apply_gated(&known, &flow(0.1), OptimizeMode::Max, None);
+    assert!(gated.accepted, "{:?}", gated.new_error_rules);
+
+    // A bead volume that is held exactly is off by a rounding after the split.
+    let mut s = line([None, Some(0.0), None], [Some(40.0), Some(6.0), None]);
+    s.volume = Volume(6.0 * 0.4 * 0.2);
+    let exact = Contracts {
+        bead_volume_tolerance: Some(0.0),
+        ..limits()
+    };
+    let gated = apply_gated(&toolpath(vec![s]), &exact, OptimizeMode::Max, None);
+    assert_eq!(gated.new_error_rules, ["bead-volume"]);
+}
+
+/// Only flow and bead volume are compared by the declared length. Where the parts of a split move lie says
+/// nothing about it.
+#[test]
+fn the_gate_compares_no_positions_by_the_declared_length() {
+    let from = |x| [Some(x), None, Some(0.2)];
+    let input = toolpath(vec![
+        line(from(0.0), at(20.0, 0.0, 0.2)),
+        travel(from(20.0), at(40.0, 0.0, 0.2)),
+    ]);
+    let gated = apply_gated(&input, &limits(), OptimizeMode::Max, None);
+    assert!(gated.accepted, "{:?}", gated.new_error_rules);
+    assert_ne!(gated.toolpath, input);
+}
+
+/// A rewrite may not add a place that cannot be checked: an error there would be hidden. Here the lift that
+/// `max` puts before a travel stands at a Y that nobody knows.
+#[test]
+fn the_gate_refuses_a_check_that_the_rewrite_makes_impossible() {
+    let mut hop = travel([Some(20.0), None, Some(0.2)], at(40.0, 0.0, 0.2));
+    let input = toolpath(vec![travel(NOWHERE, at(20.0, 5.0, 0.2)), hop.clone()]);
+    assert!(unchecked(&verify(&input, &volume_200()), "bounds").is_empty());
+    let gated = apply_gated(&input, &volume_200(), OptimizeMode::Max, None);
+    assert!(!gated.accepted);
+    assert_eq!(gated.new_error_rules, ["not-checked"]);
+    assert_eq!(gated.toolpath, input);
+
+    // Without the limit there is nothing to check, nor with one that is no number, and with a known Y nothing is hidden.
+    let no_number = Contracts {
+        bounds: Some([[f64::NAN; 2]; 3]),
+        ..limits()
+    };
+    for c in [limits(), no_number] {
+        assert!(apply_gated(&input, &c, OptimizeMode::Max, None).accepted);
+    }
+    hop.start[1] = Some(Length::mm(5.0));
+    hop.length = Length::mm(20f64.hypot(5.0));
+    let known = toolpath(vec![travel(NOWHERE, at(20.0, 5.0, 0.2)), hop]);
+    assert!(apply_gated(&known, &volume_200(), OptimizeMode::Max, None).accepted);
+}
+
+/// A rule that gives warnings never blocks a rewrite, so neither does a check of it that is not made.
+#[test]
+fn the_gate_ignores_an_unchecked_rule_that_only_warns() {
+    let input = toolpath(vec![
+        line([Some(0.0), Some(0.0), None], [Some(10.0), Some(0.0), None]),
+        line(
+            [Some(10.0), Some(0.0), None],
+            [Some(10.0), Some(10.0), None],
+        ),
+    ]);
+    // Shaping slows the corner to a speed that would be too low on the first layer, if this is the first.
+    let c = Contracts {
+        first_layer_speed_range: Some([1000.0, 3000.0]),
+        ..limits()
+    };
+    assert!(verify(&input, &c).findings.is_empty());
+    let gated = apply_gated(&input, &c, OptimizeMode::Balanced, None);
+    assert!(gated.accepted, "{:?}", gated.new_error_rules);
+    assert!(!unchecked(&verify(&gated.toolpath, &c), "first-layer-speed").is_empty());
 }

@@ -155,14 +155,18 @@ hash_mode = "file"
 #
 # Re-pinned 2026-12-29 for #411. **This does change rule behaviour**: a rule that needs a value the segment does
 # not state judges nothing, and the new rule `not-checked` (warning) says so. No tolerance, constant or boundary
-# `operation` text changed. What the pinned predicates see did change in two places, both narrower:
-#   1. `continuity` compares only the end of the segment directly before. A position that a segment leaves
-#      undefined was bridged with an older one; now neither side of the gap is compared, and it is reported.
-#   2. `arc-length` skips an arc that climbs from an undefined Z, which it took for a climb of 0.
+# `operation` text changed. What the pinned predicates see did change in one place: `arc-length` skips an arc that
+# climbs from an undefined Z, which it took for a climb of 0. Its in-plane part is a function of its own now,
+# with the same operations in the same order.
+# `continuity` compares the same pairs as before: the last end that was stated, bridged across segments that state
+# none, against the next start. A start left undefined on an axis that the segment moves is reported.
 # `segment-length`, `filament-consistency` and `arc-radius` are untouched. Everything else is exact: presence
-# tests on optional values, `speed == 0` for a feedrate that is not stated, and `length > 0` as before. The
-# lower bound for `travel-without-retraction` is the distance over the known axes and carries no tolerance.
-sha256 = "ac99b9d0e231bd2e10aeca5fc82e44766990366a21e41a415f850a2856fa1137"
+# tests on optional values, `speed == 0` for a feedrate that is not stated, zero volume and filament for a
+# travel, and `length > 0` as before. The lower bound for `travel-without-retraction` is the way along the known
+# axes, an arc along its curve, and carries no tolerance. The first layer keeps its margin of 1e-4 mm; the checks
+# left open on it are dropped only for a layer lower by at least that. The gate of the optimiser reads the
+# findings of the same rules and adds no predicate of its own.
+sha256 = "03b4ca325a3ff51a29621d8af319d041cf8ca4451181ef5b005ed70ee385b1da"
 
 [[source]]
 # The collision rule lives in its own file and is not wired into `Report`; pinning it keeps its

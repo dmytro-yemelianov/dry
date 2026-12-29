@@ -297,7 +297,11 @@ every surface outside the Rust API.
   trusting a clean exit. It covers only what the IR knows to be unknown. After `G28`, a tool change or a
   command Dry does not know, import still keeps the old position, so the rules judge from it without notice
   (F32, F57 in [findings](findings.md)). After verbatim G-code in a design, `continuity` is not checked, and
-  the `unmodeled-gcode` warning there is the notice.
+  the `unmodeled-gcode` warning there is the notice. An axis that a program never states is reported only once it
+  moves filament without it, so for a laser or a mill it is not reported at all.
+- **`F0` counts as no feedrate.** The IR writes a feedrate that the program does not state as 0, so `verify` cannot
+  tell `G1 X10 F0` from a move before the first `F`. The rules that need it say `not-checked`, and `speed`
+  gives a warning there, not an error.
 - **A depositing travel is reported, not refused.** `travel-extrudes` is always-on but a **warning**, so
   IR whose `travel` flag disagrees with its own `volume` still passes `verify` and still exits `0`. The
   finding is located and counted; it just does not gate. The reason is that `travel` is a *classification*

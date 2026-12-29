@@ -13,22 +13,7 @@
     "segment_count": 5,
     "max_flow_rate": 1.9242255003237483
   },
-  "findings": [
-    {
-      "rule": "not-checked",
-      "severity": "warning",
-      "segment": 0,
-      "source_line": 10,
-      "message": "bounds was not checked on 1 move: its X position is unknown"
-    },
-    {
-      "rule": "not-checked",
-      "severity": "warning",
-      "segment": 0,
-      "source_line": 10,
-      "message": "bounds was not checked on 1 move: its Y position is unknown"
-    }
-  ],
+  "findings": [],
   "error_count": 0,
   "segments_inspected": 7,
   "rules_evaluated": [

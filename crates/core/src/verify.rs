@@ -21,6 +21,7 @@ use crate::optimize::{get_tangents, junction_cos_half_angle, junction_velocity_l
 use crate::resolve::{catmull_rom, SAMPLES};
 use crate::units::{Length, Time};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 #[path = "verify/collision.rs"]
@@ -715,7 +716,7 @@ const AXES: [char; 3] = ['X', 'Y', 'Z'];
 
 /// A value that a rule needs and a segment does not state. The positions carry the index of their axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Missing {
+pub(crate) enum Missing {
     /// Where the move starts, on an axis that it moves.
     Start(usize),
     /// Where the move ends.
@@ -729,6 +730,16 @@ enum Missing {
     Height,
     /// An earlier move, lower than this one, may have printed or primed in place.
     LowestLayer,
+}
+
+impl Missing {
+    /// The axis whose position is missing.
+    fn axis(self) -> Option<usize> {
+        match self {
+            Missing::Start(k) | Missing::End(k) | Missing::EndBefore(k) => Some(k),
+            _ => None,
+        }
+    }
 }
 
 impl std::fmt::Display for Missing {
@@ -767,7 +778,32 @@ fn both<A, B>(a: Need<A>, b: Need<B>) -> Need<(A, B)> {
 /// The checks that could not be made: for each rule and missing value the first segment and the number of
 /// segments. Its size is bounded by the number of rules and values, not by the program.
 #[derive(Default)]
-struct Unchecked(std::collections::BTreeMap<(RuleId, Missing), (usize, usize)>);
+struct Unchecked {
+    found: BTreeMap<(RuleId, Missing), (usize, usize)>,
+    /// The axes that the segment at hand need not know ([`Unstated`]).
+    not_yet: [bool; 3],
+}
+
+/// The axes that the program has not stated yet and has not printed without. Every program begins with
+/// some: `G1 Z5` after homing says nothing about X. That is no missing check while the machine only
+/// travels, so it is reported from the first move that deposits along a path, or that moves filament
+/// itself. An axis that was stated once and is unknown later is reported at once.
+struct Unstated([bool; 3]);
+
+impl Unstated {
+    /// The axes that `s` need not know.
+    fn excused(&self, s: &Segment) -> [bool; 3] {
+        let only_travels = s.volume.value() == 0.0 && s.filament.value() == 0.0;
+        self.0.map(|unstated| unstated && only_travels)
+    }
+
+    fn follow(&mut self, s: &Segment) {
+        let printed = s.volume.value() > 0.0 && path(s) != Ok(false);
+        for k in 0..3 {
+            self.0[k] &= s.start[k].is_none() && s.end[k].is_none() && !printed;
+        }
+    }
+}
 
 impl Unchecked {
     /// The value `rule` needs to judge segment `i`. If it is unknown, the check is recorded as not made.
@@ -778,7 +814,9 @@ impl Unchecked {
                 missing.sort_unstable();
                 missing.dedup();
                 for value in missing {
-                    self.0.entry((rule, value)).or_insert((i, 0)).1 += 1;
+                    if !value.axis().is_some_and(|k| self.not_yet[k]) {
+                        self.found.entry((rule, value)).or_insert((i, 0)).1 += 1;
+                    }
                 }
                 None
             }
@@ -787,7 +825,7 @@ impl Unchecked {
 
     /// One finding for each rule in force and missing value, in catalog order.
     fn report(self, r: &mut Report, c: &Contracts) {
-        for ((rule, missing), (first, count)) in self.0 {
+        for ((rule, missing), (first, count)) in self.found {
             if rule.is_evaluated(c) {
                 let moves = match count {
                     1 => "1 move".to_string(),
@@ -837,13 +875,16 @@ fn length(s: &Segment) -> Need<f64> {
     }
 }
 
-/// The distance between the ends on the axes where both are known, never more than the whole path.
+/// The way along the axes where both ends are known, never more than the whole path. An arc known in X and
+/// Y is followed: a full circle ends where it starts.
 fn known_distance_mm(s: &Segment) -> f64 {
-    let square = |k: usize| match (s.start[k], s.end[k]) {
-        (Some(a), Some(b)) => (b.value() - a.value()) * (b.value() - a.value()),
+    let along = |k: usize| match (s.start[k], s.end[k]) {
+        (Some(a), Some(b)) => b.value() - a.value(),
         _ => 0.0,
     };
-    libm::sqrt(square(0) + square(1) + square(2))
+    let arc = arc_xy_length_mm(s).filter(|_| s.kind == SegmentKind::Arc);
+    let xy = arc.unwrap_or_else(|| libm::hypot(along(0), along(1)));
+    libm::hypot(xy, along(2))
 }
 
 /// The feedrate in mm/min. The IR writes one that the program does not state as 0.
@@ -1198,6 +1239,17 @@ fn endpoint_distance_mm(s: &Segment) -> Option<f64> {
 /// all agree — which is what makes this checkable always-on. `None` for a malformed arc, which is
 /// `arc-radius`'s business rather than this rule's.
 fn arc_length_mm(s: &Segment) -> Option<f64> {
+    let xy = arc_xy_length_mm(s)?;
+    let dz = match (s.start[2], s.end[2]) {
+        (Some(z0), Some(z1)) => z1.value() - z0.value(),
+        (None, Some(_)) => return None, // the climb is unknown, so the IR states no length
+        _ => 0.0,
+    };
+    Some(libm::hypot(xy, dz))
+}
+
+/// The part of [`arc_length_mm`] in the plane of the arc.
+fn arc_xy_length_mm(s: &Segment) -> Option<f64> {
     let [cx, cy] = s.centre?;
     let (sx, sy, ex, ey) = (s.start[0]?, s.start[1]?, s.end[0]?, s.end[1]?);
     let radius = (sx - cx).hypot(sy - cy).value();
@@ -1208,12 +1260,7 @@ fn arc_length_mm(s: &Segment) -> Option<f64> {
     let start_a = (sy - cy).atan2(sx - cx).value();
     let end_a = (ey - cy).atan2(ex - cx).value();
     let sweep = swept_delta(start_a, end_a, s.clockwise);
-    let dz = match (s.start[2], s.end[2]) {
-        (Some(z0), Some(z1)) => z1.value() - z0.value(),
-        (None, Some(_)) => return None, // the climb is unknown, so the IR states no length
-        _ => 0.0,
-    };
-    Some(libm::hypot(radius * sweep, dz))
+    Some(radius * sweep)
 }
 
 /// `segment-length` applies to primitives whose length is the straight-line distance between their
@@ -1237,6 +1284,16 @@ fn push_finding(report: &mut Report, rule: RuleId, segment: Option<usize>, messa
 
 /// Verify a stream of segments against the contracts, returning all findings (structural + contract-driven).
 pub fn verify_stream<I>(segments: I, c: &Contracts) -> Result<Report, crate::codec::CodecError>
+where
+    I: IntoIterator<Item = Result<Segment, crate::codec::CodecError>>,
+{
+    let (mut r, unchecked) = judge(segments, c)?;
+    unchecked.report(&mut r, c);
+    Ok(r)
+}
+
+/// The findings, and apart from them the checks that could not be made.
+fn judge<I>(segments: I, c: &Contracts) -> Result<(Report, Unchecked), crate::codec::CodecError>
 where
     I: IntoIterator<Item = Result<Segment, crate::codec::CodecError>>,
 {
@@ -1268,12 +1325,13 @@ where
     // limit checked against a *differently* resolved C would be judging a program nobody emits. That
     // is the `junction-velocity` mistake: two names, two quantities.
     let mut rotary_state = RotaryState::default();
-    // For continuity: the machine position after the previous segment, per axis. `None` before the first
-    // segment and after verbatim G-code.
+    let mut unstated = Unstated([true; 3]);
+    // For continuity: where the machine stands after the previous segment, per axis: the last end that
+    // was stated, because emit writes nothing for a move that states none. `None` before the first segment
+    // and after verbatim G-code.
     let mut end_before: Option<[Option<Length>; 3]> = None;
     // For filament-consistency: the first volume/filament ratio observed for each tool.
-    let mut tool_ratio: std::collections::BTreeMap<Option<u32>, f64> =
-        std::collections::BTreeMap::new();
+    let mut tool_ratio: BTreeMap<Option<u32>, f64> = BTreeMap::new();
     // For rotary-feed: the rotary words the previous segment left the axes on, in the order the model
     // emits them. `None` before the first segment the model could resolve, and again after verbatim
     // G-code, which may drive the rotary axes to somewhere we cannot know.
@@ -1282,6 +1340,8 @@ where
     for (i, segment) in segments.into_iter().enumerate() {
         let s = segment?;
         r.segments_inspected += 1;
+        unchecked.not_yet = unstated.excused(&s);
+        unstated.follow(&s);
         // --- structural invariants (always on) ---
         if s.kind == SegmentKind::ManualGcode {
             push_finding(
@@ -1364,10 +1424,10 @@ where
             end_before = None;
         } else {
             for (k, start) in s.start.iter().enumerate() {
-                // Unknown on both sides: nothing is said about this axis, so nothing disagrees.
+                // An axis that this move neither starts nor ends on stays where it is.
                 let need = match (end_before.map(|end| end[k]), start) {
                     (Some(Some(p)), Some(q)) => Ok((p.value(), q.value())),
-                    (Some(Some(_)), None) => Err(vec![Missing::Start(k)]),
+                    (Some(Some(_)), None) if s.end[k].is_some() => Err(vec![Missing::Start(k)]),
                     (Some(None), Some(_)) => Err(vec![Missing::EndBefore(k)]),
                     _ => continue,
                 };
@@ -1388,7 +1448,7 @@ where
                     }
                 }
             }
-            end_before = Some([0, 1, 2].map(|k| s.end[k].or(s.start[k])));
+            end_before = Some([0, 1, 2].map(|k| s.end[k].or(end_before.and_then(|end| end[k]))));
         }
 
         // --- negative quantities: outside the IR's own type contract, so no contract can excuse them ---
@@ -1740,12 +1800,13 @@ where
                 (Some(z), _) => {
                     // A later, lower layer invalidates provisional findings from the earlier
                     // minimum, and the checks not made there. Removing only those of these two rules
-                    // keeps this pass streaming. A check stays open if the move may be lower still.
+                    // keeps this pass streaming. A check stays open if its move may be on this layer or
+                    // lower: one from an unknown start that may have printed there, or one at an unknown Z.
                     let first_layer = [RuleId::FirstLayerHeight, RuleId::FirstLayerSpeed];
                     r.findings
                         .retain(|f| first_layer.iter().all(|rule| f.rule != rule.as_str()));
-                    if maybe_printed_z >= z - 1e-4 {
-                        unchecked.0.retain(|(rule, missing), _| {
+                    if maybe_printed_z >= z + 1e-4 {
+                        unchecked.found.retain(|(rule, missing), _| {
                             !first_layer.contains(rule) || *missing == Missing::End(2)
                         });
                     }
@@ -2044,8 +2105,40 @@ where
             }
         }
     }
-    unchecked.report(&mut r, c);
-    Ok(r)
+    Ok((r, unchecked))
+}
+
+/// The rules with an error, and the checks that could not be made of rules that give errors. The gate of the
+/// optimiser compares both before and after a rewrite.
+pub(crate) fn errors_and_unchecked(
+    tp: &Toolpath,
+    c: &Contracts,
+) -> (BTreeSet<RuleId>, BTreeSet<(RuleId, Missing)>) {
+    let (r, unchecked) = judge(tp.segments.iter().cloned().map(Ok), c).unwrap();
+    let is_error = |rule: &RuleId| rule.default_severity() == Severity::Error;
+    let errors = RuleId::ALL
+        .into_iter()
+        .filter(|rule| is_error(rule) && r.findings.iter().any(|f| f.rule == rule.as_str()));
+    let unchecked = unchecked
+        .found
+        .into_keys()
+        .filter(|(rule, _)| is_error(rule) && rule.is_evaluated(c));
+    (errors.collect(), unchecked.collect())
+}
+
+/// `max-flow` and `bead-volume` of the moves from an unknown start, as their declared length gives them.
+/// That is no judgement, so `verify` makes none, but it shows whether a rewrite made such a move worse.
+pub(crate) fn errors_by_declared_length(tp: &Toolpath, c: &Contracts) -> BTreeSet<RuleId> {
+    let mut tp = tp.clone();
+    tp.segments.retain(|s| !unknown_starts(s).is_empty());
+    for s in &mut tp.segments {
+        for k in 0..3 {
+            s.start[k] = s.start[k].or(s.end[k]);
+        }
+    }
+    let (mut errors, _) = errors_and_unchecked(&tp, c);
+    errors.retain(|rule| matches!(rule, RuleId::MaxFlow | RuleId::BeadVolume));
+    errors
 }
 
 /// Verify a resolved [`Toolpath`] against machine-safety **contracts** and structural
