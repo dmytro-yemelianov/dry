@@ -94,18 +94,19 @@ pub fn classify(rec: &Recommendation) -> Classified {
     }
 }
 
-/// [`classify`] for one program: a rewrite that would raise the cuts of a CNC program is not executed.
+/// [`classify`] for one program: a rewrite that would raise the cuts of a CNC program, or of one that may
+/// be a CNC program, is not executed. A shorter time measured on it would look like an improvement.
 pub fn classify_for_program(
     rec: &Recommendation,
     imported: &ImportedGcode,
-    flavor: FirmwareFlavor,
+    flavor: Option<FirmwareFlavor>,
 ) -> Classified {
     let max = ExecutableAction::Rewrite {
         mode: OptimizeMode::Max,
     };
     match (classify(rec), imported.check_travel_lift(flavor)) {
-        (Classified::Executable(action), Err(refusal)) if action == max => {
-            Classified::Advisory(refusal)
+        (Classified::Executable(action), Ok(Some(reason)) | Err(reason)) if action == max => {
+            Classified::Advisory(format!("not measured: {reason}"))
         }
         (classified, _) => classified,
     }
@@ -314,19 +315,27 @@ mod tests {
     const SAMPLE: &str = "G1 X0 Y0 E0\nG1 X10 Y0 E1\nG1 X20 Y0 E2\n";
 
     #[test]
-    fn a_rewrite_that_lifts_cuts_is_not_executed_on_a_cnc_program() {
+    fn a_rewrite_that_may_lift_cuts_is_not_executed() {
         let mill = "G21\nM3 S8000\nG1 X0 Y0 Z-1 F300\nG1 X20\nM5\n";
+        let unclear = "G21\nG1 X0 Y0 Z-1 F300\nG1 X20\n";
         for (source, mode, runs) in [
             (mill, "max", false),
+            (unclear, "max", false),
+            (unclear, "safe", true),
             (mill, "balanced", true),
             (mill, "safe", true),
             (SAMPLE, "max", true),
         ] {
             let program = import_gcode_with_map(source, &GcodeImportParams::default()).unwrap();
             let rec = rec(ActionKind::Rewrite, Some(mode), None, None);
-            match classify_for_program(&rec, &program, FirmwareFlavor::Marlin) {
+            match classify_for_program(&rec, &program, None) {
                 Classified::Executable(_) => assert!(runs, "{mode}"),
-                Classified::Advisory(why) => assert!(!runs && why.contains("#382"), "{why}"),
+                Classified::Advisory(why) => {
+                    assert!(
+                        !runs && why.contains("raise") && why.contains("--mode safe"),
+                        "{why}"
+                    )
+                }
             }
         }
     }

@@ -128,12 +128,8 @@ def test_rotary_axes_selector_and_kinematics_alias_for_five_axis_emit():
     """`gcode` renamed `kinematics` → `rotary_axes` (the ab/ac/bc string). The new keyword selects the
     rotary axes; the old `kinematics` keyword stays a back-compat alias; both are non-breaking."""
     d = _oriented_5axis_design()
-    ab = d.gcode(five_axis=True, rotary_axes="ab")
-    # The legacy `kinematics=` alias and the 5th positional argument select it too.
-    assert d.gcode(five_axis=True, kinematics="ab") == ab
-    assert d.gcode("generic", True, False, True, "ab") == ab
-    # Every spelling reaches the table models, which are refused (#386).
-    for name, model in (("ac", "A/C"), ("bc", "B/C")):
+    # Every spelling reaches the model, and all three models are refused (#386).
+    for name, model in (("ab", "A/B"), ("ac", "A/C"), ("bc", "B/C")):
         for call in (
             lambda: d.gcode(five_axis=True, rotary_axes=name),
             lambda: d.gcode(five_axis=True, kinematics=name),
@@ -145,8 +141,8 @@ def test_rotary_axes_selector_and_kinematics_alias_for_five_axis_emit():
         assert d.gcode(rotary_axes=name) == d.gcode()
 
 
-@pytest.mark.parametrize("rotary_axes", ["ac", "bc"])
-def test_the_gcode_generators_refuse_table_rotary_output_too(rotary_axes):
+@pytest.mark.parametrize("rotary_axes", ["ab", "ac", "bc"])
+def test_the_gcode_generators_refuse_rotary_output_too(rotary_axes):
     pocket = {"shape": "rect", "x": 0, "y": 0, "width": 20, "height": 20, "toolDiameter": 6, "depth": 2}
     for generate, options in ((dry.pocket_gcode, pocket), (dry.tpms_gcode, {"cellsX": 1, "cellsY": 1, "cellsZ": 1})):
         with pytest.raises(ValueError, match="#386"):

@@ -127,7 +127,7 @@ fn resolve_gcode(
     };
     emit_params
         .check_rotary_output()
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        .map_err(PyValueError::new_err)?;
     emit_stream(tp.segments.iter().cloned().map(Ok), &emit_params)
         .map_err(|e| PyValueError::new_err(e.to_string()))
 }
@@ -163,7 +163,7 @@ fn resolve_tpms_gcode(
     };
     emit_params
         .check_rotary_output()
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        .map_err(PyValueError::new_err)?;
     emit_stream(tp.segments.iter().cloned().map(Ok), &emit_params)
         .map_err(|e| PyValueError::new_err(e.to_string()))
 }
@@ -213,7 +213,7 @@ fn resolve_pocket_gcode(
     };
     emit_params
         .check_rotary_output()
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        .map_err(PyValueError::new_err)?;
     emit_stream(tp.segments.iter().cloned().map(Ok), &emit_params)
         .map_err(|e| PyValueError::new_err(e.to_string()))
 }

@@ -491,8 +491,8 @@ test('every gallery design reproduces oracle via fluent builder', () => {
 // built outside the engine's Cargo workspace can drive the same design and diff its own output.
 //
 // The fixture is NOT oracle-backed (see its `vector.json`): the committed g-code is the engine's own
-// `emit`. What these tests establish is native/wasm parity on the orientation path, not that the
-// rotary convention is correct.
+// `emit`, and its rotary convention is wrong, so 5-axis output is refused here (#386). What these tests
+// establish is native/wasm parity on the orientation path up to the IR.
 // ---------------------------------------------------------------------------------------------
 
 const DRAPE = path.join(CONF, 'vectors', 'five_axis_drape');
@@ -521,20 +521,12 @@ function drapeSetup() {
   };
 }
 
-test('the oriented drape vector reproduces its committed 5-axis g-code', () => {
-  const { ops, params, emit, rotary, rotaryWord } = drapeSetup();
-  const expected = fs
-    .readFileSync(path.join(DRAPE, 'expected.gcode'), 'utf8')
-    .replace(/\n$/, '')
-    .split('\n');
-  const got = resolveGcode(ops, params, emit.relative_e, emit.travel_g1_e0, true, rotary);
-  assert.deepEqual(got, expected, 'five_axis_drape 5-axis g-code mismatch');
-
-  // A byte match against a file that carried no rotary words would prove nothing.
-  const words = got.flatMap((line) => line.split(' ').filter((w) => rotaryWord.test(w)));
-  assert.ok(
-    words.length >= 4,
-    `expected rotary words in the 5-axis emit, got ${JSON.stringify(got)}`,
+test('the oriented drape vector refuses 5-axis g-code', () => {
+  // Rotary output is wrong (#386); the engine's own tests hold it to `expected.gcode`.
+  const { ops, params, emit, rotary } = drapeSetup();
+  assert.throws(
+    () => resolveGcode(ops, params, emit.relative_e, emit.travel_g1_e0, true, rotary),
+    /5-axis A\/B output is disabled.*#386/,
   );
 });
 

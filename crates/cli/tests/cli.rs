@@ -1,8 +1,7 @@
 //! End-to-end CLI tests: run the `dry` binary on a conformance fixture and check its output.
 
 use dry_core::{
-    import_gcode, parse_gcode_lines, GcodeImportParams, GcodeRecord, Kinematics, SegmentKind,
-    Toolpath,
+    import_gcode, parse_gcode_lines, GcodeImportParams, GcodeRecord, SegmentKind, Toolpath,
 };
 use serde_json::Value;
 use std::path::PathBuf;
@@ -351,19 +350,16 @@ fn emit_five_axis_respects_profile_model_and_flag_override() {
             &[&profile_flags[..], &["--rotary-axes", "ac"]].concat(),
             "5-axis A/C output is disabled",
         ),
+        (
+            &[&profile_flags[..], &["--rotary-axes", "ab"]].concat(),
+            "5-axis A/B output is disabled",
+        ),
     ] {
         let out = emit(flags);
         assert!(!out.status.success(), "{flags:?}");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(stderr.contains(model), "{flags:?}: {stderr}");
     }
-
-    let explicit = emit(&[&profile_flags[..], &["--rotary-axes", "ab"]].concat());
-    assert!(
-        explicit.status.success(),
-        "explicit --rotary-axes should override profile machine.five_axis"
-    );
-    assert_eq!(explicit.stdout, emit(&["--rotary-axes", "ab"]).stdout);
 
     let _ = std::fs::remove_file(profile);
 }
@@ -458,7 +454,6 @@ fn emit_profile_linuxcnc_flavor_is_implicit_rs274_with_step_nc() {
             path.to_str().unwrap(),
             "--profile",
             profile_path.to_str().unwrap(),
-            "--five-axis",
             "--step-nc",
             step_nc.to_str().unwrap(),
         ])
@@ -485,8 +480,6 @@ fn emit_profile_linuxcnc_flavor_is_implicit_rs274_with_step_nc() {
         &gcode,
         &GcodeImportParams {
             relative_e: false,
-            // The model the program was posted for, so that import can read the rotary words back.
-            kinematics: Some(Kinematics::named("ab").unwrap()),
             ..Default::default()
         },
     )
@@ -1023,7 +1016,7 @@ fn emit_rs274_output_is_parseable_and_step_nc_is_written() {
 }
 
 #[test]
-fn emit_rs274_five_axis_with_step_nc_is_parseable_and_tracks_toolframe() {
+fn emit_rs274_with_step_nc_is_parseable_and_tracks_toolframe() {
     let out_path = fixture("vectors/five_axis", "input");
     let step_nc = std::env::temp_dir().join(format!(
         "dry-cli-rs274-five-axis-step-nc-{}-{}.xml",
@@ -1040,9 +1033,6 @@ fn emit_rs274_five_axis_with_step_nc_is_parseable_and_tracks_toolframe() {
             out_path.to_str().unwrap(),
             "--format",
             "rs274",
-            "--five-axis",
-            "--rotary-axes",
-            "ab",
             "--step-nc",
             step_nc.to_str().unwrap(),
         ])
@@ -1050,7 +1040,7 @@ fn emit_rs274_five_axis_with_step_nc_is_parseable_and_tracks_toolframe() {
         .unwrap();
     assert!(
         out.status.success(),
-        "emit --format rs274 --five-axis should succeed for 5-axis fixture"
+        "emit --format rs274 should succeed for the oriented fixture"
     );
 
     let gcode = String::from_utf8(out.stdout).unwrap();
@@ -1061,15 +1051,13 @@ fn emit_rs274_five_axis_with_step_nc_is_parseable_and_tracks_toolframe() {
         .count();
     assert_eq!(
         motion_count, 1,
-        "rs274 five-axis output should contain one motion line for the fixture"
+        "rs274 output should contain one motion line for the fixture"
     );
 
     let imported = import_gcode(
         &gcode,
         &GcodeImportParams {
             relative_e: false,
-            // The model the program was posted for, so that import can read the rotary words back.
-            kinematics: Some(Kinematics::named("ab").unwrap()),
             ..Default::default()
         },
     )
@@ -3525,61 +3513,24 @@ mod check_reports_what_it_measured {
     }
 }
 
-/// The CLI's 5-axis fallback differs from the SDKs', deliberately, and this pins that.
-///
-/// `dry emit --five-axis` falls back to the reference `Bc` machine — chosen on purpose in "harden
-/// 5-axis defaults and add BC fallback regression" — while `Design.gcode({fiveAxis:true})` in both
-/// SDKs falls back to `Kinematics::default()`, which is `Ab`. The `five_axis_drape` conformance
-/// vector states `Ab` explicitly, so the CLI's default output does NOT match that golden.
-///
-/// This is a real divergence and the SDK README documents it. The test exists so it cannot drift
-/// further unnoticed in either direction: reconciling the defaults should fail here and force the
-/// documentation to be updated with the decision.
+/// `dry emit --five-axis` falls back to the reference `Bc` machine and the SDKs to `Ab`. All G-code with
+/// rotary words is refused for now (#386), and the message names the model, so the difference still shows.
 #[test]
-fn five_axis_default_diverges_from_the_ab_golden_by_design() {
-    let dir =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/vectors/five_axis_drape");
-    let vector: Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join("vector.json")).unwrap()).unwrap();
-    let declared = vector["emit_params"]["kinematics"].as_str().unwrap();
-    assert!(
-        declared.starts_with("Ab"),
-        "vector declares {declared}; this test reasons about the Ab/Bc split"
-    );
-
-    let default_out = Command::new(bin())
-        .args([
-            "emit",
-            dir.join("input.json").to_str().unwrap(),
-            "--five-axis",
-        ])
-        .output()
-        .expect("run dry emit");
-    // The reference machine's output is refused (#386), so the default cannot give the golden either.
-    assert!(!default_out.status.success() && default_out.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&default_out.stderr).contains("5-axis B/C output is disabled"));
-    let golden = std::fs::read_to_string(dir.join("expected.gcode"))
-        .unwrap()
-        .trim_end()
-        .to_string();
-
-    // Asking for the SDKs' model explicitly reproduces the golden exactly, which is what makes the
-    // divergence a default choice rather than an engine difference.
-    let explicit = Command::new(bin())
-        .args([
-            "emit",
-            dir.join("input.json").to_str().unwrap(),
-            "--five-axis",
-            "--rotary-axes",
-            "ab",
-        ])
-        .output()
-        .expect("run dry emit --rotary-axes ab");
-    assert_eq!(
-        String::from_utf8_lossy(&explicit.stdout).trim_end(),
-        golden,
-        "the engine agrees across front-ends once the model is stated explicitly"
-    );
+fn five_axis_default_differs_from_the_sdks_and_both_models_refuse() {
+    let input = fixture("vectors/five_axis_drape", "input");
+    for (flags, model) in [(&[][..], "B/C"), (&["--rotary-axes", "ab"], "A/B")] {
+        let out = Command::new(bin())
+            .args(["emit", input.to_str().unwrap(), "--five-axis"])
+            .args(flags)
+            .output()
+            .expect("run dry emit");
+        assert!(!out.status.success() && out.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(&format!("5-axis {model} output is disabled")),
+            "{stderr}"
+        );
+    }
 }
 
 /// `dry generate tpms` — the CLI surface TPMS never had.

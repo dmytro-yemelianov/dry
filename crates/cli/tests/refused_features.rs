@@ -199,6 +199,33 @@ fn a_program_that_could_be_either_is_rewritten_with_a_warning() {
     }
 }
 
+/// A printer's profile says what the file is for, so such a file is never refused.
+#[test]
+fn a_printer_profile_keeps_a_file_without_extrusion_from_being_refused() {
+    let dir = Dir::new();
+    let travels = "G28\nM106 S255\nG1 X10 Y10 Z5 F3000\nG1 X60 Y10\nM5\n";
+    let file = dir.file("travels.gcode", travels);
+    let mill = dir.file("mill.nc", MILL);
+    for flavor in ["marlin", "klipper", "duet"] {
+        let profile = dir.file(
+            "profile.json",
+            &format!(r#"{{"version": 1, "firmware": {{"flavor": "{flavor}"}}}}"#),
+        );
+        for flags in LIFTING {
+            for file in [&file, &mill] {
+                let args = [&rewrite(file, flags)[..], &["--profile", &profile]].concat();
+                let out = dry(&args);
+                assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+                assert!(stderr(&out).contains("cannot tell"), "{}", stderr(&out));
+            }
+        }
+    }
+    // A profile that names no firmware says nothing.
+    let profile = dir.file("profile.json", r#"{"version": 1}"#);
+    let args = [&rewrite(&mill, LIFTING[0])[..], &["--profile", &profile]].concat();
+    assert_refused(&args, &["CNC program", "--mode safe"]);
+}
+
 /// Every printer program in the repository: slicer corpus, examples, and the G-code of the gallery and
 /// of the generated fixtures.
 fn printer_programs(dir: &Dir) -> Vec<String> {
@@ -370,23 +397,87 @@ fn helical_pocket_entry_refuses_and_plain_entry_works() {
     assert!(!program.contains("X0"), "{program}");
 }
 
+/// `optimize --reorder-travel` splits off the last 0.3 mm of a ring (coasting), but the tool still goes to
+/// its end: `G1 Y3.3`, then `G1 Y3`.
+#[test]
+fn optimize_reorder_travel_cuts_every_point_of_a_pocket() {
+    let dir = Dir::new();
+    let shapes: [&[&str]; 2] = [
+        &[
+            "--shape", "rect", "--x", "0", "--y", "0", "--width", "40", "--height", "40",
+        ],
+        &[
+            "--shape", "circle", "--cx", "0", "--cy", "0", "--radius", "20",
+        ],
+    ];
+    for shape in shapes {
+        for mode in ["pocket", "profile"] {
+            let options = [
+                "--cut-mode",
+                mode,
+                "--tool-diameter",
+                "6",
+                "--depth",
+                "4",
+                "--depth-per-pass",
+                "2",
+            ];
+            let pocket = stdout_of(&[&["generate", "pocket"], shape, &options].concat());
+            let before = dir.file("pocket.json", &pocket);
+            let after = dir.path("optimized.json");
+            stdout_of(&["optimize", &before, "--reorder-travel", "-o", &after]);
+            let after = cut_ends(&stdout_of(&["emit", &after, "--format", "rs274"]));
+            let before = cut_ends(&stdout_of(&["emit", &before, "--format", "rs274"]));
+            let mut rest = after.iter();
+            assert!(!before.is_empty());
+            for point in &before {
+                assert!(
+                    rest.any(|p| p == point),
+                    "{shape:?} {mode}: {point:?} is lost"
+                );
+            }
+        }
+    }
+}
+
+/// Where each feed move of an emitted program ends.
+fn cut_ends(program: &str) -> Vec<[String; 3]> {
+    let mut at = [const { String::new() }; 3];
+    let mut ends = Vec::new();
+    for line in program.lines() {
+        for word in line.split(' ') {
+            if let Some(axis) = ["X", "Y", "Z"]
+                .iter()
+                .position(|axis| word.starts_with(axis))
+            {
+                at[axis] = word.to_string();
+            }
+        }
+        if ["G1 ", "G2 ", "G3 "].iter().any(|g| line.starts_with(g)) {
+            ends.push(at.clone());
+        }
+    }
+    ends
+}
+
 // --- 5-axis ---------------------------------------------------------------------------------------
 
-/// The tool tilted by 36.87° towards +X at X10 Y0 Z5. B/C put the machine at X11 Z-2 with B36.87, where
-/// the tip is at X7.6 Z-8.2 of the part; A/C tilts the tool towards Y instead of X.
+/// The tool tilted by 36.87 degrees towards +X at X10 Y0 Z5. B/C put the machine at X11 Z-2 with B36.87,
+/// where the tip is at X7.6 Z-8.2 of the part; A/C tilts the tool towards Y instead of X. A/B gets this one
+/// right, but writes the opposite sign for a tilt towards Y.
 const TILTED: &str = r#"{"version": 0, "segments": [{"start": [10, 0, 5], "end": [10, 20, 5],
     "travel": false, "speed": 1000, "length": 20, "volume": 0, "filament": 0, "kind": "line",
     "centre": null, "clockwise": false, "orientation": [0.6, 0, 0.8]}]}"#;
 
 #[test]
-fn table_rotary_output_refuses_in_every_gcode_format() {
+fn rotary_output_refuses_in_every_gcode_format() {
     let dir = Dir::new();
     let ir = dir.file("tilted.json", TILTED);
     let says = ["5-axis", "disabled", "wrong", "#386", "3-axis"];
     // B/C is the model when none is named.
     assert_refused(&["emit", &ir, "--five-axis"], &says);
     for format in ["gcode", "rs274", "grbl", "siemens", "heidenhain", "haas"] {
-        for axes in ["bc", "ac"] {
+        for axes in ["bc", "ac", "ab"] {
             assert_refused(
                 &[
                     "emit",
@@ -401,18 +492,27 @@ fn table_rotary_output_refuses_in_every_gcode_format() {
             );
         }
     }
-    let profile = dir.file(
-        "profile.json",
-        r#"{"version": 1, "machine": {"five_axis": "ac"}}"#,
-    );
-    assert_refused(&["emit", &ir, "--five-axis", "--profile", &profile], &says);
+    for axes in ["ac", "ab"] {
+        let profile = dir.file(
+            "profile.json",
+            &format!(r#"{{"version": 1, "machine": {{"five_axis": "{axes}"}}}}"#),
+        );
+        assert_refused(&["emit", &ir, "--five-axis", "--profile", &profile], &says);
+    }
     let step_nc = dir.path("intent.xml");
     assert_refused(&["emit", &ir, "--five-axis", "--step-nc", &step_nc], &says);
     assert!(!Path::new(&step_nc).exists());
+    let out = dry(&["emit", &ir, "--five-axis"]);
+    assert_eq!(
+        stderr(&out).matches("error:").count(),
+        1,
+        "{}",
+        stderr(&out)
+    );
 }
 
 #[test]
-fn output_without_table_rotation_still_works() {
+fn output_without_rotary_words_still_works() {
     let dir = Dir::new();
     let ir = dir.file("tilted.json", TILTED);
     // 3-axis output, with or without a rotary model named or in the profile.
@@ -422,11 +522,9 @@ fn output_without_table_rotation_still_works() {
     );
     let planar = stdout_of(&["emit", &ir]);
     assert!(planar.contains("X10 Y20 Z5"), "{planar}");
-    assert_eq!(stdout_of(&["emit", &ir, "--rotary-axes", "bc"]), planar);
+    assert_eq!(stdout_of(&["emit", &ir, "--rotary-axes", "ab"]), planar);
     assert_eq!(stdout_of(&["emit", &ir, "--profile", &profile]), planar);
-    // A/B, and the outputs that carry the tool direction or KUKA angles instead of table coordinates.
-    let head = stdout_of(&["emit", &ir, "--five-axis", "--rotary-axes", "ab"]);
-    assert!(head.contains("B36.869898"), "{head}");
+    // The outputs that carry the tool direction or KUKA angles instead of rotary words.
     for format in ["robot-krl", "apt"] {
         stdout_of(&["emit", &ir, "--five-axis", "--format", format]);
     }

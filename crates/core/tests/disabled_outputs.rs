@@ -254,7 +254,7 @@ fn every_pocket_generator_refuses_the_helical_entry_only() {
 
 /// `emit_stream` itself still renders these models: `proofs/` cites tests that emit through it.
 #[test]
-fn the_rotary_check_refuses_gcode_for_tables_and_nothing_else() {
+fn the_rotary_check_refuses_every_rotary_word_and_nothing_else() {
     use FirmwareFlavor::*;
     let check = |kinematics: &str, flavor, five_axis| {
         EmitParams {
@@ -264,38 +264,40 @@ fn the_rotary_check_refuses_gcode_for_tables_and_nothing_else() {
             ..EmitParams::default()
         }
         .check_rotary_output()
-        .map_err(|e| e.to_string())
     };
-    for flavor in [
-        Marlin, Klipper, Duet, Rs274, Grbl, Siemens, Heidenhain, Haas,
-    ] {
-        for (model, name) in [("bc", "B/C"), ("ac", "A/C")] {
+    for (model, name) in [("bc", "B/C"), ("ac", "A/C"), ("ab", "A/B")] {
+        for flavor in [
+            Marlin, Klipper, Duet, Rs274, Grbl, Siemens, Heidenhain, Haas,
+        ] {
             let error = check(model, flavor, true).unwrap_err();
             for expected in [name, "disabled", "wrong", "#386", "3-axis"] {
                 assert!(error.contains(expected), "{flavor:?}: {error}");
             }
+            assert!(!error.starts_with("error"), "{error}");
             assert!(check(model, flavor, false).is_ok());
         }
-        assert!(check("ab", flavor, true).is_ok());
+        for flavor in [RobotKrl, Irbcam, IrbcamCsv, Apt, Otp] {
+            assert!(check(model, flavor, true).is_ok(), "{flavor:?}");
+        }
     }
-    for flavor in [RobotKrl, Irbcam, IrbcamCsv, Apt, Otp] {
-        assert!(check("bc", flavor, true).is_ok(), "{flavor:?}");
-    }
+}
+
+const MOVES: &str = "G0 X0 Y0 Z5\nG1 Z-1 F300\nG1 X20\n";
+
+fn kind(source: &str, flavor: Option<FirmwareFlavor>) -> ProgramKind {
+    import_gcode_with_map(source, &GcodeImportParams::default())
+        .unwrap()
+        .program_kind(flavor)
 }
 
 #[test]
 fn a_cnc_program_is_known_by_its_commands_or_its_profile() {
-    let kind = |source: &str, flavor| {
-        import_gcode_with_map(source, &GcodeImportParams::default())
-            .unwrap()
-            .program_kind(flavor)
-    };
-    let marlin = FirmwareFlavor::Marlin;
-    let moves = "G0 X0 Y0 Z5\nG1 Z-1 F300\nG1 X20\n";
     for command in [
         "S8000 M3",
         "M4 S100",
         "M05",
+        "M13 S8000",
+        "M14 S8000",
         "T1 M6",
         "M8",
         "G94",
@@ -309,7 +311,7 @@ fn a_cnc_program_is_known_by_its_commands_or_its_profile() {
         "M3 S8000 (SPINDLE ON)",
         "M0 (LOAD STOCK) M3 S8000",
     ] {
-        let kind = kind(&format!("G21\n{command}\n{moves}"), marlin);
+        let kind = kind(&format!("G21\n{command}\n{MOVES}"), None);
         assert!(
             matches!(&kind, ProgramKind::Cnc(why) if why.contains("line 2")),
             "{command}: {kind:?}"
@@ -330,7 +332,7 @@ fn a_cnc_program_is_known_by_its_commands_or_its_profile() {
         "M117 M3 S8000",
         "M5.1",
     ] {
-        let kind = kind(&format!("G21\n{line}\n{moves}"), marlin);
+        let kind = kind(&format!("G21\n{line}\n{MOVES}"), None);
         assert!(matches!(kind, ProgramKind::Unclear(_)), "{line}: {kind:?}");
     }
     for flavor in [
@@ -338,21 +340,65 @@ fn a_cnc_program_is_known_by_its_commands_or_its_profile() {
         FirmwareFlavor::Grbl,
         FirmwareFlavor::Haas,
     ] {
-        assert!(matches!(kind(moves, flavor), ProgramKind::Cnc(_)));
+        assert!(matches!(kind(MOVES, Some(flavor)), ProgramKind::Cnc(_)));
     }
-    // An extruder or a heater makes it a printer's, unless something else speaks for a mill.
+    // An extruder or a heater makes it a printer's, and so does a printer's profile, unless something
+    // else speaks for a mill.
     for line in ["M83", "M104 S200", "M190 S60", "G1 X30 E1"] {
-        let source = format!("{line}\n{moves}");
-        assert_eq!(kind(&source, marlin), ProgramKind::Printer, "{line}");
+        let source = format!("{line}\n{MOVES}");
+        assert_eq!(kind(&source, None), ProgramKind::Printer, "{line}");
         for mixed in [
-            kind(&format!("{source}M3 S8000\n"), marlin),
-            kind(&source, FirmwareFlavor::Rs274),
+            kind(&format!("{source}M5\n"), None),
+            kind(&source, Some(FirmwareFlavor::Rs274)),
         ] {
             assert!(
                 matches!(mixed, ProgramKind::Unclear(_)),
                 "{line}: {mixed:?}"
             );
         }
+    }
+    for flavor in [
+        FirmwareFlavor::Marlin,
+        FirmwareFlavor::Klipper,
+        FirmwareFlavor::Duet,
+    ] {
+        assert_eq!(kind(MOVES, Some(flavor)), ProgramKind::Printer);
+        for command in ["M3 S8000", "M5"] {
+            let mixed = kind(&format!("{command}\n{MOVES}"), Some(flavor));
+            assert!(
+                matches!(mixed, ProgramKind::Unclear(_)),
+                "{command}: {mixed:?}"
+            );
+        }
+    }
+}
+
+/// `E` is a thread's lead or taper on `G32`, `G33` and `G76`. Haas uses `M83`, `M104` and `M109` for an
+/// air jet, a probe arm and operator input, so beside a spindle start they say nothing.
+#[test]
+fn words_that_mills_use_too_are_not_printer_evidence() {
+    for source in [
+        "M3 S500\nG33 X20 Z-10 E1.5\n",
+        "M3 S500\nG32 X20 Z-10 E1.5\nX19 Z-20 E1.5\nG0 X30\n",
+        "M3 S500\nG76 P0.05 Z-10 I-0.1 J0.01 K0.05 E0.05\n",
+        "M83\nM3 S500\n",
+        "M3 S500\nM109 P501\n",
+        "M13 S500\nM104\nM82\n",
+    ] {
+        let kind = kind(&format!("{source}{MOVES}"), None);
+        assert!(matches!(kind, ProgramKind::Cnc(_)), "{source}: {kind:?}");
+    }
+    // An `E` word on any other line still counts beside a spindle.
+    for source in [
+        "M3 S500\nG1 X20 E1\n",
+        "M3 S500\nG33 Z-10 E1.5\nG1 X20 E1\n",
+        "M3 S500\nG92 E0\n",
+    ] {
+        let kind = kind(&format!("{source}{MOVES}"), None);
+        assert!(
+            matches!(kind, ProgramKind::Unclear(_)),
+            "{source}: {kind:?}"
+        );
     }
 }
 
@@ -361,7 +407,7 @@ fn an_unclear_program_is_warned_about_only_if_a_feed_move_would_be_raised() {
     let check = |source: &str| {
         import_gcode_with_map(source, &GcodeImportParams::default())
             .unwrap()
-            .check_travel_lift(FirmwareFlavor::Marlin)
+            .check_travel_lift(None)
             .unwrap()
     };
     let warning = check("G0 X0 Y0 Z5\nG1 Z-1 F300\nG1 X20\n").unwrap();

@@ -191,8 +191,7 @@ struct ControlFlow {
 impl ControlFlow {
     fn scan(lines: &[ParsedGcodeLine]) -> Self {
         let comments = !lines.iter().any(|line| {
-            line.words.iter().any(|word| word.letter == 'E')
-                || has_m_code(line, &[820, 830, 1040, 1090, 1400, 1900])
+            line.words.iter().any(|word| word.letter == 'E') || has_m_code(line, &PRINTER_M_CODES)
         });
         let mut flow = ControlFlow {
             comments,
@@ -392,9 +391,9 @@ struct LineTraits {
 /// What an imported program is for, as far as the program and the machine profile say.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProgramKind {
-    /// It uses an extruder or a heater, and nothing that only a mill has.
+    /// The program or the profile is a printer's, and nothing speaks for a mill.
     Printer,
-    /// It has no extrusion and no heater, and this about it is a mill's, a router's or a laser's.
+    /// Nothing speaks for a printer, and this is a mill's, a router's or a laser's.
     Cnc(String),
     /// Neither, or both; this is why.
     Unclear(String),
@@ -409,7 +408,12 @@ fn cnc_command(line: &ParsedGcodeLine) -> Option<super::GcodeWord> {
     line.words
         .iter()
         .find(|word| match word.letter {
-            'M' => matches!(tenths(word.value), 30 | 40 | 50 | 60 | 70 | 80 | 90),
+            'M' => {
+                matches!(
+                    tenths(word.value),
+                    30 | 40 | 50 | 60 | 70 | 80 | 90 | 130 | 140
+                )
+            }
             'G' => match tenths(word.value) {
                 400 | 410 | 411 | 430 | 431 | 490 | 640 | 930..=970 => true,
                 730 | 760 | 810..=890 => cycle,
@@ -436,10 +440,40 @@ fn cnc_evidence(lines: &[ParsedGcodeLine]) -> Option<(usize, String)> {
     })
 }
 
+/// Whether the program uses an extruder or a heater.
+///
+/// `E` is a thread's lead or taper on `G32`, `G33` and `G76`, and on the lines that continue them. `M82`,
+/// `M83`, `M104` and `M109` are other things on a Haas (a tool clamp, an air jet, a probe arm, operator
+/// input), so in a program that starts a spindle only `E` counts.
+fn printer_evidence(lines: &[ParsedGcodeLine]) -> bool {
+    let mut threading = false;
+    let extrudes = lines.iter().any(|line| {
+        for word in line.words.iter().filter(|word| word.letter == 'G') {
+            match tenths(word.value) {
+                320 | 330 | 331 | 760 => threading = true,
+                code if replaces_motion(code) || matches!(code, 0 | 10 | 20 | 30 | 280 | 920) => {
+                    threading = false
+                }
+                _ => {}
+            }
+        }
+        !threading && word(line, 'E').is_some()
+    });
+    let spindle = lines
+        .iter()
+        .any(|line| has_m_code(line, &[30, 40, 130, 140]));
+    let heats = || lines.iter().any(|line| has_m_code(line, &PRINTER_M_CODES));
+    extrudes || (!spindle && heats())
+}
+
+/// Extruder mode and heaters.
+const PRINTER_M_CODES: [i32; 6] = [820, 830, 1040, 1090, 1400, 1900];
+
 /// Per-line context recorded by the import; one more state than there are lines.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct SourceContext {
     cnc: Option<(usize, String)>,
+    prints: bool,
     flow: ControlFlow,
     states: Vec<SourceState>,
     lines: Vec<LineTraits>,
@@ -688,6 +722,7 @@ impl SourceContext {
         let flow = ControlFlow::scan(lines);
         SourceContext {
             cnc: cnc_evidence(lines),
+            prints: printer_evidence(lines),
             flow,
             states: vec![SourceState {
                 modes,
@@ -923,32 +958,32 @@ pub struct GcodeRewriteSpan {
 }
 
 impl ImportedGcode {
-    /// Whether this is a printer's program or a mill's. `flavor` is that of the machine profile; without
-    /// a profile, pass the default.
-    pub fn program_kind(&self, flavor: FirmwareFlavor) -> ProgramKind {
-        // The program uses an extruder or a heater.
-        let prints = !self.context.flow.comments;
-        match (&self.context.cnc, prints) {
-            (None, true) if flavor.has_extruder() => ProgramKind::Printer,
-            (None, true) => ProgramKind::Unclear(
-                "it uses an extruder or a heater, but the machine profile is for a machine without \
-                 an extruder"
-                    .into(),
-            ),
-            (Some((line, command)), false) => {
-                ProgramKind::Cnc(format!("line {line} has {command}, and nothing extrudes"))
+    /// Whether this is a printer's program or a mill's. `flavor` is what the machine profile states, and
+    /// `None` if there is no profile or it states none.
+    pub fn program_kind(&self, flavor: Option<FirmwareFlavor>) -> ProgramKind {
+        let printer = if self.context.prints {
+            Some("it uses an extruder or a heater")
+        } else if flavor.is_some_and(|flavor| flavor.has_extruder()) {
+            Some("the machine profile is a printer's")
+        } else {
+            None
+        };
+        let mill = match &self.context.cnc {
+            Some((line, command)) => Some(format!("line {line} has {command}")),
+            None if flavor.is_some_and(|flavor| !flavor.has_extruder()) => {
+                Some("the machine profile is for a machine without an extruder".into())
             }
-            (None, false) if !flavor.has_extruder() => {
-                ProgramKind::Cnc("the machine profile is for a machine without an extruder".into())
-            }
-            (None, false) => ProgramKind::Unclear(
+            None => None,
+        };
+        match (printer, mill) {
+            (Some(_), None) => ProgramKind::Printer,
+            (None, Some(mill)) => ProgramKind::Cnc(format!("{mill}, and nothing extrudes")),
+            (Some(printer), Some(mill)) => ProgramKind::Unclear(format!("{printer}, but {mill}")),
+            (None, None) => ProgramKind::Unclear(
                 "it has no extrusion and no heater command, but no spindle, coolant or other CNC \
                  command either"
                     .into(),
             ),
-            (Some((line, command)), true) => ProgramKind::Unclear(format!(
-                "it uses an extruder or a heater, but line {line} has {command}"
-            )),
         }
     }
 
@@ -958,7 +993,10 @@ impl ImportedGcode {
     ///
     /// [`OptimizeMode::Max`]: crate::OptimizeMode::Max
     /// [`optimize_aggressive_pipeline`]: crate::optimize_aggressive_pipeline
-    pub fn check_travel_lift(&self, flavor: FirmwareFlavor) -> Result<Option<String>, String> {
+    pub fn check_travel_lift(
+        &self,
+        flavor: Option<FirmwareFlavor>,
+    ) -> Result<Option<String>, String> {
         match self.program_kind(flavor) {
             ProgramKind::Printer => Ok(None),
             ProgramKind::Cnc(why) => Err(format!(

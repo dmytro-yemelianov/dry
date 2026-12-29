@@ -1,5 +1,6 @@
 """Test mesh BVH 5-axis draping Python API (E1.3)."""
 
+import pytest
 import dry
 
 
@@ -30,9 +31,9 @@ def test_obj_parser_and_mesh_drape():
     d = dry.Design()
     d.ops = [dry.Op.from_dict(op) if hasattr(dry.Op, 'from_dict') else op for op in ops]
 
-    # Verify gcode emission
-    gcode = d.gcode(five_axis=True, rotary_axes="ab")
-    assert len(gcode) > 0
-    # Must contain rotary words A and/or B
-    has_rotary = any('A' in line or 'B' in line for line in gcode)
-    assert has_rotary, "Emitted 5-axis g-code must contain rotary words"
+    # The normals of the mesh reach the IR. G-code is 3-axis: rotary output is refused (#386).
+    tilted = [s for s in d.ir()["segments"] if s.get("orientation") not in (None, [0.0, 0.0, 1.0])]
+    assert tilted, "the drape must carry tilted orientations"
+    assert len(d.gcode()) > 0
+    with pytest.raises(ValueError, match="#386"):
+        d.gcode(five_axis=True)

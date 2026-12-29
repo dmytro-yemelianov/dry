@@ -113,12 +113,12 @@ FRAME = {"wcs": 54, "tool": 3, "spindle_rpm": 8000.0, "coolant": True}
 
 def test_industrial_flavors_are_reachable_from_python():
     """The Phase 8 dialects existed in the kernel and the CLI but not here."""
-    for flavor, marker, five_axis in [
-        ("siemens", "TRAORI", True),
-        ("heidenhain", "BEGIN PGM", False),
-        ("haas", "G187", False),
+    for flavor, marker in [
+        ("siemens", "T3 D1 M6"),
+        ("heidenhain", "BEGIN PGM"),
+        ("haas", "G187"),
     ]:
-        lines = _square().gcode(flavor=flavor, five_axis=five_axis, cnc_frame=FRAME)
+        lines = _square().gcode(flavor=flavor, cnc_frame=FRAME)
         assert any(marker in line for line in lines), f"{flavor}: no {marker} in {lines[:8]}"
 
 
@@ -131,12 +131,10 @@ def test_rapid_is_disabled_with_or_without_a_cnc_frame():
 
 def test_the_machine_preamble_needs_a_cnc_frame():
     """Without a frame there is no work offset, tool change or spindle start — only motion."""
-    bare = _square().gcode(flavor="siemens", five_axis=True)
-    assert not any("TRAORI" in line for line in bare)
+    bare = _square().gcode(flavor="siemens")
     assert not any(line.startswith("T3 ") for line in bare)
 
-    framed = _square().gcode(flavor="siemens", five_axis=True, cnc_frame=FRAME)
-    assert any("TRAORI" in line for line in framed)
+    framed = _square().gcode(flavor="siemens", cnc_frame=FRAME)
     assert any("S8000 M3" in line for line in framed)
 
 

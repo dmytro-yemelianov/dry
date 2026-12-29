@@ -92,7 +92,7 @@ pub fn resolve_gcode(
     };
     emit_params
         .check_rotary_output()
-        .map_err(|e| JsError::new(&e.to_string()))?;
+        .map_err(|e| JsError::new(&e))?;
     emit_stream(tp.segments.iter().cloned().map(Ok), &emit_params)
         .map_err(|e| JsError::new(&e.to_string()))
 }
@@ -132,7 +132,7 @@ pub fn resolve_tpms_gcode(
     };
     emit_params
         .check_rotary_output()
-        .map_err(|e| JsError::new(&e.to_string()))?;
+        .map_err(|e| JsError::new(&e))?;
     emit_stream(tp.segments.iter().cloned().map(Ok), &emit_params)
         .map_err(|e| JsError::new(&e.to_string()))
 }

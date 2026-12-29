@@ -483,8 +483,8 @@ enum Cmd {
         /// Machine/material profile JSON to supply defaults and rotary model.
         #[arg(long)]
         profile: Option<String>,
-        /// Emit rotary words from the toolframe orientation (5-axis). G-code for the `bc` (default) and
-        /// `ac` rotary axes is refused with an error: its coordinates are wrong (issue #386).
+        /// Emit the toolframe orientation (5-axis), for the `robot-krl`, `apt`, `irbcam` and `otp` formats.
+        /// DISABLED for g-code: refused with an error, because the rotary output is wrong (issue #386).
         #[arg(long)]
         five_axis: bool,
         /// Emit RS-274 / GRBL / KRL output instead of the default FFF G-code target.
@@ -493,10 +493,8 @@ enum Cmd {
         /// Rotary axes (ab/ac/bc) that carry the toolframe orientation for 5-axis words. (Accepts the
         /// legacy `--kinematics` alias; this is the rotary-axes STRING, not the motion-limits object.)
         ///
-        /// DISABLED for g-code: `bc` and `ac`, whose X, Y and Z are wrong wherever the tool is tilted
-        /// (issue #386). `ab` is experimental and has never been compared with a machine. Without this
-        /// flag or a profile the model is `bc`, so `--five-axis` alone is refused; the Python and
-        /// TypeScript SDKs default to `ab`.
+        /// DISABLED: g-code with rotary words is refused for all three models (issue #386). The default is
+        /// `bc`; the Python and TypeScript SDKs default to `ab`.
         /// `robot-krl` output is unaffected: that emitter resolves orientation through its own
         /// fixed `Bc` model regardless of this flag.
         #[arg(long, visible_alias = "kinematics", value_enum)]
@@ -1392,8 +1390,12 @@ fn warn_unmodeled(imported: &ImportedGcode) {
 
 /// Stop before a rewrite that would raise the cuts of a CNC program, and warn if the program does not say
 /// whether it is one.
-fn check_travel_lift(file: &str, imported: &dry_core::ImportedGcode, flavor: FirmwareFlavor) {
-    match imported.check_travel_lift(flavor) {
+fn check_travel_lift(
+    file: &str,
+    imported: &dry_core::ImportedGcode,
+    profile: Option<&dry_core::Profile>,
+) {
+    match imported.check_travel_lift(profile.and_then(|p| p.stated_flavor())) {
         Ok(None) => {}
         Ok(Some(warning)) => eprintln!("warning: {file}: {warning}"),
         Err(refusal) => die(format!("cannot rewrite {file}: {refusal}")),
@@ -3138,7 +3140,7 @@ fn run(cli: Cli) -> ExitCode {
                 None => optimize && reorder_travel,
             };
             if lifts {
-                check_travel_lift(&file, &imported, emit_params.flavor);
+                check_travel_lift(&file, &imported, profile.as_ref());
             }
 
             let spans = imported.rewrite_spans();
@@ -4076,11 +4078,7 @@ fn run_explain_llm(args: ExplainLlmArgs) -> std::process::ExitCode {
         .profile
         .as_ref()
         .and_then(|p| p.machine.kinematics.as_ref());
-    let flavor = a
-        .profile
-        .as_ref()
-        .map(|p| p.emit_params().flavor)
-        .unwrap_or(FirmwareFlavor::Marlin);
+    let flavor = a.profile.as_ref().and_then(|p| p.stated_flavor());
     let mut recs: Vec<_> = analysis.recommendations.iter().collect();
     recs.sort_by_key(|r| r.priority);
     let mut results: Vec<(String, dry_core::ExecutionResult)> = Vec::new();
@@ -4124,6 +4122,7 @@ fn run_explain_llm(args: ExplainLlmArgs) -> std::process::ExitCode {
                 "risks": analysis.risks,
             },
             "recommendations": analysis.recommendations,
+            "advisories": advisories.iter().map(|(title, reason)| serde_json::json!({ "title": title, "reason": reason })).collect::<Vec<_>>(),
             "results": results.iter().map(|(title, r)| serde_json::json!({ "title": title, "result": r })).collect::<Vec<_>>(),
             "usage": {
                 "input_tokens": analysis.usage.input_tokens,
@@ -4297,7 +4296,7 @@ fn run_upload(args: UploadArgs, license: &LicenseResolution) -> std::process::Ex
             otp_frame: Default::default(),
         };
         if mode == OptimizeMode::Max {
-            check_travel_lift(&args.file, &imported, emit_params.flavor);
+            check_travel_lift(&args.file, &imported, profile.as_ref());
         }
         let kinematics = profile.as_ref().and_then(|p| p.machine.kinematics.as_ref());
         let mut span_toolpaths = Vec::new();

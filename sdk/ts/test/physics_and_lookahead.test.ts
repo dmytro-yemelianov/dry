@@ -97,12 +97,12 @@ describe('Industrial dialects from TypeScript', () => {
 
   it('reaches every enabled Phase 8 dialect', () => {
     const cases: [Parameters<Design['gcode']>[0], string][] = [];
-    for (const [flavor, marker, fiveAxis] of [
-      ['siemens', 'TRAORI', true],
-      ['heidenhain', 'BEGIN PGM', false],
-      ['haas', 'G187', false],
+    for (const [flavor, marker] of [
+      ['siemens', 'T3 D1 M6'],
+      ['heidenhain', 'BEGIN PGM'],
+      ['haas', 'G187'],
     ] as const) {
-      const lines = square().gcode({ flavor, fiveAxis, cncFrame: frame });
+      const lines = square().gcode({ flavor, cncFrame: frame });
       assert.ok(
         lines.some((l) => l.includes(marker)),
         `${flavor}: no ${marker} in ${lines.slice(0, 8).join(' | ')}`
@@ -118,10 +118,9 @@ describe('Industrial dialects from TypeScript', () => {
   });
 
   it('emits no machine preamble without a cncFrame', () => {
-    const bare = square().gcode({ flavor: 'siemens', fiveAxis: true });
-    assert.ok(!bare.some((l) => l.includes('TRAORI')));
-    const framed = square().gcode({ flavor: 'siemens', fiveAxis: true, cncFrame: frame });
-    assert.ok(framed.some((l) => l.includes('TRAORI')));
+    const bare = square().gcode({ flavor: 'siemens' });
+    assert.ok(!bare.some((l) => l.includes('S8000 M3')));
+    const framed = square().gcode({ flavor: 'siemens', cncFrame: frame });
     assert.ok(framed.some((l) => l.includes('S8000 M3')));
   });
 

@@ -122,7 +122,7 @@ try {
 // are 3-axis, so no fixture in gcodeDir or simDir carries an `orient` op and this binding's
 // orientation channel had no cross-language coverage at all. conformance/vectors/five_axis_drape is
 // the oriented design — hand-authored, NOT oracle-backed (see its vector.json) — and the native
-// engine's own output for it is committed beside it, so driving the same L1 ops through wasm and
+// engine's own IR for it is committed beside it, so driving the same L1 ops through wasm and
 // diffing is a genuine native/wasm drift gate on the orientation path.
 const drapeDir = path.join(__dirname, '..', 'conformance', 'vectors', 'five_axis_drape');
 const drapeVector = JSON.parse(fs.readFileSync(path.join(drapeDir, 'vector.json'), 'utf8'));
@@ -139,35 +139,34 @@ if (!['ab', 'ac', 'bc'].includes(drapeRotary) || drapeEmit.flavor !== 'Marlin' |
   console.error('[five_axis_drape] unexpected emit_params, refusing to guess:', drapeEmit);
   process.exit(1);
 }
-const drapeExpected = fs
-  .readFileSync(path.join(drapeDir, 'expected.gcode'), 'utf8')
-  .replace(/\n$/, '')
-  .split('\n');
-const drapeGot = dry.resolve_gcode(
-  drapeOps, drapeParams, drapeEmit.relative_e, drapeEmit.travel_g1_e0, true, drapeRotary,
+const drapeEmitted = (fiveAxis) => dry.resolve_gcode(
+  drapeOps, drapeParams, drapeEmit.relative_e, drapeEmit.travel_g1_e0, fiveAxis, drapeRotary,
 );
-if (JSON.stringify(drapeGot) !== JSON.stringify(drapeExpected)) {
-  console.error('[five_axis_drape] 5-AXIS GCODE MISMATCH');
+// G-code with rotary words is wrong and refused (#386); the engine's own tests hold it to
+// expected.gcode. The orientations are compared in the IR instead.
+let drapeRefusal = '';
+try {
+  drapeEmitted(true);
+} catch (e) {
+  drapeRefusal = String(e);
+}
+if (!drapeRefusal.includes('5-axis A/B output is disabled')) {
+  console.error('[five_axis_drape] 5-axis g-code must be refused, got', drapeRefusal || 'a program');
+  process.exit(1);
+}
+const orientations = (ir) => ir.segments.map((s) => s.orientation ?? null);
+const drapeIr = orientations(JSON.parse(dry.resolve_ir(drapeOps, drapeParams)));
+const drapeExpected = orientations(JSON.parse(fs.readFileSync(path.join(drapeDir, 'input.json'), 'utf8')));
+if (JSON.stringify(drapeIr) !== JSON.stringify(drapeExpected) || drapeIr.filter(Boolean).length < 4) {
+  console.error('[five_axis_drape] ORIENTATION MISMATCH');
   console.error('  expected:', JSON.stringify(drapeExpected));
-  console.error('  got:     ', JSON.stringify(drapeGot));
+  console.error('  got:     ', JSON.stringify(drapeIr));
   process.exit(1);
 }
-// A byte match against a file that happened to contain no rotary words would prove nothing, so
-// require the orientation to have actually reached the output. The letters come from the vector's
-// own selector rather than being hardcoded to A/B: an `ac`/`bc` regeneration writes a C word, and a
-// pattern that could not see it would silently stop checking anything.
-const rotaryLetters = drapeRotary.toUpperCase();
-const rotaryWord = new RegExp(`^[${rotaryLetters}]-?[\\d.]+$`);
-const rotaryWords = drapeGot.flatMap((line) => line.split(' ').filter((w) => rotaryWord.test(w)));
-if (rotaryWords.length < 4) {
-  console.error(`[five_axis_drape] expected rotary ${rotaryLetters[0]}/${rotaryLetters[1]} words in the 5-axis emit, got`, drapeGot);
-  process.exit(1);
-}
-// ...and the same design emitted 3-axis must drop them entirely (orientation is not representable
+const rotaryWord = new RegExp(`^[${drapeRotary.toUpperCase()}]-?[\\d.]+$`);
+// ...and the same design emitted 3-axis must drop them (orientation is not representable
 // on three axes, and the documented behaviour is to drop it, not to approximate it).
-const drapePlanar = dry.resolve_gcode(
-  drapeOps, drapeParams, drapeEmit.relative_e, drapeEmit.travel_g1_e0, false, drapeRotary,
-);
+const drapePlanar = drapeEmitted(false);
 if (drapePlanar.some((line) => line.split(' ').some((w) => rotaryWord.test(w)))) {
   console.error('[five_axis_drape] 3-axis emit must carry no rotary words, got', drapePlanar);
   process.exit(1);
@@ -196,5 +195,5 @@ for (const [key, want] of Object.entries(drapeExpectedMetrics)) {
 console.log(
   `wasm engine reproduced the oracle for ${checked} designs (incl spiral_vase), plus ` +
   `${tpmsSurfaces.length} TPMS surfaces and the five_axis_drape oriented design ` +
-  `(${rotaryWords.length} rotary words, ${drapeRotary} kinematics)`,
+  `(orientations in the IR; 5-axis g-code refused)`,
 );

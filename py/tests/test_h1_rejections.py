@@ -47,20 +47,18 @@ def test_zero_magnitude_orientation_is_refused_at_ingress():
 
 
 def test_non_unit_orientation_is_normalised():
-    # Regression test for audit finding C2. `ab` recovers tilt with `atan2` and is scale-invariant,
-    # while `ac`/`bc` use `acos(k)` and assume ||v|| == 1 — so the same orientation used to produce
-    # different angles under different models, and [0,0,0.5] put the *linear* axes at the wrong
-    # point entirely (`Z-8.660254 B60`).
+    # Regression test for audit finding C2: `ac`/`bc` assume ||v|| == 1, so the same orientation used to
+    # give different programs, and [0,0,0.5] put the *linear* axes at the wrong point (`Z-8.660254 B60`).
     #
-    # H1.1 fixed it by normalising rather than refusing, which is the stronger choice: a non-unit
-    # direction vector is unambiguous, so there is nothing to refuse. What must hold is that
-    # scaling the vector changes nothing about the emitted program. `ac` and `bc` output is refused
-    # (#386), so the engine tests cover them.
-    scaled = oriented_design(0, 0, 0.5).gcode(five_axis=True, rotary_axes="ab")
-    unit = oriented_design(0, 0, 1).gcode(five_axis=True, rotary_axes="ab")
+    # H1.1 fixed it by normalising rather than refusing: a non-unit direction vector is unambiguous.
+    # G-code with rotary words is refused (#386), where the engine tests cover this, so KRL shows here
+    # that scaling the vector changes nothing about the emitted program.
+    scaled = oriented_design(0.3, 0, 0.4).gcode(five_axis=True, flavor="krl")
+    unit = oriented_design(0.6, 0, 0.8).gcode(five_axis=True, flavor="krl")
 
-    assert scaled == unit, "ab is sensitive to orientation magnitude"
+    assert scaled == unit, "the program is sensitive to orientation magnitude"
     assert len(scaled) > 0
+    assert unit != oriented_design(0, 0, 1).gcode(five_axis=True, flavor="krl")
 
 
 def test_verify_still_reports_the_non_unit_orientation_that_emit_tolerates():
