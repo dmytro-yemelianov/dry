@@ -517,7 +517,7 @@ jobs:
       - name: the machine model is well formed and complete
         run: |
           python conformance/machine-model/check.py
-          python -m unittest discover -s tools/tests -p 'test_machine_model.py'
+          python -m unittest discover -s tools/tests -p 'test_machine_model*.py'
 
   formal-assurance:
     name: formal assurance (claims + Lean proofs)
