@@ -21,7 +21,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -30,11 +30,27 @@ from cases import PROBE, STARTS, cases  # noqa: E402
 from interpreter import TABLE, Printer, known, load  # noqa: E402
 from klipper_motion_diff import BAMBU_ONLY, CORPUS  # noqa: E402
 
-FILES = 4  # that the programs are spread over, so that Klipper reads them side by side
+FILES = 8  # that the programs are spread over, none bigger than those of the corpus; Klipper reads them side by side
 TOLERANCE = 1e-6
 PLANES = ("xy", "xz", "yz")
-# What the interpreter does not know in `bare` either: what printer.cfg says, and what the table does not model.
-ALLOWED = ("homing", "the length is configured in the firmware", "not modelled")
+PLACE = {"x", "y", "z", "ox", "oy", "oz"}
+# What the interpreter may not know in `bare` either: the reason, the command that must stand before it, and the fields.
+# After G28 X the reason is good for X only.
+ALLOWED = {
+    "homing": ("G28", PLACE),
+    "the length is configured in the firmware": ("G10 G11", {"retracted"}),
+    "an offset of E is not modelled": ("SET_GCODE_OFFSET", {"e", "retracted"}),
+    "the head moves by the offset, which is not modelled": ("SET_GCODE_OFFSET", PLACE),
+}
+# How often each field is known at least, of all lines. Less means that the table forgets more than it did: if that is
+# right, change the number with the reason.
+KNOWN = {
+    "bare": dict.fromkeys(("y", "z", "ox", "oy", "oz", "hx", "hy", "hz", "units", "distance", "e_mode", "e", "feedrate", "f_mode",
+                           "plane", "bed", "fan", "flow", "speed", "tool", "nozzle 0", "nozzle 1"), 98) | {"x": 97, "retracted": 97},
+    "normal": {"x": 29, "y": 29, "z": 29, "ox": 51, "oy": 51, "oz": 51, "hx": 51, "hy": 51, "hz": 51, "units": 97, "distance": 49,
+               "e_mode": 40, "e": 51, "feedrate": 67, "f_mode": 69, "plane": 51, "bed": 5, "fan": 8, "flow": 51, "speed": 51,
+               "tool": 51, "retracted": 51, "nozzle 0": 6, "nozzle 1": 1},
+}
 MACRO = "macro: "
 # What is wrong: a text in effects.toml and what stands there instead.
 CONTROLS = {
@@ -102,10 +118,27 @@ def read(trace):
         yield line, changed, moves, error
 
 
-def compare(lines, printer, seen, count):
-    """The first difference between Klipper and the interpreter in one program, or None."""
+def explained(field, reason, above, printer):
+    """Whether a line of the program so far gives the reason why `bare` does not know a field."""
+    names, fields = ALLOWED.get(reason, ("", ()))
+    if field not in fields:
+        return False
+    found = [c.words for line in above for c in printer.commands(line) if c.name in names.split()]
+    if reason == "homing":  # G28 without an axis homes them all
+        found = [words for words in found if field[-1].upper() in words or not words.keys() & set("XYZ")]
+    return bool(found)
+
+
+def compare(lines, printer, seen, count, program=None):
+    """The first difference between Klipper and the interpreter in one program, or None. With `program`, the lines
+    of the file, Klipper must have read them all, up to one that ends the print."""
+    read_lines = [text for text, *_ in lines[1:]]
+    if program is not None and read_lines != program[:len(read_lines)]:
+        return "Klipper read other lines than the file has"
+    if program is not None and len(read_lines) < len(program) and not lines[-1][3]:
+        return f"Klipper read {len(read_lines)} lines of {len(program)}"
     raw, withdrawn = dict(lines[0][1]), 0.0
-    for text, changed, moves, error in lines[1:]:
+    for n, (text, changed, moves, error) in enumerate(lines[1:], 1):
         raw |= changed
         result = printer.line(text)
         count["lines"] += 1
@@ -121,7 +154,7 @@ def compare(lines, printer, seen, count):
                 seen[field] += 1
                 if not close(value, klipper[field]):
                     return f"{text!r}: {field} is {klipper[field]} in Klipper, {value} in the interpreter"
-            elif printer.bare and not value.reason.endswith(ALLOWED):
+            elif printer.bare and not explained(field, value.reason, read_lines[:n], printer):
                 return f"{text!r}: {field} is {klipper[field]} in Klipper, {value} in the interpreter"
         if bool(move) != bool(result.moves):
             # A move from an unknown place may be none, and where the table forgets the place it may have moved.
@@ -140,6 +173,12 @@ def compare(lines, printer, seen, count):
     return None
 
 
+def too_little(reading, seen, lines):
+    """The fields that are known after fewer lines than KNOWN says."""
+    return [f"{field} is known after {seen[field] / lines:.1%} of the lines, and {least} % is the least"
+            for field, least in KNOWN[reading].items() if seen[field] * 100 < least * lines]
+
+
 def programs(trace):
     """The lines of a trace, one list for each program; the first of each is DRY_RESET, with the whole state."""
     program = []
@@ -152,19 +191,16 @@ def programs(trace):
 
 
 def write_programs(folder):
-    """The files Klipper reads, and the names of the programs in each."""
+    """The files Klipper reads, and in each of them the programs: name and lines."""
     made = [*cases(harness=True), *((MACRO + start, [*lines, "DRY_MACRO", *PROBE]) for start, lines in STARTS.items())]
-    names = {}
-    for n in range(FILES):
-        part = made[n::FILES]
-        names[f"cases{n}"] = [name for name, _ in part]
-        text = "\nDRY_RESET\n".join("\n".join(lines) for _, lines in part)
-        (folder / f"cases{n}.gcode").write_text("DRY_RESET\n" + text + "\n", encoding="utf-8")
+    files = {f"cases{n}": made[n::FILES] for n in range(FILES)}
     for path in sorted(CORPUS.glob("*.gcode")):
-        names[path.stem] = [path.stem]
         text = BAMBU_ONLY.sub("BAMBU_M221_S", path.read_text(encoding="utf-8")).rstrip("\n")
-        (folder / path.name).write_text("DRY_RESET\n" + text + "\n", encoding="utf-8")
-    return names
+        files[path.stem] = [(path.stem, text.split("\n"))]
+    for name, part in files.items():
+        text = "\nDRY_RESET\n".join("\n".join(lines) for _, lines in part)
+        (folder / f"{name}.gcode").write_text("DRY_RESET\n" + text + "\n", encoding="utf-8")
+    return {name: [(title, [line.strip() for line in lines]) for title, lines in part] for name, part in files.items()}
 
 
 def run_klipper(folder, files, local):
@@ -176,23 +212,39 @@ def run_klipper(folder, files, local):
         return max(pool.map(lambda f: subprocess.run([*runner, str(f), f"{f}.trace"]).returncode, files))
 
 
-def differences(read_programs, bare, seen, count, table=None):
+def differences(found, bare, seen, count, table=None):
     """(title, the first difference or None) of every program; what a macro did is no matter for `bare`."""
-    for title, lines in read_programs:
+    for title, program, lines in found:
         if not (bare and title.startswith(MACRO)):
-            yield title, compare(lines, Printer("klipper", bare, table), seen, count)
+            yield title, compare(lines, Printer("klipper", bare, table), seen, count, program)
 
 
-def noticed(what, read_programs, folder):
-    old, new = CONTROLS[what]
-    text = TABLE.read_text(encoding="utf-8")
-    if text.count(old) != 1:
-        raise ValueError(f"effects.toml has {text.count(old)} times what the control `{what}` changes")
-    table = folder / "wrong.toml"
-    table.write_text(text.replace(old, new), encoding="utf-8")
-    load.cache_clear()
-    return any(wrong for bare in (True, False)
-               for _, wrong in differences(read_programs, bare, Counter(), Counter(), table))
+def wrong_tables(folder):
+    """A table for each of CONTROLS."""
+    text, tables = TABLE.read_text(encoding="utf-8"), {}
+    for n, (what, (old, new)) in enumerate(CONTROLS.items()):
+        if text.count(old) != 1:
+            raise ValueError(f"effects.toml has {text.count(old)} times what the control `{what}` changes")
+        tables[what] = folder / f"wrong{n}.toml"
+        tables[what].write_text(text.replace(old, new), encoding="utf-8")
+    return tables
+
+
+def judge(trace, wanted, tables):
+    """One file: for each reading what differs and what was counted, and the wrong tables that were noticed."""
+    with open(trace, encoding="utf-8") as lines:
+        found = list(programs(lines))
+    if len(found) != len(wanted):
+        return f"{trace.name}: Klipper read {len(found)} programs of {len(wanted)}", {}, set()
+    found = [(title, program, lines) for (title, program), lines in zip(wanted, found)]
+    readings = {}
+    for bare in (True, False):
+        seen, count = Counter(), Counter()
+        results = list(differences(found, bare, seen, count))
+        readings[bare] = [f"{title}: {wrong}" for title, wrong in results if wrong], len(results), seen, count
+    noticed = {what for what, table in tables.items() if any(
+        wrong for bare in (True, False) for _, wrong in differences(found, bare, Counter(), Counter(), table))}
+    return None, readings, noticed
 
 
 def main(argv):
@@ -206,27 +258,28 @@ def main(argv):
         failed = run_klipper(folder, sorted(folder.glob("*.gcode")), local)
         if failed:
             return failed
-        read_programs = []
-        for file, titles in names.items():
-            with open(folder / f"{file}.gcode.trace", encoding="utf-8") as trace:
-                found = list(programs(trace))
-            if len(found) != len(titles):
-                print(f"{file}: Klipper read {len(found)} programs of {len(titles)}", file=sys.stderr)
-                return 2
-            read_programs += zip(titles, found)
-        bad = 0
-        for bare in (True, False):
-            reading, seen, count, done = "bare" if bare else "normal", Counter(), Counter(), 0
-            for title, wrong in differences(read_programs, bare, seen, count):
-                done += 1
-                bad += wrong is not None
-                if wrong and bad <= 20:
-                    print(f"DIFFERENT, {reading}: {title}: {wrong}")
-            parts = sorted(n / count["lines"] for n in seen.values())
-            print(f"{reading}: {done} programs, {count['lines']} lines, {count['moves']} moves; "
-                  f"a field is known after {parts[0]:.0%} to {parts[-1]:.0%} of the lines")
-        missed = [what for what in CONTROLS if not noticed(what, read_programs, folder)]
-    print("Klipper and the interpreter agree" if not bad else f"{bad} programs differ")
+        with ProcessPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+            traces = [folder / f"{name}.gcode.trace" for name in names]
+            # Every file has programs of all kinds, so one is enough to notice a wrong table.
+            judged = list(pool.map(judge, traces, names.values(), [wrong_tables(folder)] + [{}] * len(names)))
+    faults = [fault for fault, *_ in judged if fault]
+    if faults:
+        print("\n".join(faults), file=sys.stderr)
+        return 2
+    bad = 0
+    for bare in (True, False):
+        reading = "bare" if bare else "normal"
+        parts = [readings[bare] for _, readings, _ in judged]
+        seen, count = sum((p[2] for p in parts), Counter()), sum((p[3] for p in parts), Counter())
+        wrong = [text for p in parts for text in p[0]]
+        wrong = wrong or too_little(reading, seen, count["lines"])
+        bad += len(wrong)
+        for text in wrong[:20]:
+            print(f"DIFFERENT, {reading}: {text}")
+        print(f"{reading}: {sum(p[1] for p in parts)} programs, {count['lines']} lines, {count['moves']} moves; known after "
+              + ", ".join(f"{field} {seen[field] / count['lines']:.1%}" for field in seen))
+    missed = CONTROLS.keys() - set().union(*(noticed for *_, noticed in judged))
+    print("Klipper and the interpreter agree" if not bad else f"{bad} differences")
     for what in missed:
         print(f"NOT NOTICED: {what}")
     print(f"{len(CONTROLS) - len(missed)} of {len(CONTROLS)} wrong tables were noticed")
