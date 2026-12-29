@@ -1,5 +1,5 @@
 {
- "collected_at": "2026-12-29T18:45Z",
+ "collected_at": "2026-12-29T19:36Z",
  "pull_requests": {
   "397": {
    "opened": "2026-12-28T23:46:16Z",
@@ -561,6 +561,49 @@
      "seconds": 281
     }
    ]
+  },
+  "415": {
+   "opened": "2026-12-29T18:59:24Z",
+   "merged": "2026-12-29T19:12:51Z",
+   "added": 1020,
+   "removed": 155,
+   "first_commit": "2026-12-29T18:21:29Z",
+   "open_defects": 15,
+   "found": [],
+   "fixed": [
+    "F53"
+   ],
+   "full_checks": {
+    "run": 1,
+    "passed": 1
+   },
+   "review_rounds": 2,
+   "runs": [
+    {
+     "workflow": "CI",
+     "commit": "4f7fee8c8628",
+     "conclusion": "success",
+     "seconds": 773
+    },
+    {
+     "workflow": "Codecov",
+     "commit": "4f7fee8c8628",
+     "conclusion": "success",
+     "seconds": 172
+    },
+    {
+     "workflow": "Documentation & The Dry Book",
+     "commit": "4f7fee8c8628",
+     "conclusion": "success",
+     "seconds": 25
+    },
+    {
+     "workflow": "Secret & Credential Scanning",
+     "commit": "4f7fee8c8628",
+     "conclusion": "success",
+     "seconds": 14
+    }
+   ]
   }
  },
  "required_checks": [
@@ -573,17 +616,20 @@
   "docs site (typecheck + unit + smoke)",
   "formal assurance (claims + Lean proofs)",
   "gitleaks (credential & token leak audit)",
+  "klipper (reference firmware reads rewritten slicer files)",
   "krl (external grammar accepts the robot goldens)",
   "license-issuer (typecheck + unit)",
   "linuxcnc (reference interpreter accepts the CNC goldens)",
   "python SDK (maturin build + pytest)",
+  "services/cloud (typecheck + Worker-runtime tests)",
   "spec vectors (independent python validator, no dry-core)",
+  "test weakening (changed tests are named)",
   "verify-runner (build + test)",
   "wasm binding (build + node reproduces the oracle)",
   "workspace coverage (llvm-cov, 85% line floor)"
  ],
  "main_ci": {
-  "commit": "69e6f87853e3",
+  "commit": "a54b6242bdd4",
   "jobs": {
    "TypeScript SDK (build + reproduces the oracle)": "success",
    "archived cloud feasibility spike (workers-rs wasm32 build)": "success",

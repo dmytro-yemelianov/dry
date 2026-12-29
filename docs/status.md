@@ -22,11 +22,11 @@ slicer files from 3 slicers.
 | #408 | The system in `docs/system.md`: parts, state, requirements, and the `Program` IR | done, #410 |
 | #411 | Verifier: says what it cannot check, and judges nothing from a half-known move | done, #412 |
 | #414 | Fewer wasted full checks; defects found, fixed and brought in by each card | done, #415 |
-| #413 | Import: loses no command when a line holds several | next |
+| #413 | Import: loses no command when a line holds several | done, #416 |
 | #391 | Follow-ups from the rewrite review | waits |
 
-**Next, decided by the owner (2026-12-29), split:** #413 (F35), then the position in import (F32 and the position part of
-F57), which waits for the owner's decision on F56, see [ADR 0004](adr/0004-program-ir.md). #391 waits for it.
+**Next, decided by the owner (2026-12-29):** the position in import (F32 and the position part of F57), issue not
+opened yet. It waits for the owner's decision on F56, see [ADR 0004](adr/0004-program-ir.md). #391 waits for it.
 
 **Deferred by the owner (2026-12-29):** CNC. The LinuxCNC comparison stays in CI, nothing new is built.
 

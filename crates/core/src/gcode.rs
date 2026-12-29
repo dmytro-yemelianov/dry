@@ -938,11 +938,15 @@ struct SeveralCommands {
     /// Marlin and Klipper: the first command, with the words of the others as its parameters. Of a letter
     /// given twice, the last counts.
     first: ParsedGcodeLine,
-    /// RepRapFirmware: each `G` and `M` starts a command, with the words up to the next as its parameters.
+    /// RepRapFirmware: each `G` and `M` starts a command, with the words up to the next as its parameters. Of
+    /// a letter given twice, the first counts.
     each: Vec<ParsedGcodeLine>,
-    /// A command that can only be named, not read: `G28 X G1 Xnope`.
-    unreadable: Option<GcodeWord>,
-    /// A `T` that does not begin the line, behind a command that has none (`G90 T1`). A mill obeys it.
+    /// Every command of the line, to name them.
+    commands: Vec<GcodeWord>,
+    /// Those of which a word cannot be read (`M104 S 20`), or that begin inside other text (`G28XM104S20`).
+    unreadable: Vec<GcodeWord>,
+    /// A `T` that does not begin the line, behind a command that is not known to have one (`G90 T1`). A mill
+    /// obeys it.
     stray_tool: Option<GcodeWord>,
 }
 
@@ -954,6 +958,7 @@ impl SeveralCommands {
         }
         let mut parts: Vec<Vec<GcodeWord>> = vec![Vec::new()];
         let mut command: Option<GcodeWord> = None;
+        let mut commands = Vec::new();
         let mut stray_tool = None;
         for word in &line.words {
             let begins_line = parts.len() == 1 && parts[0].iter().all(|word| word.letter == 'N');
@@ -964,24 +969,29 @@ impl SeveralCommands {
                         parts.push(Vec::new());
                     }
                     command = Some(*word);
+                    commands.push(*word);
                 }
-                'T' if begins_line => command = Some(*word),
+                'T' if begins_line => {
+                    command = Some(*word);
+                    commands.push(*word);
+                }
                 'T' if word_value(parts.last().expect("never empty"), 'T').is_some()
-                    || !command.is_some_and(|c| owns_tool_word(&c)) =>
+                    || !command.is_some_and(|c| takes_tool_parameter(&c)) =>
                 {
                     stray_tool = Some(*word);
+                    commands.push(*word);
                     continue;
                 }
                 _ => {}
             }
             parts.last_mut().expect("never empty").push(*word);
         }
-        if parts.len() == 1 && stray_tool.is_none() {
+        if is_one_command(&commands) {
             return None;
         }
 
         let first = first_reading(&parts[0], &parts[1..], stray_tool);
-        parts[1..].iter_mut().for_each(drop_axis_words);
+        parts.iter_mut().for_each(keep_first_of_each_letter);
         let mut running = modes;
         Some(SeveralCommands {
             first: line_of(line.source_line, first, &mut modes.clone()),
@@ -989,19 +999,23 @@ impl SeveralCommands {
                 .into_iter()
                 .map(|part| line_of(line.source_line, part, &mut running))
                 .collect(),
-            unreadable: None,
+            commands,
+            unreadable: Vec::new(),
             stray_tool,
         })
     }
 
-    /// The same for a line of which the parser kept only the command, such as `G28 X M104 S20`. A command
-    /// begins after a space here, because the text may be anything (`M624 A3G1=`).
+    /// The same for a line of which the parser kept only the command, such as `G28 X M104 S20`. A command that
+    /// is run begins after a space here, because the text may be anything (`M624 A3G1=`). RepRapFirmware needs
+    /// no space, so a heater or fan command without one counts as unreadable.
     fn split_text(line: &ParsedGcodeLine, modes: GcodeModalState) -> Option<Self> {
         let code = strip_checksum(split_comment(&line.raw).0);
         let bytes = code.as_bytes();
         let mut quoted = false;
         let mut starts = vec![0];
         let mut command: Option<GcodeWord> = None;
+        let mut commands = Vec::new();
+        let mut unreadable = Vec::new();
         let mut stray_tool = None;
         for (at, byte) in bytes.iter().enumerate() {
             quoted ^= *byte == b'"';
@@ -1009,7 +1023,13 @@ impl SeveralCommands {
                 break;
             }
             let begins = at == 0 || bytes[at - 1].is_ascii_whitespace();
-            if quoted || !begins || !byte.is_ascii_alphabetic() {
+            if quoted || !byte.is_ascii_alphabetic() {
+                continue;
+            }
+            if !begins {
+                let inside = leading_command(&code[at..]).filter(sets_heater_or_fan);
+                commands.extend(inside);
+                unreadable.extend(inside);
                 continue;
             }
             let word = leading_command(&code[at..]).filter(|_| !matches!(byte, b'N' | b'n'));
@@ -1019,30 +1039,33 @@ impl SeveralCommands {
                         starts.push(at);
                     }
                     command = Some(word);
+                    commands.push(word);
                 }
-                Some(word) if !command.is_some_and(|c| owns_tool_word(&c)) => {
+                Some(word) if !command.is_some_and(|c| takes_tool_parameter(&c)) => {
                     stray_tool = Some(word);
+                    commands.push(word);
                 }
                 _ => {}
             }
         }
-        if starts.len() == 1 && stray_tool.is_none() {
+        if is_one_command(&commands) {
             return None;
         }
         starts.push(code.len());
         let mut running = modes;
         let mut each = Vec::new();
-        let mut unreadable = None;
         for ends in starts.windows(2) {
             let part = &code[ends[0]..ends[1]];
-            match parse_line(line.source_line, part, &mut running) {
-                Ok(mut part) => {
-                    if !each.is_empty() {
-                        drop_axis_words(&mut part.words);
-                    }
-                    each.push(line_of(line.source_line, part.words, &mut running));
-                }
-                Err(_) => unreadable = unreadable.or_else(|| leading_command(part)),
+            let parsed = parse_line(line.source_line, part, &mut running);
+            if !parsed
+                .as_ref()
+                .is_ok_and(|part| !rewrite::is_degraded(part))
+            {
+                unreadable.extend(leading_command(part));
+            }
+            if let Ok(mut part) = parsed {
+                keep_first_of_each_letter(&mut part.words);
+                each.push(line_of(line.source_line, part.words, &mut running));
             }
         }
         let parts: Vec<_> = each.iter().map(|part| part.words.clone()).collect();
@@ -1051,6 +1074,7 @@ impl SeveralCommands {
         Some(SeveralCommands {
             first,
             each,
+            commands,
             unreadable,
             stray_tool,
         })
@@ -1079,18 +1103,29 @@ fn first_reading(
     first
 }
 
-/// The `E37` of `M1006 A0 L100 M5 E37` moves nothing.
-fn drop_axis_words(part: &mut Vec<GcodeWord>) {
-    if part[0].letter == 'M' {
-        part.retain(|word| !matches!(word.letter, 'X'..='Z' | 'E' | 'I'..='K' | 'A'..='C'));
-    }
+fn keep_first_of_each_letter(part: &mut Vec<GcodeWord>) {
+    let mut seen = Vec::new();
+    part.retain(|word| {
+        let first = !seen.contains(&word.letter);
+        seen.push(word.letter);
+        first
+    });
 }
 
-/// Whether a `T` behind `command` may belong to it: a parameter, the tool that a mill changes to, or
-/// something else about a command that import does not model (`M108 T1` selects on a Flashforge). What such
-/// a line does is settled as if it stood alone.
-fn owns_tool_word(command: &GcodeWord) -> bool {
-    takes_tool_parameter(command) || matches!(command_dialect(*command), LineDialect::Unmodeled(_))
+/// Whether `command` sets a value that import can take as not set.
+fn sets_heater_or_fan(command: &GcodeWord) -> bool {
+    command.letter == 'M' && matches!(rounded_code(command.value), Some(104 | 106 | 107 | 109))
+}
+
+/// Whether the line has one command, its own `T` included. What a `T` behind a command that import does not
+/// model does is settled elsewhere (`M108 T1` selects on a Flashforge).
+fn is_one_command(commands: &[GcodeWord]) -> bool {
+    match commands {
+        [command, tool] if tool.letter == 'T' => {
+            matches!(command_dialect(*command), LineDialect::Unmodeled(_))
+        }
+        _ => commands.len() < 2,
+    }
 }
 
 /// Whether the first command of a line uses words that another command on the line brought.

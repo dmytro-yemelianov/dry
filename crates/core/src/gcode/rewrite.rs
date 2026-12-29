@@ -446,6 +446,14 @@ fn cnc_evidence(lines: &[ParsedGcodeLine]) -> Option<(usize, String)> {
 /// `M83`, `M104` and `M109` are other things on a Haas (a tool clamp, an air jet, a probe arm, operator
 /// input), so in a program that starts a spindle only `E` counts.
 fn printer_evidence(lines: &[ParsedGcodeLine]) -> bool {
+    uses_an_extruder_or_heater(lines, |_| true)
+}
+
+/// The same, where only the `E` of lines for which `counts` holds is an extruder's.
+fn uses_an_extruder_or_heater(
+    lines: &[ParsedGcodeLine],
+    counts: fn(&ParsedGcodeLine) -> bool,
+) -> bool {
     let mut threading = false;
     let extrudes = lines.iter().any(|line| {
         for word in line.words.iter().filter(|word| word.letter == 'G') {
@@ -457,7 +465,7 @@ fn printer_evidence(lines: &[ParsedGcodeLine]) -> bool {
                 _ => {}
             }
         }
-        !threading && word(line, 'E').is_some()
+        !threading && word(line, 'E').is_some() && counts(line)
     });
     let spindle = lines
         .iter()
@@ -474,6 +482,7 @@ const PRINTER_M_CODES: [i32; 6] = [820, 830, 1040, 1090, 1400, 1900];
 pub(super) struct SourceContext {
     cnc: Option<(usize, String)>,
     prints: bool,
+    a_printers: bool,
     flow: ControlFlow,
     states: Vec<SourceState>,
     lines: Vec<LineTraits>,
@@ -730,25 +739,14 @@ fn beside_tool_change(line: &ParsedGcodeLine) -> Option<super::GcodeWord> {
     })
 }
 
-/// Whether import, with one record a line, may drop a command of `line` that mills do not have, or a `T`,
-/// without a report.
-fn loses_a_command(line: &ParsedGcodeLine) -> bool {
-    dropped_word(line).is_none()
-        && line
-            .words
-            .iter()
-            .any(|word| match (word.letter, tenths(word.value)) {
-                // `M96`-`M99` jump and call.
-                ('M', code) => code >= 800 && !(960..=990).contains(&code),
-                (letter, _) => letter == 'T',
-            })
-}
-
 impl SourceContext {
     pub(super) fn new(modes: GcodeModalState, lines: &[ParsedGcodeLine]) -> Self {
         let flow = ControlFlow::scan(lines);
+        let cnc = cnc_evidence(lines);
+        let extrudes = |line: &ParsedGcodeLine| matches!(line.record, GcodeRecord::Motion(_));
         SourceContext {
-            cnc: cnc_evidence(lines),
+            a_printers: cnc.is_none() && uses_an_extruder_or_heater(lines, extrudes),
+            cnc,
             prints: printer_evidence(lines),
             flow,
             states: vec![SourceState {
@@ -797,11 +795,11 @@ impl SourceContext {
         self.states[self.states.len() - 1].modes
     }
 
-    /// Whether printer firmware reads the program, so that several commands on `line` are a question. A
-    /// mill obeys them all. A program that neither prints nor shows a mill's commands may be either, so
-    /// there only a line of which import may lose a printer's command is one.
-    pub(super) fn is_read_by_a_printer(&self, line: &ParsedGcodeLine) -> bool {
-        self.prints || (self.cnc.is_none() && loses_a_command(line))
+    /// Whether the program is a printer's beyond doubt, so that several commands on a line are a question. A
+    /// mill obeys them all, and its programs may have an `E` too (`G187 P2 E0.025` on a Haas), so here only
+    /// the `E` of a move speaks for a printer.
+    pub(super) fn is_a_printers(&self) -> bool {
+        self.a_printers
     }
 
     /// Record one line, with the importer's running values after it. `agreed` is given for a line with
@@ -940,13 +938,11 @@ impl SourceContext {
             traits.resets_feed = true;
         }
         if let Some(agreed) = agreed {
-            // Such a line can take knowledge away, but adds none: Marlin does not run the `G90` of
-            // `G21 G90`. It cannot jump either, so in a program that does, every command runs.
-            let stated = |mode: bool| mode || self.flow.jumps;
-            assumed.units &= agreed.units && stated(before.assumed.units);
-            assumed.distance &= agreed.distance && stated(before.assumed.distance);
-            assumed.extrusion &= agreed.extrusion && stated(before.assumed.extrusion);
-            assumed.motion &= agreed.motion && stated(before.assumed.motion);
+            // Such a line can take knowledge away, but adds none.
+            assumed.units &= agreed.units;
+            assumed.distance &= agreed.distance;
+            assumed.extrusion &= agreed.extrusion;
+            assumed.motion &= agreed.motion;
             known.pos = known.pos.map(|known| known && agreed.pos);
             known.e &= agreed.e;
             known.feed &= agreed.feed && before.known.feed;

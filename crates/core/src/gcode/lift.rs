@@ -1,8 +1,9 @@
 use super::rewrite::{dropped_word, standalone_feedrate, Agreed, SourceContext};
 use super::{
-    hotend_index, parse_gcode_lines_with_state, DistanceMode, ExtrusionMode, GcodeModalState,
-    GcodeParseError, GcodeParser, GcodeRecord, MotionMode, ParsedGcodeLine, ProcessCommand,
-    SeveralCommands, StateCommand, UnitMode, FIRST_PSEUDO_TOOL,
+    hotend_index, parse_gcode_lines_with_state, rounded_code, sets_heater_or_fan, DistanceMode,
+    ExtrusionMode, GcodeModalState, GcodeParseError, GcodeParser, GcodeRecord, GcodeWord,
+    MotionMode, ParsedGcodeLine, ProcessCommand, SeveralCommands, StateCommand, UnitMode,
+    FIRST_PSEUDO_TOOL,
 };
 use crate::emit::Kinematics;
 use crate::ir::{Meta, Segment, SegmentKind, Toolpath};
@@ -289,13 +290,14 @@ impl LiftState {
     }
 
     /// Unset what `other`, the same line as another machine reads it, has differently. Flow, `E`, feedrate
-    /// and position have no unset state that the parts after import can handle, so they stay as they are
-    /// here, and the line is reported.
+    /// and position have no unset state that the parts after import can handle. The larger flow counts,
+    /// because the limits are upper ones, the others stay as they are here, and the line is reported.
     fn keep_agreed(&mut self, other: &LiftState) {
         let active = self
             .temperature()
             .filter(|_| self.temperature() == other.temperature());
         self.names_hotends |= other.names_hotends;
+        self.flow = self.flow.max(other.flow);
         let unset = |value: &mut Option<f64>, other| *value = value.filter(|_| *value == other);
         unset(&mut self.shared_temperature, other.shared_temperature);
         unset(&mut self.fan, other.fan);
@@ -309,6 +311,19 @@ impl LiftState {
                 self.tool_temperatures.insert(None, active);
             }
         }
+    }
+}
+
+/// Unset what `command` may have set to a value that cannot be read.
+fn forget(command: &GcodeWord, state: &mut LiftState) {
+    if !sets_heater_or_fan(command) {
+        return;
+    }
+    if matches!(rounded_code(command.value), Some(106 | 107)) {
+        state.fan = None;
+    } else {
+        state.shared_temperature = None;
+        state.tool_temperatures.clear();
     }
 }
 
@@ -399,8 +414,8 @@ where
     for line in lines {
         source_lines.push(line.raw.clone());
         source_line_segments.push(None);
-        let several = SeveralCommands::split(&line, context.modes())
-            .filter(|_| context.is_read_by_a_printer(&line));
+        let several =
+            SeveralCommands::split(&line, context.modes()).filter(|_| context.is_a_printers());
         let (lifted, left_out, agreed) = match several {
             Some(several) => {
                 let (lifted, left_out, agreed) =
@@ -503,18 +518,13 @@ fn run_command(
     Ok((lifted, left_out))
 }
 
-/// Whether the machine stands still, as after a `G1` without words.
-fn is_idle(segment: &Segment) -> bool {
-    segment.kind == SegmentKind::Line
-        && segment.start == segment.end
-        && segment.filament == Length::ZERO
-}
-
 /// Apply a line with several commands to `state`, once for each way that machines read it.
 ///
-/// The moves, flow, `E`, feedrate, position and modes are those of a machine that runs every command, or if
-/// it makes no move, those of the others. The temperature, tool and fan stay set only if all machines
-/// agree. The line is reported if they do not, or if a command on it is left out.
+/// If the line begins with a move, the move is the one with all the words of the line, as most machines make
+/// it; otherwise every command runs. `E`, feedrate and position follow the move (or a leading `G92`), the
+/// modes every command.
+/// The temperature, tool and fan stay set only if all machines agree. The line is reported if they do not, or
+/// if a command on it is left out.
 fn run_several(
     line: &ParsedGcodeLine,
     several: &SeveralCommands,
@@ -522,69 +532,100 @@ fn run_several(
     shape: &Shape,
     state: &mut LiftState,
 ) -> Result<(Vec<Segment>, Option<UnmodeledGcode>, Agreed), GcodeImportError> {
-    let mut one = state.clone();
+    let before = state.clone();
+    let mut one = before.clone();
     let foreign_arc = context.is_foreign_arc_of(&several.first, line);
-    // Words of another command can make a move that no machine would run (`G2 ... M205 X8`).
     let first = run_command(&several.first, foreign_arc, shape, &mut one);
-    let first = first.map_or(None, |(segment, _)| segment);
 
     let mut segments = Vec::new();
     let mut left_out = None;
+    let mut each_fails = false;
     for command in &several.each {
         let foreign_arc = context.is_foreign_arc_of(command, line);
-        let (segment, unmodeled) = run_command(command, foreign_arc, shape, state)?;
-        segments.extend(segment);
-        left_out = left_out.or(unmodeled);
+        match run_command(command, foreign_arc, shape, state) {
+            Ok((segment, unmodeled)) => {
+                segments.extend(segment);
+                left_out = left_out.or(unmodeled);
+            }
+            // The words of an arc may stand behind the next command (`G2 M106 S51 X20 I5`).
+            Err(_) => each_fails = true,
+        }
     }
 
-    // The parser has the modes that every command sets, but not those behind a word it cannot read.
-    let modes = line.state_after;
-    let agree = |same: fn(&GcodeModalState, &GcodeModalState) -> bool| {
-        let last = several.each.last().unwrap_or(&several.first);
-        same(&several.first.state_after, &modes) && same(&last.state_after, &modes)
-    };
+    let (modes, every) = (several.first.state_after, line.state_after);
     let agreed = Agreed {
-        units: agree(|a, b| a.units == b.units),
-        distance: agree(|a, b| a.distance_mode == b.distance_mode),
-        extrusion: agree(|a, b| a.extrusion_mode == b.extrusion_mode),
-        motion: agree(|a, b| a.motion == b.motion),
+        units: modes.units == every.units,
+        distance: modes.distance_mode == every.distance_mode,
+        extrusion: modes.extrusion_mode == every.extrusion_mode,
+        motion: modes.motion == every.motion,
         pos: one.pos == state.pos,
         e: one.e == state.e,
         feed: one.feedrate == state.feedrate,
         flow: one.flow == state.flow,
     };
-    let moved = segments.iter().eq(&first);
-    if segments.iter().all(is_idle) {
-        // `G1 M106 S255 X20 E1` moves only where `X20` is not a parameter of `M106`.
-        if let Some(segment) = first {
-            segments = vec![segment];
+    let modes_agree = agreed.units && agreed.distance && agreed.extrusion;
+    let mut same = several.unreadable.is_empty() && modes_agree && one == *state;
+    match (first, &several.first.record) {
+        (Ok((segment, _)), GcodeRecord::Motion(motion)) if motion.mode != MotionMode::Dwell => {
+            same &= segments.iter().eq(&segment);
+            segments = keep_agreed_process(segment, &segments)
+                .into_iter()
+                .collect();
             (state.pos, state.e, state.feedrate) = (one.pos, one.e, one.feedrate);
         }
+        _ if each_fails => {
+            // The words of the whole line may still be a move (`G90 G2 X20 M106 S51 I5`).
+            same = false;
+            let mut whole = before;
+            let foreign_arc = context.is_foreign_arc(line);
+            let (segment, _) = run_command(line, foreign_arc, shape, &mut whole)?;
+            segments = segment.into_iter().collect();
+            (state.pos, state.e, state.feedrate) = (whole.pos, whole.e, whole.feedrate);
+        }
+        (Ok(_), GcodeRecord::State(StateCommand::SetPosition)) if segments.is_empty() => {
+            (state.pos, state.e) = (one.pos, one.e);
+        }
+        (Ok((segment, _)), _) => same &= segments.iter().eq(&segment),
+        // No machine runs the arc that the words of another command make (`G2 ... M205 X8`).
+        (Err(_), _) => same = false,
     }
-    let modes_agree = agreed.units && agreed.distance && agreed.extrusion;
-    let same = modes_agree && moved && one == *state;
     state.keep_agreed(&one);
     if let Some(tool) = several.stray_tool.and_then(|word| hotend_index(word.value)) {
         let mut mill = state.clone();
         apply_process(ProcessCommand::Tool(tool), &mut mill);
         state.keep_agreed(&mill);
     }
+    for command in &several.unreadable {
+        forget(command, state);
+    }
 
-    // The name that a reader has to look up: a command that is left out, or else the one that not every
-    // machine runs.
-    let report = several
-        .stray_tool
-        .map(|word| unmodeled(line, word.letter, word.value))
-        .or(left_out.map(|command| UnmodeledGcode {
-            raw: line.raw.clone(),
-            ..command
-        }))
-        .or_else(|| {
-            let differs = || several.each.get(1).filter(|_| !same)?.words.first();
-            let word = several.unreadable.as_ref().or_else(differs)?;
-            Some(unmodeled(line, word.letter, word.value))
-        });
+    let report = if same && several.stray_tool.is_none() {
+        left_out.map(|command| command.command)
+    } else {
+        // Not every machine runs all of them, so a reader has to look up each.
+        let name = |word: &GcodeWord| unmodeled(line, word.letter, word.value).command;
+        let names: Vec<_> = several.commands.iter().map(name).collect();
+        Some(names.join(" "))
+    };
+    let report = report.map(|command| UnmodeledGcode {
+        source_line: line.source_line,
+        command,
+        raw: line.raw.clone(),
+    });
     Ok((segments, report, agreed))
+}
+
+/// `segment` with the temperature and fan that all moves of `others` have too. No line changes the tool
+/// between two moves.
+fn keep_agreed_process(segment: Option<Segment>, others: &[Segment]) -> Option<Segment> {
+    let mut segment = segment?;
+    for other in others {
+        segment.temperature = segment
+            .temperature
+            .filter(|_| segment.temperature == other.temperature);
+        segment.fan = segment.fan.filter(|_| segment.fan == other.fan);
+    }
+    Some(segment)
 }
 
 fn unmodeled(line: &ParsedGcodeLine, letter: char, value: f64) -> UnmodeledGcode {

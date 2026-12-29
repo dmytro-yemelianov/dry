@@ -408,9 +408,11 @@ every surface outside the Rust API.
   20 °C, and Marlin and Klipper do not, because they run only the first command. Import does not know the firmware.
   It reports the line as `unmodeled-gcode` and takes the temperature, tool or fan as not set from there on, until the
   file states it again. So `--min-temp` fails the moves after `G90 M104 S210` although they may be hot: put each command
-  on its own line. Moves, modes, position, `E`, feedrate and flow cannot be unset yet; they are those of a machine that
-  runs every command. `G21 G90`, `T1 G90` and others that end the same on all give no report. A `T` behind a command
-  that Dry does not model still selects a tool (F73 in [findings](findings.md)).
+  on its own line. Moves, modes, position, `E`, feedrate and flow cannot be unset yet. A line that begins with a move is
+  read as Marlin and Klipper read it, so a second move that only RepRapFirmware makes (`G1 X500 G1 X30`) is not checked;
+  the modes are those of a machine that runs every command. `G21 G90`, `T1 G90` and others that end the same on all
+  give no report. A lone `G28 T1` still selects tool 1 (F73 in [findings](findings.md)). This holds for programs that
+  use an extruder or a heater and no command of a mill. All others are read as a mill's (F78).
 - **`Q`, `L` and `W` are ambiguous with the legacy KRL import dialect.** They are the `PTP`/`LIN`/`WAIT`
   markers of the g-code-shaped KRL Dry wrote before #181, and also real RS-274 word letters
   (`crates/core/src/gcode.rs`). A line that states its own `G`/`M`/`T` command is read as that command,

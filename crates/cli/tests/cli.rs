@@ -409,7 +409,7 @@ fn upload_print_does_not_start_a_file_with_a_command_behind_another_one() {
     let (code, paths, stderr) = upload_and_print("upload_two_commands.gcode", gcode);
     assert_eq!(code, Some(1), "{stderr}");
     assert!(paths.is_empty(), "{paths:?}");
-    assert!(stderr.contains("line 4: M106 is preserved"), "{stderr}");
+    assert!(stderr.contains("line 4: G90 M106 is preserved"), "{stderr}");
 }
 
 #[test]
@@ -1635,7 +1635,7 @@ fn a_command_behind_another_one_is_named_and_cannot_hide_cold_extrusion() {
         let text = |bytes| String::from_utf8(bytes).unwrap();
         (out.status.success(), text(out.stdout), text(out.stderr))
     };
-    let named = "M104 is preserved but not semantically verified: G90 M104 S20";
+    let named = "G90 M104 is preserved but not semantically verified: G90 M104 S20";
     let (ok, text, _) = run(&["review-gcode", "--min-temp", "180"]);
     assert!(
         !ok && text.contains("cold-extrusion") && text.contains(named),
@@ -1651,7 +1651,7 @@ fn a_command_behind_another_one_is_named_and_cannot_hide_cold_extrusion() {
     );
     let (ok, _, stderr) = run(&["import-gcode"]);
     assert!(
-        ok && stderr.contains("line 4: M104 in \"G90 M104 S20\""),
+        ok && stderr.contains("line 4: G90 M104 in \"G90 M104 S20\""),
         "{stderr}"
     );
     let (ok, rewritten, _) = run(&["rewrite-gcode", "--mode", "safe"]);
