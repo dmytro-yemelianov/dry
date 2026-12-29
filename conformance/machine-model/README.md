@@ -71,11 +71,12 @@ unknown, and after `while` everything is. A value in `{ }` is unknown. What is k
 
 ## Programs
 
-`cases.py` makes 43,162 programs, and Klipper reads 37,749 of them: each example and form in each of 19 starting states; each
+`cases.py` makes 44,210 programs, and Klipper reads 38,613 of them: each example and form in each of 19 starting states; each
 two examples on two lines and on one line, in both orders; every three lines out of 14 that set a mode, a coordinate, a
 factor or the tool; every three of 6 commands on one line; and every two of the 14 with a dozen ordinary lines between them.
-Two moves at the end show what is in force. The kinds `print` and `e` go on with a print instead, and
-`tools/rewrite_filament_diff.py` puts them through `dry rewrite-gcode`. A test holds that every statement of the table is reached, and every condition
+Two moves at the end show what is in force. The kinds `print`, `e`, `beside` (a move that
+pushes next to other commands on its line) and `neutral` (a command without effect on the state) go on with a print
+instead, and `tools/rewrite_filament_diff.py` puts them through `dry rewrite-gcode`. A test holds that every statement of the table is reached, and every condition
 met and not met.
 **A missing case goes into the table or into `cases.py`, not into a script of one's own.**
 
