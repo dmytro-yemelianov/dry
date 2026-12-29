@@ -197,6 +197,13 @@ test('studio exports every built-in sample and refuses the wrong macros (#402)',
   }
 
   // The purge line's E values are absolute; the sample's are relative. No export may hold both.
+  for (const name of ['Corner Nozzle Prime Blob', 'Adaptive Purge Line']) {
+    await page.locator('.sample-select-btn', { hasText: name }).click();
+    await expect(page.getByRole('button', { name: /Inject as End/ })).toBeDisabled();
+    await expect(page.locator('.macro-end-refusal')).toContainText('#402');
+    await expect(page.getByRole('button', { name: /Inject as Start/ })).toBeEnabled();
+  }
+
   await page.locator('.sample-select-btn', { hasText: 'Adaptive Purge Line' }).click();
   await page.locator('.opt-mode-btn', { hasText: 'marlin' }).click();
   await page.getByRole('button', { name: /Inject as Start/ }).click();
@@ -205,6 +212,13 @@ test('studio exports every built-in sample and refuses the wrong macros (#402)',
     await page.locator('#exportFormat').selectOption(format);
     await expect(page.locator('.export-refusal')).toContainText('Adaptive Purge Line');
     await expect(download).toBeDisabled();
+    await expect(page.locator('.export-actions').getByRole('button', { name: 'Copy' })).toBeDisabled();
+    const alert = page.waitForEvent('dialog').then(async (dialog) => {
+      await dialog.dismiss();
+      return dialog.message();
+    });
+    await page.getByRole('button', { name: 'Export G-Code' }).click();
+    expect(await alert).toContain('#402');
   }
 });
 

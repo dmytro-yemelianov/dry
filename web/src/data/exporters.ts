@@ -228,12 +228,77 @@ function gcodeWords(line: string): string {
   return /^[GMTXYZEF][-+.\d]/.test(words) && !/^M11[78]/.test(words) ? words : '';
 }
 
+/** Whether any line moves Z. A macro that does must not follow the program it is added to. */
+export function movesZ(lines: string[]): boolean {
+  return lines.map(gcodeWords).some((words) => /^G0*[0-3](?!\d)/.test(words) && /(?<![A-Z_])Z[-+.\d]/.test(words));
+}
+
+/** A move of the head or of filament. */
+function isMove(words: string): boolean {
+  return /^([GXYZEF])/.test(words) && !/^G92(?!\d)/.test(words) && /(?<![A-Z_])[XYZE][-+]?\.?\d/.test(words);
+}
+
+/** Whether a macro's lines can change what E values push: E words, G92, M82/M83, or a G90/G91 that sets E. */
+function touchesE(lines: string[], gSetsE: boolean): boolean {
+  const effect = gSetsE ? /(?<![A-Z_])E[-+.\d]|G92(?!\d)|M0*8[23](?!\d)|G0*9[01](?![\d.])/ : /(?<![A-Z_])E[-+.\d]|G92(?!\d)|M0*8[23](?!\d)/;
+  return lines.map(gcodeWords).some((words) => !words.startsWith('M1') && effect.test(words));
+}
+
+/** Whether a loaded program extrudes outside its macros from line `from` on. */
+function extrudesAfter(program: string[], from: number): boolean {
+  let inMacro = false;
+  return program.slice(from).some((line) => {
+    if (line.startsWith(MACRO_BEGIN)) inMacro = true;
+    else if (line === MACRO_END) inMacro = false;
+    else if (!inMacro) {
+      const words = gcodeWords(line);
+      return isMove(words) && /(?<![A-Z_])E[-+]?\.?\d/.test(words);
+    }
+    return false;
+  });
+}
+
+function macroName(line: string): string {
+  return `the macro "${line.slice(MACRO_BEGIN.length).replace(/ ---$/, '')}"`;
+}
+
+/** `index` counts from 0 in the final text. */
+function refusal(ctx: ExportContext, index: number, culprit: string, what: string, line: string): string {
+  return (
+    `Export disabled: with ${culprit}, line ${index + 1} (${line.trim()}) ${what} (issue #402). ` +
+    'Nothing was written. Export without macros: load the program again without Studio macros and use the ' +
+    `plain "G-code" format.${ctx.imported ? '' : ' A design also exports as "G-code + macros" with Header and "Relative E" ticked.'}`
+  );
+}
+
+/** Where a macro stands, whatever the mode: before a loaded file's moves, or behind the program. */
+function misplacedMacro(ctx: ExportContext, offset: number, gSetsE: boolean): string | null {
+  const program = ctx.gcodeLines;
+  let moved = false;
+  let inMacro = false;
+  for (const [index, line] of program.entries()) {
+    if (line === MACRO_END) inMacro = false;
+    else if (line.startsWith(MACRO_BEGIN)) {
+      inMacro = true;
+      const end = program.indexOf(MACRO_END, index);
+      const body = program.slice(index + 1, end < 0 ? program.length : end);
+      const refuse = (what: string) => refusal(ctx, offset + index, macroName(line), what, line);
+      if (moved && movesZ(body)) return refuse('starts a macro that would drive the head over the finished part');
+      if (ctx.imported && touchesE(body, gSetsE) && extrudesAfter(program, index)) {
+        return refuse('starts a macro that Studio cannot join to a loaded file, because it can change what the file extrudes');
+      }
+    } else if (!inMacro && isMove(gcodeWords(line))) moved = true;
+  }
+  return null;
+}
+
 /**
  * Why this export would push other filament than its lines were written to push, or `null` (#402).
  * It reads the final text once, with the E mode as the target firmware sees it: M82/M83 everywhere,
  * and G90/G91 too except on Klipper. The engine's and the export's own E values are relative, so in a
  * program that holds any macro they need that mode in force. A loaded file's own moves are not judged,
- * but no macro may set or change the mode they run in.
+ * so no macro that touches E may stand before them, and none may change the mode. No macro that moves Z
+ * may follow the program's moves.
  */
 export function exportRefusal(ctx: ExportContext): string | null {
   if (ctx.format !== 'gcode' && ctx.format !== 'gcode-macros') return null;
@@ -244,10 +309,15 @@ export function exportRefusal(ctx: ExportContext): string | null {
   const holdsMacro = wrapped || ctx.gcodeLines.some((line) => line.startsWith(MACRO_BEGIN));
   const gSetsE = ctx.machine.firmware !== 'klipper';
 
+  const misplaced = misplacedMacro(ctx, prefix.length, gSetsE);
+  if (misplaced) return misplaced;
+
   type Mode = 'relative' | 'absolute';
   let mode: Mode | undefined;
   let modeFromFile = false;
-  let culprit = 'the start macros';
+  // Who set the mode, and the last macro seen: what a refusal names.
+  let setBy: string | undefined;
+  let lastMacro: string | undefined;
   // The E position, where the text states it.
   let position: number | null = null;
   let block: { name: string; before: Mode | undefined; relative: boolean } | null = null;
@@ -255,12 +325,11 @@ export function exportRefusal(ctx: ExportContext): string | null {
   for (const [index, line] of lines.entries()) {
     const ownLine = index >= prefix.length && index < prefix.length + ctx.gcodeLines.length;
     const refuse = (what: string) =>
-      `Export disabled: with ${culprit}, line ${index + 1} (${line.trim()}) ${what} (issue #402). ` +
-      'Nothing was written. Export without macros: load the program again without Studio macros and use the ' +
-      'plain "G-code" format. For a design, "G-code + macros" also works with Header and "Relative E" ticked.';
+      refusal(ctx, index, block?.name ?? setBy ?? lastMacro ?? 'the start macros', what, line);
     if (ownLine && line.startsWith(MACRO_BEGIN)) {
-      culprit = `the macro "${line.slice(MACRO_BEGIN.length).replace(/ ---$/, '')}"`;
-      block = { name: culprit, before: mode, relative: false };
+      const name = macroName(line);
+      lastMacro = name;
+      block = { name, before: mode, relative: false };
       continue;
     }
     if (block && line === MACRO_END) {
@@ -274,6 +343,7 @@ export function exportRefusal(ctx: ExportContext): string | null {
       if (g && block) block.relative = g === '1';
       if (g && !gSetsE) continue;
       mode = m === '3' || g === '1' ? 'relative' : 'absolute';
+      setBy = block?.name ?? (ownLine ? 'the loaded file' : ctx.macros.header ? 'the header' : 'the start macros');
       if (ownLine && !block) modeFromFile = true;
     }
 

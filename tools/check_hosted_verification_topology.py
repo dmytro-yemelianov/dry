@@ -61,8 +61,12 @@ def forbid_retired_pages_routes(functions_root: Path) -> None:
 
 
 # Ways of asking a registry for a package: the @dry/ packages are not published to one.
+# A command line may continue after a backslash.
+_REST = r"(?:\\\r?\n|[^\n])*"
 UNPUBLISHED_FETCH = re.compile(
-    r"""(?:\b(?:npx|bunx)\b|\b(?:npm|pnpm|yarn|bun) +(?:install|i|add|dlx|exec)\b)[^\n]*@dry/|"(?:npx|bunx)"[^}]*@dry/"""
+    rf"\b(?:npx|bunx)\b{_REST}@dry/"
+    rf"|\b(?:npm|pnpm|yarn|bun)(?: +(?:-\S+|global))* +(?:install|i|add|dlx|exec|x)\b{_REST}@dry/"
+    r'|"(?:npx|bunx|npm|pnpm|yarn|bun)"[^}]*@dry/'
 )
 PAGES = ("*.md", "*.html", "docs/**/*.md", "sdk/*/*.md", "py/*.md", "web/*.html", "web/src/**/*.tsx",
          "integrations/**/*.md", "integrations/**/*.html", "examples/**/*.md", "examples/**/*.html")

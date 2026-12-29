@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useStudioStore } from '../../store/useStudioStore';
-import { injectMacro } from '../../data/exporters';
+import { injectMacro, movesZ } from '../../data/exporters';
 import { MACRO_LIBRARY, type MacroTarget, type MacroDef } from '../../data/macros';
 
 export const MacroStudio: React.FC = () => {
@@ -23,6 +23,10 @@ export const MacroStudio: React.FC = () => {
 
   const refusal = activeMacro.disabled;
   const generatedGcode = refusal ? '' : activeMacro.generateGcode(currentParamValues, targetFirmware);
+  const endRefusal =
+    !refusal && movesZ(generatedGcode.split('\n'))
+      ? 'Inject as End is disabled: this macro moves Z, so after a print it would drive the head over the finished part (issue #402).'
+      : undefined;
   const bodyCompiled = useStudioStore((state) => state.bodyCompiled);
 
   const handleInjectMacro = (position: 'start' | 'end') => {
@@ -142,6 +146,12 @@ export const MacroStudio: React.FC = () => {
         </div>
       )}
 
+      {endRefusal && (
+        <div className="macro-end-refusal" style={{ color: 'var(--warning)', fontSize: '11px' }}>
+          {endRefusal}
+        </div>
+      )}
+
       {/* Injection Actions */}
       <div style={{ display: 'flex', gap: '8px' }}>
         <button
@@ -156,7 +166,7 @@ export const MacroStudio: React.FC = () => {
           className="btn-action"
           style={{ flex: 1 }}
           onClick={() => handleInjectMacro('end')}
-          disabled={Boolean(refusal)}
+          disabled={Boolean(refusal || endRefusal)}
         >
           ➕ Inject as End G-Code
         </button>

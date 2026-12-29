@@ -75,7 +75,8 @@ See [`12-releasing.md`](12-releasing.md) for install-without-source instructions
 |---|---|
 | Studio "Download Optimized G-Code" | Disabled, frozen (it held the original lines, #402) |
 | Studio export "G-code + macros" | Refused when it would mix M82 with relative E values, or when a loaded file declares neither M82 nor M83 (#402) |
-| Studio G-code export of a program with a Panel macro | Refused when a move would be read in another E mode than it was written for (#402) |
+| Studio G-code export of a program with a Panel macro | Refused when a move would be read in another E mode than it was written for, and always for a macro that touches E before a loaded file's moves (#402) |
+| Studio purge line and prime blob at the end of a program | Disabled (they drive over the finished part, #402) |
 | Studio Macros panel: coasting seam wipe, laser lead-in | Disabled, frozen (relative moves written in absolute mode, #402) |
 | Studio Macros panel: Klipper output, the default | Does not load into the program; only the browser console says so |
 | `/api/macros` `nozzle_prime_blob` | Experimental |

@@ -35,7 +35,8 @@ and in every SDK. Do not run programs that earlier versions made with them (#386
 - **Studio:** "Download Optimized G-Code" (it held the original lines), and the "G-code + macros" export when its
   `M82` or `M83` would not match the E values. That includes the default settings on a design: tick "Relative E".
 - **Purge line macro:** refused by `/api/macros` and MCP (it retracted 28.8 mm in absolute mode), and Studio
-  G-code exports with a macro are refused when a move would be read in the wrong E mode. **Studio Macros panel:** the coasting wipe and laser lead-in (#402).
+  G-code exports with a macro are refused when a move would be read in the wrong E mode, or when a macro that
+  touches E stands before the moves of a loaded file. The purge line and prime blob cannot be added at the end. **Studio Macros panel:** the coasting wipe and laser lead-in (#402).
 - **FreeCAD module:** `spline`, `clothoid`, `bezier` and `polyline` ops, which were dropped (#402).
 - **`/api/macros`:** `coasting_seam_wipe`, `chamber_heatsoak`, `timelapse_park_shutter` and `laser_ramp_leadin` answer
   501, and unknown macros 404. They used to report success with only a comment (#402).

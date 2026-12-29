@@ -6,6 +6,7 @@ import {
   buildExportText,
   exportRefusal,
   injectMacro,
+  movesZ,
   type ExportContext,
 } from '../../../web/src/data/exporters';
 import { MACRO_LIBRARY } from '../../../web/src/data/macros';
@@ -159,7 +160,8 @@ describe('No export changes what the design or a built-in macro pushes (#402)', 
   });
 
   it('still exports the combinations that are right', () => {
-    expect(exported).toContain('nozzle_prime_blob end marlin marlin gcode-macros');
+    expect(exported).toContain('nozzle_prime_blob start klipper marlin gcode-macros');
+    expect(exported.filter((c) => /^(adaptive_purge_line|nozzle_prime_blob) end/.test(c))).toEqual([]);
     expect(exported).toContain('chamber_heatsoak start marlin marlin gcode-macros');
     expect(exported).toContain('chamber_heatsoak end klipper marlin gcode-macros');
   });
@@ -180,6 +182,88 @@ describe('No export changes what the design or a built-in macro pushes (#402)', 
     expect(exportRefusal(context({ format: 'gcode', imported: true, gcodeLines }))).toMatch(/Mine.*#402/s);
     const absolute = injectMacro(['M82', 'G1 X1 E1'], ['G90'], 'Mine', 'end');
     expect(exportRefusal(context({ format: 'gcode', imported: true, gcodeLines: absolute }))).toBeNull();
+  });
+});
+
+/** Loaded files whose E values are absolute, and one whose are relative. */
+const FILES: Record<string, string[]> = {
+  M82: ['M82', 'G1 X30 E1', 'G1 X40 E2'],
+  'M82 and G92': ['M82', 'G92 E0', 'G1 X30 E1', 'G1 X40 E2'],
+  'G90 only': ['G90', 'G1 X30 E1', 'G1 X40 E2'],
+  undeclared: ['G1 X30 E1', 'G1 X40 E2'],
+  M83: ['M83', 'G1 X30 E1', 'G1 X40 E1'],
+};
+
+describe('No export changes what a loaded file or a built-in macro pushes (#402)', () => {
+  const exported: string[] = [];
+  const cases = Object.keys(FILES).flatMap((file) =>
+    Object.keys(OWN).flatMap((id) =>
+      (['start', 'end'] as const).flatMap((at) =>
+        (['marlin', 'klipper'] as const).flatMap((firmware) =>
+          (['marlin', 'klipper'] as const).map((target) => [file, id, at, firmware, target] as const),
+        ),
+      ),
+    ),
+  );
+
+  it.each(cases)('%s file, %s at %s, %s machine, %s text', (file, id, at, firmware, target) => {
+    const macro = MACRO_LIBRARY.find((m) => m.id === id)!;
+    const gcodeLines = injectMacro(FILES[file], macro.generateGcode({}, target).split('\n'), macro.name, at);
+    const machine = { ...context().machine, firmware };
+    for (const [format, relativeE] of [['gcode', false], ['gcode-macros', false], ['gcode-macros', true]] as const) {
+      const ctx = context({ format, gcodeLines, machine, imported: true, macros: options({ relativeE }) });
+      const refusal = exportRefusal(ctx);
+      if (refusal) {
+        expect(refusal).toMatch(/line \d+.*#402.*without macros/s);
+        continue;
+      }
+      exported.push(`${file}, ${id} ${at} ${firmware} ${format}`);
+      // The printer may be in either mode when the file starts.
+      for (const initial of [true, false]) {
+        const alone = pushes(buildExportText({ ...ctx, gcodeLines: FILES[file] }), firmware, initial);
+        const primed = alone.length - 2;
+        const expected =
+          at === 'start' ? [...alone.slice(0, primed), ...OWN[id], ...alone.slice(primed)] : [...alone, ...OWN[id]];
+        expect(pushes(buildExportText(ctx), firmware, initial)).toEqual(expected);
+      }
+    }
+  });
+
+  it('still exports the combinations that are right', () => {
+    expect(exported).toContain('M82, timelapse_park_shutter end marlin gcode');
+    expect(exported).toContain('M83, chamber_heatsoak start klipper gcode');
+    expect(exported).toContain('M82, chamber_heatsoak end marlin gcode-macros');
+  });
+
+  it('says it cannot join a start macro to a loaded file', () => {
+    const gcodeLines = injectMacro(FILES.M82, ['G92 E0', 'G1 E3.0'], 'Mine', 'start');
+    for (const format of ['gcode', 'gcode-macros'] as const) {
+      expect(exportRefusal(context({ format, gcodeLines, imported: true }))).toMatch(
+        /cannot join .*loaded file.*#402.*without macros/s,
+      );
+    }
+  });
+});
+
+describe('Studio export refuses a macro that drives over the finished part (#402)', () => {
+  it.each(['adaptive_purge_line', 'nozzle_prime_blob'])('%s at the end', (id) => {
+    const macro = MACRO_LIBRARY.find((m) => m.id === id)!;
+    const lines = macro.generateGcode({}, 'marlin').split('\n');
+    expect(movesZ(lines)).toBe(true);
+    for (const [imported, program] of [[false, DESIGN], [true, FILES.M82], [true, ['G1 X5 Z20']]] as const) {
+      const gcodeLines = injectMacro([...program], lines, macro.name, 'end');
+      expect(exportRefusal(context({ format: 'gcode', gcodeLines, imported }))).toMatch(/over the finished part/);
+    }
+  });
+});
+
+describe('Studio export names what set the mode (#402)', () => {
+  it('names the header, not a macro that has no E values', () => {
+    const soak = MACRO_LIBRARY.find((m) => m.id === 'chamber_heatsoak')!;
+    const gcodeLines = injectMacro(DESIGN, soak.generateGcode({}, 'marlin').split('\n'), soak.name, 'start');
+    const refusal = exportRefusal(context({ gcodeLines }));
+    expect(refusal).toMatch(/with the header,/);
+    expect(refusal).not.toMatch(/Heatsoak/);
   });
 });
 

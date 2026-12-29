@@ -101,7 +101,9 @@ Also off since #402. Each refuses with an error or says what it did not check.
 - **Studio:** "Download Optimized G-Code" held the original lines. The "G-code + macros" export refuses to put
   `M82` before relative E values; tick "Relative E". It also refuses a loaded file that declares neither `M82`
   nor `M83`. A G-code export with a Macros panel macro is refused when a move would be read in another E mode than it was
-  written for: `G90` of the purge line, prime blob and timelapse macros turns relative E off on Marlin. The coasting
+  written for: `G90` of the purge line, prime blob and timelapse macros turns relative E off on Marlin. A macro that
+  touches E cannot be joined to the start of a loaded file at all, and the purge line and prime blob cannot be put at
+  the end, where they would drive the head over the finished part. The coasting
   seam wipe and the laser lead-in of the Macros panel wrote relative moves in absolute mode and are off.
 - **`/api/macros` and the MCP macro tool:** the purge line retracted 28.8 mm in absolute mode or pushed 16 mm
   over a 0.6 mm move in relative mode; it and the macros that produced only a comment now fail.

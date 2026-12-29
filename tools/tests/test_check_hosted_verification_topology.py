@@ -58,7 +58,9 @@ class HostedVerificationTopologyTests(unittest.TestCase):
         for text in (
             "npx -y @dry/mcp", "yarn dlx @dry/mcp", "pnpm dlx @dry/mcp", "yarn add @dry/sdk",
             "pnpm add @dry/sdk", "bunx @dry/mcp", "bun add @dry/sdk", "npm exec @dry/mcp",
-            "npm install @dry/sdk", '"command": "npx",\n  "args": ["-y", "@dry/mcp"]',
+            "npm install @dry/sdk", "npm -g install @dry/mcp", "npm x @dry/mcp", "yarn global add @dry/mcp",
+            "npm install \\\n  @dry/sdk", '"command": "pnpm",\n  "args": ["dlx", "@dry/mcp"]',
+            '"command": "yarn", "args": ["dlx", "@dry/mcp"]', '"command": "npx",\n  "args": ["-y", "@dry/mcp"]',
         ):
             with self.subTest(text=text):
                 self.assertIsNotNone(checker.UNPUBLISHED_FETCH.search(text))
