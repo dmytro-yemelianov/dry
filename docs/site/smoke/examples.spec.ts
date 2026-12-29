@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -167,19 +167,22 @@ test('studio refuses the outputs it knows are wrong (#402)', async ({ page }) =>
   await expect(page.locator('.optimizer-refusal')).toContainText('#402');
 });
 
-test('studio exports every built-in sample and refuses the wrong macros (#402)', async ({ page }) => {
+async function openStudio(page: Page) {
   await page.goto('/gallery/');
   await page.waitForFunction(() => (window as typeof window & { __dryReady?: boolean }).__dryReady === true, null, {
     timeout: 30_000,
   });
   const tab = (name: string) => page.getByRole('button', { name, exact: true }).click();
-  const download = page.getByRole('button', { name: 'Download', exact: true });
   const exportWithMacros = async () => {
     await tab('Export');
     await page.locator('#exportFormat').selectOption('gcode-macros');
     await page.locator('#macro-relativeE').check();
   };
+  return { tab, exportWithMacros, download: page.getByRole('button', { name: 'Download', exact: true }) };
+}
 
+test('studio exports every built-in sample (#402)', async ({ page }) => {
+  const { tab, exportWithMacros, download } = await openStudio(page);
   for (const sample of ['3D Benchy Hull', 'Voron Calibration Cube', 'TPU High-Sealing Gasket', 'High-Speed Voronoi']) {
     await tab('Optimizer');
     await page.locator('.sample-select-btn', { hasText: sample }).click();
@@ -187,7 +190,10 @@ test('studio exports every built-in sample and refuses the wrong macros (#402)',
     await expect(page.locator('.export-refusal')).toHaveCount(0);
     await expect(download).toBeEnabled();
   }
+});
 
+test('studio refuses the wrong macros (#402)', async ({ page }) => {
+  const { tab } = await openStudio(page);
   await tab('Macros');
   for (const name of ['Coasting Seam Wipe', 'Laser Tangent Arc Lead-In']) {
     await page.locator('.sample-select-btn', { hasText: name }).click();
@@ -196,14 +202,22 @@ test('studio exports every built-in sample and refuses the wrong macros (#402)',
     await expect(page.getByRole('button', { name: /Inject as End/ })).toBeDisabled();
   }
 
-  // The purge line's E values are absolute; the sample's are relative. No export may hold both.
   for (const name of ['Corner Nozzle Prime Blob', 'Adaptive Purge Line']) {
     await page.locator('.sample-select-btn', { hasText: name }).click();
     await expect(page.getByRole('button', { name: /Inject as End/ })).toBeDisabled();
     await expect(page.locator('.macro-end-refusal')).toContainText('#402');
     await expect(page.getByRole('button', { name: /Inject as Start/ })).toBeEnabled();
   }
+});
 
+// The purge line's E values are absolute; the sample's are relative. No export may hold both.
+test('studio refuses to export a purge line with a sample of the other E mode (#402)', async ({ page }) => {
+  const { tab, exportWithMacros, download } = await openStudio(page);
+  await tab('Optimizer');
+  await page.locator('.sample-select-btn', { hasText: 'High-Speed Voronoi' }).click();
+  await exportWithMacros();
+  await expect(download).toBeEnabled();   // so the macro alone is what the export refuses below
+  await tab('Macros');
   await page.locator('.sample-select-btn', { hasText: 'Adaptive Purge Line' }).click();
   await page.locator('.opt-mode-btn', { hasText: 'marlin' }).click();
   await page.getByRole('button', { name: /Inject as Start/ }).click();

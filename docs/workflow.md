@@ -20,7 +20,9 @@ features: one defect, or one feature, is one card.
 1. Read the card and the files it names. If something is missing, say so; do not explore to fill the gap.
 2. Write the failing test, then the fix.
 3. Two failed attempts at the same defect: stop and report.
-4. `crates/core`, `proofs/`, `formal/`, `spec/` and `conformance/` go to `kernel-engineer`, and an
+4. A card that changes behaviour names the `REQ-*` rows of [system.md](system.md) it changes. A new kind of behaviour
+   gets its requirement first. A fix takes its finding out of the row and leaves a test there.
+5. `crates/core`, `proofs/`, `formal/`, `spec/` and `conformance/` go to `kernel-engineer`, and an
    independent `reviewer` checks the result ([AGENTS.md](../AGENTS.md)).
 
 The steps are run by one tool, which refuses a step whose condition is not met:

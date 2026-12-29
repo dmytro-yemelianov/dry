@@ -1,0 +1,143 @@
+# The system
+
+What Dry consists of, which machine state it keeps, and the rules it has to hold, for 3-axis printing. Where
+another document says something else about the current system, this one counts. The plan for one shared state is
+[ADR 0004](adr/0004-program-ir.md); open defects are in [findings.md](findings.md).
+
+`tools/check_system.py` checks the tables in CI: every row can be read, every named test exists and runs, every
+named finding is open, no row is missing. It cannot tell whether a test really covers its rule; the reviewer has to. A cell with `-` means none.
+
+Rows: 22 SYS, 17 ST, 44 REQ.
+
+## Parts
+
+Paths without a folder are in `crates/core/src`.
+
+| ID | Part | Input | Output | Source | Status |
+|---|---|---|---|---|---|
+| SYS-01 | G-code reader | text | one record a line, with the units and modes in force before and after it | `gcode.rs` | supported |
+| SYS-02 | Import | records, import parameters (no firmware among them) | Dry IR, source line of each segment, list of commands left out | `gcode/lift.rs` | supported |
+| SYS-03 | Resolver of authored designs | design operations | Dry IR | `resolve.rs` | supported |
+| SYS-04 | Dry IR v0 and its codecs | JSON, `DRY0`, `DRY1`, `DRY2` | the same | `ir.rs`, `codec` | supported |
+| SYS-05 | Simulation | IR | time, filament, flow | `engine.rs` | supported |
+| SYS-06 | Verify | IR, contracts | findings, and which rules were in force | `verify.rs` | supported |
+| SYS-07 | Optimise, with a gate that verifies again | IR, contracts | IR (arc fitting is disabled) | `optimize` | supported |
+| SYS-08 | Emit | IR, emit parameters | G-code for Marlin, Klipper or RepRapFirmware (Duet) | `emit/gcode.rs` | supported |
+| SYS-09 | Rewrite | the source lines, their IR, the optimised IR | G-code: motion replaced, every other line copied | `gcode/rewrite.rs` | supported |
+| SYS-10 | Profiles | profile JSON, Klipper `printer.cfg` | contracts, import and emit parameters | `profile` | supported |
+| SYS-11 | Review report and analysis | findings, IR, source lines | report by source line, trace, comparison | `report.rs`, `trace.rs`, `compare.rs`, `forensics.rs` | supported |
+| SYS-12 | CLI, with upload to Moonraker | files, flags | files, exit codes | `crates/cli/src/main.rs`, `crates/moonraker` | supported |
+| SYS-13 | SDKs | calls from Python, TypeScript, wasm | the same engine | `py`, `sdk/ts`, `crates/wasm` | supported |
+| SYS-14 | Comparison with Klipper | corpus files before and after `--mode safe` | pass or the first difference | `tools/klipper_motion_diff.py`, `tools/klipper` | supported |
+| SYS-15 | CNC: RS-274, GRBL, pockets | - | - | `generate/pocket.rs`, `tools/linuxcnc_motion_diff.py` | deferred |
+| SYS-16 | Robots: KRL, RAPID, APT, IRBCAM | - | - | `emit/krl.rs`, `emit/rapid.rs`, `apt.rs`, `emit/irbcam.rs` | frozen |
+| SYS-17 | 5-axis | - | - | `emit/kinematics.rs` | frozen |
+| SYS-18 | Lathe | - | - | `generate/lathe.rs` | frozen |
+| SYS-19 | TPMS infill | - | - | `generate/tpms.rs` | frozen |
+| SYS-20 | Studio | - | - | `web` | frozen |
+| SYS-21 | Hosted service | - | - | `services/cloud`, `containers/verify-runner` | frozen |
+| SYS-22 | Licence issuer | - | - | `tools/license-issuer` | frozen |
+
+## State
+
+- **Unknown after** is what the firmware may do, not what Dry does. "Unknown command" is any command Dry has no
+  meaning for, a macro included.
+- **At power-on** gives K for Klipper (commit 57330fa, which the harness runs), M for Marlin 2.1.2.5 and R for
+  RepRapFirmware 3.5.4, read in their source; `?` was not found or not confirmed. The state at the start of a
+  *job* is what the last one left: a reset was found only for `E` and the plane on RepRapFirmware.
+- **Tracked today** names the parts with their start value. A part that is not named does not have the field.
+
+| ID | Field | Set by | Unknown after | At power-on | Tracked today |
+|---|---|---|---|---|---|
+| ST-01 | Position X, Y, Z (mm) | `G0`-`G3`, `G92`, `G28` | homing, unknown command; tool change if a macro, parking or a tool offset moves it (the plain change of K and M keeps it) | not homed | import, rewrite, verify and emit: unknown on each axis |
+| ST-02 | Offset between the file's coordinates and the machine's | `G92 X Y Z`; Klipper `SET_GCODE_OFFSET` | homing, tool change, unknown command | K 0; M 0; R ? | nobody. After `G92 X0` rewrite knows X in the file's coordinates, and leaves the other axes as they were; `G92` alone makes all unknown |
+| ST-03 | Units | `G20`, `G21` | unknown command | mm on all; K refuses `G20`; M has `G20` only as a build option | reader: mm; rewrite: mm, assumed until stated; emit: always mm |
+| ST-04 | Distance mode of X, Y, Z | `G90`, `G91` | unknown command | absolute on all | reader: absolute; rewrite: absolute, assumed until stated; emit: always absolute |
+| ST-05 | Mode of `E`: the `E` flag, and whether the distance mode governs `E` too | `M82`, `M83`; M: `G90`, `G91` set it too, the last one counts; K: `E` is relative while `M83` or `G91` holds; R: `M82`, `M83` only | unknown command | absolute on all | reader: absolute, or as the import parameters say; rewrite: the same, and whether `G90` came later; emit: relative unless told otherwise |
+| ST-06 | `E` coordinate | `E` of a move, `G92 E` | tool change, unknown command | 0; R also at the start of a job | import: 0, never unknown; rewrite: 0, can be unknown; emit: 0 |
+| ST-07 | Feedrate (mm/min) | `F` | tool change, unknown command | K 1500; M 4000; R 3000 | import: unknown, written to the IR as 0; rewrite: unknown; emit: unknown; authored designs: print 1000, travel 8000 |
+| ST-08 | Motion command in force | `G0`-`G3` | unknown command | K none, a line needs its command; M, R ? | reader: none; rewrite: none |
+| ST-09 | Plane of arcs | `G17`-`G19` | unknown command | XY on K and R; M ? | rewrite: XY; import takes no arc outside XY |
+| ST-10 | Target temperature of each nozzle | `M104`, `M109` (`S`, `R`, `T`) | unknown command | K 0; M ?; R ? | import: unknown, per tool; authored designs: unknown. Whether anything waited for it is not kept |
+| ST-11 | Target temperature of the bed | `M140`, `M190` | unknown command | K 0; M ?; R ? | nobody; import reports the command |
+| ST-12 | Part fan | `M106`, `M107` | unknown command | ? | import: unknown; authored designs: unknown |
+| ST-13 | Flow factor | `M221` | tool change (K resets it, M and R keep one for each extruder), unknown command | 100 % on all | import: 100 %, never unknown; rewrite: 100 %, can be unknown; authored designs: 100 % |
+| ST-14 | Speed factor | `M220` | unknown command | K 100 %; M 100 %; R ? | nobody; import reports the command |
+| ST-15 | Active tool | `T` | unknown command | K 0; M 0; R none | import: 0 for heaters, unknown in the IR; authored designs: unknown |
+| ST-16 | Filament is retracted | negative and positive `E` | tool change, unknown command | ? | verify: retracted |
+| ST-17 | First layer height, last printed direction and speed, filament cross-section per tool | printed moves | does not apply: verify derives it | does not apply | verify: none |
+
+Acceleration, jerk and pressure advance (`M204`, `M205`, `M900`) are tracked by nobody; import reports them.
+
+### Where the parts disagree
+
+- **After `G28`, a tool change or an unknown command** rewrite forgets the position, import keeps it (F32, F57). A plain tool
+  change keeps it on Klipper and Marlin, but the file does not show whether a macro, parking or an offset is behind it.
+  After a tool change or an unknown command rewrite also forgets `E`, feedrate and flow, and import keeps them.
+- **Units and modes after an unknown command** stay as they were in every part (F63). Rewrite forgets them only
+  after jumps, labels, and commands with text that may hide a mode.
+- **After verbatim G-code in a design** verify forgets the position; emit keeps position, feedrate and `E` (F54).
+- **A relative move from an unknown position** starts at 0 for import (F56). Rewrite copies the line.
+- **Unknown feedrate** is a state of its own in rewrite. In the IR it is 0, which emit writes as `F0` (F55).
+- **`G92` without words** does nothing in import and makes position and `E` unknown in rewrite. Klipper zeroes all
+  axes, Marlin does nothing.
+- **Mode of `E`:** import assumes absolute, emit writes relative and does not state it (F43). On Marlin `G90` and
+  `G91` set it, on Klipper `G91` makes `E` relative until `G90`, on RepRapFirmware neither touches it. Import always
+  reads it as RepRapFirmware does (F58).
+- **Several commands on one line:** RepRapFirmware obeys each. Marlin and Klipper take the first and read the rest as
+  its parameters. Import applies every mode on the line and at most one other command, and often does not
+  report the rest (F35).
+- **Nozzle temperature, fan and tool** are read by import, judged by verify (the temperature only) and never written
+  by emit (F34).
+
+## Requirements
+
+A rule is met when it names a test and no open finding. Test paths start in `crates/`. Verify is held to the state it is
+given: a wrong state from import counts under the rule for import.
+
+| ID | Requirement | Part | State | Tests | Open findings |
+|---|---|---|---|---|---|
+| REQ-01 | Every command on a line is applied to the state or reported. | import | - | `core/tests/gcode_import_tools.rs::what_a_command_with_a_tool_number_does_is_reported_if_import_leaves_it_out`, `core/tests/gcode_import_slicer_dialects.rs::a_bambu_x1c_header_imports_with_its_macros_reported_not_executed`, `core/tests/gcode_import_slicer_dialects.rs::a_prusa_mk4_header_imports_with_its_quoted_firmware_checks_reported` | F35 |
+| REQ-02 | What import left out reaches every caller: CLI, SDK, and `verify` on the imported IR. | import, CLI, SDK | - | `cli/tests/cli.rs::import_gcode_names_what_the_ir_does_not_carry`, `cli/tests/cli.rs::review_gcode_reports_unmodeled_commands_in_json` | F62 |
+| REQ-03 | A move, arc or dwell that Dry models (`G0`-`G4`), or a macro called by name, that cannot be read refuses the file; nothing is guessed. Other commands that cannot be read are kept and reported (REQ-01). | import | ST-01 | `core/tests/gcode_feed_and_homing.rs::a_named_macro_is_refused_rather_than_rewritten_around`, `core/src/gcode.rs::motion_words_are_still_refused_when_they_are_not_numbers`, `core/tests/ingress_validation.rs::gcode_import_rejects_non_finite_word_values` | - |
+| REQ-04 | A comment on a line that firmware can read does not make import refuse the file. | import | - | - | F10 |
+| REQ-05 | After a command that may change a value (homing, unknown command, a tool change that may run a macro, park or apply an offset), the value is unknown until the file states it again. | import | ST-01, ST-06, ST-07, ST-13 | - | F32, F57 |
+| REQ-06 | A relative move from an unknown position ends at an unknown position. | import | ST-01, ST-04 | - | F56 |
+| REQ-07 | The file's coordinates and the machine's are kept apart after `G92 X Y Z`, in verify and in emitted G-code. | import, verify, emit | ST-01, ST-02 | - | F59 |
+| REQ-08 | A command that firmwares read differently is read as the profile's firmware reads it, or reported. | import | ST-05, ST-10, ST-12 | - | F58 |
+| REQ-09 | Lengths, feedrates and `E` are converted to mm by the units in force, and coordinates are read in the distance mode in force. | import | ST-03, ST-04 | `core/src/gcode.rs::tracks_units_and_distance_modes`, `core/src/gcode/lift.rs::converts_inches_to_mm`, `core/tests/gcode_feed_and_homing.rs::preserved_lines_run_in_the_units_and_modes_they_were_written_in`, `cli/tests/cli.rs::rewrite_gcode_normalizes_relative_xyz_before_rewritten_motion` | - |
+| REQ-10 | The same print gives the same filament with relative `E`, absolute `E` and `G92 E` resets, also while `G91` holds. | import | ST-05, ST-06 | `core/src/gcode/lift.rs::imports_linear_moves_with_relative_extrusion`, `core/src/gcode/lift.rs::imports_absolute_extrusion_and_g92`, `core/src/gcode/lift.rs::source_preserving_absolute_e_realigns_after_g92` | F58 |
+| REQ-11 | A heater command sets only the tool it names, and a move has the temperature of the tool that prints it, or none. | import | ST-10, ST-15 | `core/tests/gcode_import_tools.rs::a_heater_command_does_not_select_the_tool_it_names`, `core/tests/gcode_import_tools.rs::heating_one_tool_leaves_the_temperature_of_the_printing_one`, `core/tests/gcode_import_tools.rs::a_tool_set_cold_before_its_change_extrudes_cold`, `core/tests/gcode_import_tools.rs::a_tool_that_a_file_with_named_heaters_never_heats_has_no_temperature` | - |
+| REQ-12 | The flow factor scales the same `E` moves as in the firmware. | import, rewrite | ST-13 | `cli/tests/cli.rs::rewrite_gcode_resets_preserved_flow_multiplier` | F6 |
+| REQ-13 | A feed move without `E` stays a feed move and never becomes `G0`. | import, emit | - | `core/tests/gcode_feed_and_homing.rs::a_printer_travel_written_as_g1_is_still_a_travel_and_still_g1` | - |
+| REQ-14 | A check that cannot be made because a value is unknown is reported, never passed silently. | verify | ST-01, ST-07 | `core/tests/verify_rule_scope.rs::an_unknown_start_is_reported_as_flow_not_checked`, `core/tests/verify_rule_scope.rs::flow_not_checked_names_the_unknown_axis`, `core/tests/verify_rule_scope.rs::a_missing_feedrate_is_reported_as_flow_not_checked` | F28, F29, F60 |
+| REQ-15 | No error is raised from a value that is only partly known. | verify | ST-01 | - | F30, F31 |
+| REQ-16 | Extrusion below the minimum temperature is an error, whichever command or operation pushes the filament. | verify | ST-10 | `core/tests/verify_rule_scope.rs::cold_extrusion_catches_an_extruding_g0`, `core/tests/channels.rs::cold_extrusion_is_flagged_below_min_temp`, `core/tests/gcode_import_tools.rs::a_tool_number_on_another_command_cannot_hide_cold_extrusion` | F33 |
+| REQ-17 | A move outside the build volume is an error, also where only the curve between its ends leaves it. | verify | ST-01 | `core/tests/verify_contracts.rs::out_of_bounds_moves_are_flagged`, `core/tests/verify_contracts.rs::arc_bounds_check_the_curve_not_just_the_endpoint` | F59 |
+| REQ-18 | Flow above the ceiling is an error for every move that deposits along a path, and for no other. | verify | ST-07 | `core/tests/verify_contracts.rs::excessive_flow_is_flagged`, `core/tests/verify_rule_scope.rs::max_flow_still_fires_on_a_real_over_flowing_move`, `core/tests/verify_rule_scope.rs::max_flow_ignores_an_e_only_unretract` | F30, F66 |
+| REQ-19 | With `--monotonic-z`, a fall of Z anywhere in a move is an error. | verify | ST-01 | `core/tests/verify_contracts.rs::z_decrease_is_flagged_when_monotonic_required`, `core/tests/verify_contracts.rs::a_spline_that_dips_and_returns_is_not_monotonic` | - |
+| REQ-20 | The path that verify judges is the path that emit writes. | verify, emit | ST-01 | - | F37 |
+| REQ-21 | Retraction limits judge a retraction in place, not a wipe. | verify | ST-16 | `core/tests/verify_rule_scope.rs::retraction_rules_ignore_a_wipe_while_retracting`, `core/tests/verify_rule_scope.rs::retraction_rules_still_fire_on_a_pure_retract`, `core/tests/verify_contracts.rs::excessive_retraction_distance_is_flagged`, `core/tests/verify_contracts.rs::excessive_retraction_speed_is_flagged` | F31 |
+| REQ-22 | First-layer limits judge the lowest printed layer, wherever it stands in the file. | verify | ST-17 | `core/src/verify.rs::later_lower_layer_replaces_provisional_first_layer_findings`, `core/tests/verify_contracts.rs::first_layer_height_out_of_range_is_flagged`, `core/tests/verify_contracts.rs::first_layer_speed_out_of_range_is_flagged` | - |
+| REQ-23 | Verbatim G-code in a design is always reported as not checked. | verify | - | `core/src/verify.rs::manual_gcode_is_always_reported_as_unmodeled` | - |
+| REQ-24 | A finding about an imported file names the line of the file. | verify, CLI | - | `cli/tests/cli.rs::review_gcode_reports_findings_with_source_lines` | - |
+| REQ-25 | A rewrite in mode `safe` makes the same moves with the same filament and speed as its source. | rewrite | ST-01, ST-06, ST-07 | `core/tests/gcode_feed_and_homing.rs::the_slicer_corpus_survives_a_safe_rewrite`, `core/tests/gcode_feed_and_homing.rs::generated_programs_survive_a_safe_rewrite` | F58 |
+| REQ-26 | After a line that may have moved the machine, the rewrite relies on no earlier position. | rewrite | ST-01, ST-02 | `core/tests/gcode_feed_and_homing.rs::homing_forgets_every_axis`, `core/tests/gcode_feed_and_homing.rs::an_origin_reset_is_not_a_known_position`, `core/tests/gcode_feed_and_homing.rs::machine_frame_moves_offsets_and_tool_changes_are_not_guessed_at` | - |
+| REQ-27 | After a line that may have changed `E` or a mode, the rewrite does not restate the old one. | rewrite | ST-03, ST-04, ST-05, ST-06 | `core/tests/gcode_feed_and_homing.rs::an_unknown_extruder_coordinate_is_not_restated`, `core/tests/gcode_feed_and_homing.rs::modes_hidden_in_the_text_of_a_command_are_unknown` | F63 |
+| REQ-28 | A copied line runs in the units, modes, `E` coordinate, flow and feedrate it was written for. | rewrite | ST-03, ST-04, ST-05, ST-06, ST-07, ST-13 | `core/tests/gcode_feed_and_homing.rs::preserved_lines_run_in_the_units_and_modes_they_were_written_in`, `core/tests/gcode_feed_and_homing.rs::generated_prints_survive_every_mode` | - |
+| REQ-29 | Every line that is not plain motion is copied unchanged, in its place. | rewrite | - | `cli/tests/cli.rs::rewrite_gcode_preserves_non_motion_source_lines`, `cli/tests/cli.rs::rewrite_gcode_sees_moves_beside_other_commands` | F64 |
+| REQ-30 | Optimising keeps every retraction and its prime, and prints no layer before one below it. | optimise | ST-16 | `core/tests/gcode_feed_and_homing.rs::a_retraction_before_a_travel_survives_coasting_and_reordering`, `core/tests/gcode_feed_and_homing.rs::a_higher_layer_is_not_printed_before_a_lower_one`, `core/tests/gcode_feed_and_homing.rs::generated_prints_survive_every_mode` | F8 |
+| REQ-31 | Moves are merged only if the filament for each millimetre stays the same. | optimise | - | `core/tests/gcode_feed_and_homing.rs::a_bead_is_not_mixed_with_the_wipe_or_the_thinner_bead_after_it` | F9 |
+| REQ-32 | Optimising does not change the shape of the part. | optimise | ST-01 | `core/tests/disabled_outputs.rs::a_square_survives_every_optimisation_pipeline`, `core/tests/disabled_outputs.rs::a_square_survives_every_gated_mode`, `core/tests/gcode_feed_and_homing.rs::generated_prints_survive_every_mode` | F67 |
+| REQ-33 | An optimised span that breaks a rule its source kept is thrown away. | optimise, verify | - | `core/tests/rewrite_balanced_max_gate.rs::balanced_rejected_when_adaptive_speed_drops_below_min`, `core/tests/rewrite_balanced_max_gate.rs::max_rejected_under_monotonic_z` | - |
+| REQ-34 | An emitted program states the units, the distance mode and the mode of `E` its numbers are written in. | emit | ST-03, ST-04, ST-05 | - | F43 |
+| REQ-35 | What emit cannot or does not write (temperature, fan, tool, start and end G-code of the profile) it reports. | emit | ST-10, ST-12, ST-15 | - | F34, F61 |
+| REQ-36 | After verbatim G-code, emit states position, feedrate and `E` again. | emit | ST-01, ST-06, ST-07 | - | F54 |
+| REQ-37 | An unknown value is never written as a number, so there is no `F0`. | emit, optimise | ST-07 | - | F7, F55 |
+| REQ-38 | A value that is not finite, or an arc without an end, refuses the program and leaves no file. | emit, CLI | - | `core/tests/emit_rejects_unrepresentable.rs::no_emitted_word_ever_carries_nan_or_inf`, `core/tests/emit_rejects_unrepresentable.rs::arc_without_an_explicit_endpoint_is_refused`, `cli/tests/cli.rs::emit_leaves_no_file_behind_when_the_program_is_refused` | - |
+| REQ-39 | A dwell is written in the words of the target firmware. | emit | - | `core/src/emit/tests.rs::test_dwell_firmware_flavors` | - |
+| REQ-40 | Reading `DRY1` as a stream needs memory that does not grow with the file. | simulate, verify | - | `core/tests/memory_scale.rs::dry1_streaming_is_bounded_memory` | - |
+| REQ-41 | An arc keeps its centre, direction and change of height through import and emit. | import, emit | ST-01, ST-09 | `core/src/gcode/lift.rs::imports_arcs_with_ij_offsets`, `core/tests/conformance_roundtrip.rs::roundtrip_conformance_byte_for_byte`, `core/src/emit/tests.rs::travel_arcs_emit_arc_commands_without_extrusion`, `core/tests/spec_vectors.rs::spec_vectors_match_or_update` | F68 |
+| REQ-42 | Importing what emit wrote gives the same moves and filament. | import, emit | ST-01, ST-06 | `core/tests/conformance_roundtrip.rs::roundtrip_conformance_byte_for_byte`, `core/tests/channels.rs::authored_retractions_emit_extruder_moves_and_have_time`, `core/tests/gcode_feed_and_homing.rs::generated_programs_survive_a_safe_rewrite` | F43 |
+| REQ-43 | Simulated time, length and filament follow from the moves. A move without a feedrate has no time. | simulate | ST-07 | `core/tests/conformance_simulate.rs::simulate_matches_the_fullcontrol_oracle`, `core/tests/simulate_metrics_refinement.rs::native_simulate_refines_generated_lean_simulate_corpus` | - |
+| REQ-44 | A file in which verify finds an error is not uploaded, unless forced. | CLI, verify | - | - | F65 |

@@ -19,8 +19,11 @@ slicer files from 3 slicers.
 | #386 | Frozen and deferred features say so, or refuse to run | done, #405 |
 | #402 | The same for Studio, the MCP server and the posts | done, #406 |
 | #407 | Metrics follow the latest cards and show the trend of open defects | done, #409 |
-| #408 | The system in `docs/system.md`: parts, state, requirements, and the `Program` IR | next |
+| #408 | The system in `docs/system.md`: parts, state, requirements, and the `Program` IR | done, #410 |
 | #391 | Follow-ups from the rewrite review | waits |
+
+**Next, decided by the owner (2026-12-29), issues not opened yet:** first the verify card (unknown values: F28 to F31, F60),
+then the import card (F32, F35, the position part of F57), see [ADR 0004](adr/0004-program-ir.md). #391 waits for both.
 
 **Deferred by the owner (2026-12-29):** CNC. The LinuxCNC comparison stays in CI, nothing new is built.
 

@@ -81,6 +81,8 @@ function publicSourceManifestPlugin(): Plugin {
 }
 
 export default defineConfig({
+  // Playwright leaves Markdown reports of failed tests here; they are not pages.
+  srcExclude: ['test-results/**', 'playwright-report/**'],
   title: 'Dry',
   description: publicDocumentationBuild
     ? 'Documentation for the Dry proprietary toolpath compiler.'

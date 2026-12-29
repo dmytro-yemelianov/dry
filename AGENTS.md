@@ -7,6 +7,7 @@ Parametric design/CAM DSL: a Rust engine (`crates/core`) that resolves feature-b
 1. [`docs/workflow.md`](docs/workflow.md): how work is chosen, checked and reported.
 2. [`docs/status.md`](docs/status.md): the board. Work only on its `next` or `running` card, one at a time.
 3. The card (a GitHub issue).
+4. [`docs/system.md`](docs/system.md): the parts, the machine state and the rules they must hold, for a card that changes behaviour.
 
 Known defects are in [`docs/findings.md`](docs/findings.md). Do not start work in a frozen or deferred area.
 

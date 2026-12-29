@@ -1,0 +1,182 @@
+# ADR 0004 — one internal program IR and one machine state
+
+- **Status:** Proposed
+- **Date:** 2026-12-29
+- **Workstream:** Core re-verification, 3-axis printing (#408)
+
+## Decisions of the owner
+
+**Decided on 2026-12-29: the order.** First verify learns to handle unknown values (F28 to F31, F60), then today's import is
+repaired (F32, F35, the position part of F57), then the move to `Program` begins. The
+other order gives false errors, see [Migration](#migration). This ADR itself is still a proposal.
+
+**Open:**
+
+1. **When do emitted programs state modes and heaters by default?** Both need new vectors. Recommended: units and modes
+   first, after step 6 is checked; heaters, fan and tool later, because a wait in the wrong place is a new risk.
+2. **What happens without a known firmware?** Recommended: report the lines that firmwares read differently, assume none.
+   First measure on the corpus how much becomes unknown.
+3. **Does the import card also repair F56?** The decided order names F32, F35 and F57 only. Recommended: yes. Without it that
+   card makes results worse, see step 3.
+4. **What does import do with absolute `E` after a tool change?** Refuse the file, guess, or keep the number and report the
+   line. Recommended: report, see [below](#migration).
+
+## Context
+
+Import, rewrite, verify and emit each keep their own idea of the machine. [system.md](../system.md) lists the
+fields (`ST-*`), who tracks them, and where they disagree. The same mistake is therefore made and repaired once per
+part: rewrite knows that `G28` makes the position unknown, import does not (F32), and emit does not after verbatim
+G-code (F54). `Toolpath` cannot settle it. It holds moves, not commands, and has no place for "unknown, because".
+
+## Decision
+
+An internal `Program` between text or design and every consumer, and one function that moves the state.
+
+```
+G-code ── read(line, firmware) ──┐
+                                 ├─> events ── step(state, event) ──> state before and after each event
+Toolpath ── events_of(segments) ─┘                    │
+                                                      └─> Toolpath, findings, G-code, rewritten lines
+```
+
+**Events.** `Move`, `Home`, `SetPosition`, `SetMode`, `SetHeater` (tool or bed, wait or not), `SetFan`, `SetFlow`,
+`SelectTool`, `Dwell`, `Opaque`. Each has its source line and its position in the line; a line gives none, one or
+several. `Opaque` keeps the text and a set of the fields it may change.
+
+**Values.** `Known(v)` or `Unknown(reason)`. Reasons: not stated yet, changed by line N, firmwares differ, not in the
+IR. Arithmetic with an unknown value gives an unknown value with the first reason.
+
+**State.** ST-01 to ST-15 of system.md. Position is kept in the file's coordinates, with a separate offset to the
+machine's (ST-02), because `bounds` needs the latter (F59). What verify derives from moves (ST-16, ST-17) stays there.
+
+**Public contracts.** `Toolpath` is a projection of `Program`. Dry IR v0, `DRY*`, schemas, SDKs and conformance vectors
+do not change. `Program` stays `pub(crate)` until all four parts use it; making it public is another decision.
+
+### Changes to the design as first proposed
+
+1. **Firmware belongs to `read`, with one exception.** The proposal was `step(state, event, firmware)`. But already the
+   split of a line depends on it: `M104 S20 M106 S255` is two commands on RepRapFirmware and one on Marlin and Klipper.
+   So does the meaning, see the [table](#commands-that-firmwares-read-differently). `read` puts that into the event.
+   The exception is the mode of `E`: on Klipper `E` is relative if *either* `M83` or `G91` holds, and `G90` brings `M82`
+   back. No single event can say that. So the state keeps the distance flag, the `E` flag, and whether distance governs
+   `E`, which the firmware sets once at the start; `SetMode` changes the flags its command changes.
+2. **Without a known firmware** `read` compares the three. Where they agree there is no question; where they differ the
+   field becomes `Unknown(firmwares differ)` and the line is reported. Import has no firmware parameter today; the CLI
+   takes it from the profile, the SDKs need an optional one.
+3. **`Opaque` does not always make everything unknown.** Rewrite has a tested list of harmless commands and of those that
+   change only the position (`effect_of`). That list becomes the field set. A list of what is harmless fails safe, with one
+   limit: a Klipper macro may replace a known command (`rename_existing`), and the file does not show it. `printer.cfg` does.
+4. **The start state is an assumption, and is said once.** The firmware sources give power-on values, not a reset at the
+   start of a job. Starting with everything unknown would reject files that never state `G90`. So `start()` uses the
+   power-on modes, `E` 0 and flow 100 %, as rewrite does today, and the report names the fields that were never stated.
+   Position, feedrate and temperatures start unknown.
+5. **`Program` is a stream of events, not a list.** See Memory.
+
+### Commands that firmwares read differently
+
+The start of the table that step 4 completes, from the source of the versions named in system.md. One cell was not found.
+
+| Command | Klipper | Marlin | RepRapFirmware |
+|---|---|---|---|
+| `G90`, `G91` | distance; `E` is relative while `G91` holds | distance and the mode of `E`; the last of `G90`, `G91`, `M82`, `M83` counts | distance only |
+| `G92` alone | `SetPosition` 0 on all axes | nothing | nothing |
+| `M109 R210` | `SetHeater` 0, no wait | `SetHeater` 210, wait | `SetHeater` 210, wait |
+| `G4 S2` | `Dwell` 0 | `Dwell` 2 s | `Dwell` 2 s |
+| `M106 S1` | `SetFan` 1/255 | `SetFan` 1/255 | ? |
+| `M106 P2 S255` | part fan | fan 2 | fan 2 |
+| `M221`, then a retraction in place | scaled | scaled | not scaled |
+| `T1` | nothing built in; a macro gives `Opaque` | `SelectTool`, position kept by default | `SelectTool` and its macros, `Opaque` |
+| `M104 S20 M106 S255` | first command only | first command only | both |
+| a letter twice, `G1 X1 X2` | the last | the last | the first |
+
+### Designs authored in Dry
+
+They need no second lowering. `events_of` reads segments in order and gives an event for each change of temperature, fan,
+flow and tool, and `Opaque` for `ManualGcode`. The same adapter serves IR from JSON, `DRY1` and the SDKs, so `verify` and
+`emit` have one route. Emit compares the state the machine has with the state the next move needs, and writes
+the difference; units, `G90` and `M83` or `M82` are then differences to an unknown start (F43), and heaters, fan and tool
+to the last value (F34).
+
+Two things the IR does not say, and `events_of` cannot invent: whether a temperature is waited for, and the bed. The wait
+needs a rule (proposed: wait before the first extrusion with a tool, do not wait after), the bed stays with the start G-code.
+
+**Emitting this by default changes the output that the conformance vectors and `emit_reproduces_the_fixture_gcode` fix.** So
+it starts as an option, and changing the default is a contract decision of the owner, with new vectors, not a part of step 6.
+
+### Memory
+
+The proposal said that streaming import and `DRY1` promise bounded memory. **For import this does not hold today:** it
+collects every line, keeps them all, and scans the whole file for jumps and labels before it lifts the first
+(`import_parsed_gcode_with_map`, `ControlFlow::scan`). [ADR 0003](0003-hosted-verification-service.md) measured 43 to 50
+times the size of the input. The promise ([13](../13-performance-and-scale.md)) is for `DRY1` through the stream functions.
+
+- `events_of` and `step` hold one state, bounded by the number of tools, so the `DRY1` promise (REQ-40) stays.
+- Import must not need more than now: events are consumed as they are made, never stored next to lines and segments.
+- Import with bounded memory would need two passes over the file. That is another card.
+
+## Migration
+
+One card each, in this order. A step may start when the one before it is merged. A step can be undone alone, by reverting
+its merge, only while it is the latest; after that the later ones go first.
+
+Unknown values must be understood by verify before import produces more of them. In a copy where import only forgets the
+position at `T1`, `G28` and unknown commands, `M83`, `G1 X10 Y10 Z0.2 F6000`, `T1`, `G1 X11 F1200`, `G1 X11.5 Y100 E3` fails
+`max-flow` with 289 mm³/s (F30), and the Bambu cube loses 106 of 293 `monotonic-z` findings without a word (F29).
+
+| Step | What | Accepted when | Closes | May it be released alone? |
+|---|---|---|---|---|
+| 1 | This text and system.md | the owner accepts it | none | yes, text only |
+| 2 (decided) | Today's verify reports what it cannot check and judges each check only from the values that check needs: after `G28`, `G1 X500` stays a `bounds` error | REQ-14 and REQ-15 have a test for every rule | F28, F29, F30, F31, F60 | yes: files with unknown values already exist |
+| 3 (decided) | Today's import forgets the position where rewrite does, and loses no command. Proposed in addition: a relative move from an unknown position is left out and reported (F56) | the example above gives "not checked", no error; every finding that goes is replaced by a report; the rewrite of the corpus stays the same in every mode | F32, F35, F57 for the position; F56 if the owner agrees | only after step 2 or with it, and only with F56: see below |
+| 4 | Types, `read`, `step`, `events_of`; used by nothing | on the corpus and on written cases for F32, F35, F56 to F59 the state after each line equals Klipper's, for every command Klipper has | none | yes: nothing changes |
+| 5 | Verify through `step`, fed by `events_of` | the same findings as after step 3; REQ-40 unchanged | none | yes: same findings |
+| 6 | Emit through `step` | vectors byte-identical without the new option; with it, import of the output gives the same state for each move | F54, F55; with the option F34, F43, F61 | yes; the option stays off until open decision 1 |
+| 7 | Import through `read` and `step`, the old import beside it in CI; verify reads its `Program` for G-code | the same `Toolpath` and reported lines on corpus, vectors and generated programs, except for listed lines, each with its finding; the rewrite of the corpus stays the same in every mode | F58; F59 for G-code; F57 for filament as below | only with verify on `Program` in the same release: before that, `bounds` has no offset and nothing says "filament not known" |
+| 8 | Rewrite through `step` | the tests of `gcode_feed_and_homing.rs` and the comparison with Klipper pass unchanged | F63, F58 for the rewrite | yes, but motion after `T1` is then copied until the file states its modes again |
+| 9 | Delete `LiftState`, `SourceState`, `Known`, `Effect`, `ModalState` | no other code keeps a field of ST-01 to ST-15 | none | yes; it is the end of the way back |
+
+**Filament after a tool change with absolute `E` (F57).** It concerns the first absolute `E` after the change; relative `E` only
+through the flow factor. Dry IR v0 has no unknown `filament` or `volume`, so import can
+
+- refuse the file: safe, but it refuses files that print well;
+- guess, as Klipper does it: a wrong number for another firmware or macro, without notice;
+- keep today's number and report the line as "filament not known". Recommended. Verify reads "unknown" from `Program`;
+  a caller that has only the IR still sees a plain number, so for it this part of F57 stays open, with F62.
+
+**Step 3 needs F56.** `M83`, `G90`, `G1 X100 Y100 Z10 F6000`, `T1`, `G91`, `G1 X-5`, `G90`, `G1 X95 Y120 E1 F1200` gives no
+finding today, and emit writes `G1 X95`. If import only forgets the position at `T1`, it takes `G1 X-5` as a move from 0: two
+false `bounds` errors, and emit sends the machine to X-5.
+
+**A move with unknown ends (F56)** has no form in the IR: with all three ends `null`, emit writes only `G1 F4800`, and that
+is also how a line with nothing but a feedrate looks. So step 3 leaves such a move out and reports its line, and the CLI does not
+emit from an import with such a line. An SDK caller does not see the report before F62 is repaired.
+
+**An offset (F59)** exists only in G-code. Imported IR has no `G92`, so whoever has only the IR still sees
+the file's coordinates, and emit from it sends the machine to them. Step 7 has to report the line for them too.
+
+**Not closed by this:** F33 (the resolver gives an unretract volume 0), F37 (IR that contradicts itself; needs a check of
+the IR), F6 (the firmwares disagree; needs the firmware and a printer), F62 (the IR has no place for commands left out), F10
+(parsing of comments), F64 (line ends), the missing tests (F65 to F68), F36, F40 and F53. F7 may go with F55, but was never
+reproduced.
+
+**Step 4 needs more than the harness has.** `tools/klipper` records positions, filament, speed and the command lines. It does
+not record modes, `E` base, flow, heater targets or fan, has one extruder, and runs on Linux only. It shows nothing
+about Marlin or RepRapFirmware; for those `read` rests on their source, line by line, until there is a program to ask.
+
+## Alternatives considered
+
+- **Repair each finding in its part.** Least work for each, and F32 and F35 could be closed sooner. It keeps four models, and
+  #383 and #385 showed that each repair uncovers the next difference. Right for defects that cannot wait: steps 2 and 3.
+- **Put unknown values and commands into Dry IR (v1).** One type for all, but it changes the schema, the SDKs and the
+  vectors before the model has proved itself. Possible later, from a working `Program`.
+- **A side table from segment to "why unknown".** Smaller, but commands between moves still have no place, so emit gains nothing.
+- **Give every part `SourceState` from rewrite.** The closest existing code, but it has no heaters, fan or tool, and it is
+  tied to what may be copied. Its rules are taken over (`effect_of`), not its type.
+- **Let Klipper read the file.** Exact for Klipper only, GPL, Python and Linux. It stays an independent check.
+
+## Consequences
+
+- An unknown command costs the checks after it until the file states its values again, and verify will report more. On the
+  seven slicer files, forgetting the position alone changed no rewrite in any mode; the reports are to be counted in step 3.
+- `Toolpath` has no place for the reason. A caller that has only IR gets "not in the IR" as the reason.
+- Bit-identical output in step 7 needs the arithmetic of today's import in the same order.

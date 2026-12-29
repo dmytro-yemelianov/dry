@@ -24,6 +24,15 @@ FINDINGS = """| ID | Kind | What | Where | Evidence | State |
 """
 BOARD = "| Card | What | State |\n|---|---|---|\n| #10 | one | done, #11 |\n| #12 | two | next |\n"
 
+SYSTEM = """| ID | Rule | Applies to | State | Tests | Open findings |
+|---|---|---|---|---|---|
+| ST-01 | not a requirement | | | `a.rs::b` | |
+| REQ-01 | met | import | ST-01 | `a.rs::b`, `a.rs::c` | |
+| REQ-02 | partly met | import | | `a.rs::b` | F1 |
+| REQ-03 | broken | import | | | F1 |
+| REQ-04 | the finding is no longer open | import | | `a.rs::b` | F4 |
+"""
+
 
 def run(workflow, mins, conclusion="success"):
     return {"workflow": workflow, "commit": "a" * 12, "conclusion": conclusion, "seconds": mins * 60}
@@ -32,6 +41,7 @@ def run(workflow, mins, conclusion="success"):
 def data():
     return {
         "findings": metrics.findings(FINDINGS), "board": metrics.board(BOARD), "status_lines": 30, "unread": [],
+        "requirements": metrics.requirements(SYSTEM),
         "corpus": [{"slicer": "OrcaSlicer 2.4", "printer_profile": "A"}, {"slicer": "OrcaSlicer 2.5", "printer_profile": "B"}],
         "cards": [{"issue": 10, "pr": 11, "review_rounds": 2, "escaped": []}],
         "github": {"collected_at": "2026-12-29T10:00Z", "required_checks": ["core"],
@@ -50,6 +60,23 @@ class Figures(unittest.TestCase):
         self.assertEqual(figure(data(), "Known, reproduced"), ("1 (F1)", "0", False))
         self.assertEqual(figure(data(), "Other open")[0], "2")
         self.assertEqual(figure(data(), "Fixed")[0], "1")
+
+    def test_requirements_with_a_test_and_no_open_finding(self):
+        self.assertEqual(figure(data(), "Requirements with a test")[0], "2 of 4")
+        d = data()
+        d["requirements"] = []
+        self.assertEqual(figure(d, "Requirements with a test")[0], "0 of 0")
+
+    def test_open_core_findings_without_a_requirement(self):
+        name = "Open core findings not linked"
+        self.assertEqual(figure(data(), name)[0], "2 (F2, F3)")   # F4 is fixed, F5 frozen, F1 linked
+        d = data()
+        for where, core in (("`tools/card.py`", False), ("`web/a.ts`, `sdk/mcp`", False), ("`emit/gcode.rs`, `web/a.ts`", True),
+                            ("[limitations](14.md)", True), ("`crates/core/tests/a.rs`", True), ("`crates/cli/a.rs`", False)):
+            d["findings"][1]["where"] = where
+            self.assertEqual(figure(d, name)[0], "2 (F2, F3)" if core else "1 (F3)", where)
+        d["requirements"][0]["findings"] = ["F2", "F3"]
+        self.assertEqual(figure(d, name)[0], "0")
 
     def test_versions_of_one_slicer_are_one_slicer(self):
         self.assertEqual(figure(data(), "Slicers they")[0], "1 (OrcaSlicer)")
@@ -247,6 +274,11 @@ class Rows(unittest.TestCase):
         for row in ("| **F9** | defect | a | b | reproduced | open |", "| [F9](x) | defect | a | b | reproduced | open |",
                     "F9 | defect | a | b | reproduced | open |", "| F9 | defect | open |", "| F9 | defect | a | b | c | d | open |"):
             self.assertEqual(metrics.unread(FINDINGS + row + "\n", r"F\d+"), [row[:60]])
+
+    def test_a_requirement_row_that_would_be_skipped_is_named(self):
+        self.assertEqual(metrics.unread(SYSTEM, metrics.ITEM), [])
+        for row in ("| REQ-5 | a | b | | | F1 |", "| REQ-05 | a | b | | F1 |"):
+            self.assertEqual(metrics.unread(SYSTEM + row + "\n", metrics.ITEM), [row])
 
 
 class Page(unittest.TestCase):
