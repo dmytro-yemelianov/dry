@@ -28,13 +28,15 @@ SYSTEM = "docs/system.md"
 RECORDS, GITHUB = "docs/metrics/records.json", "docs/metrics/github.json"
 CORPUS = "conformance/slicer-corpus/MANIFEST.json"
 LAST = 5   # pace and review are read over the latest cards, so that an old habit does not hide a change
+GH_TIMEOUT = 60   # seconds for one call
 STATES = ("open", "deferred", "frozen", "disabled", "fixed")
 KINDS = ("defect", "gap", "test", "unknown")
 CARD_STATES = ("done", "next", "running", "waits", "blocked")
 
 
 ITEM = r"(?:SYS|ST|REQ)-\d{2}"
-COLUMNS = {r"F\d+": 6, r"#\d+": 3, ITEM: 6}   # of a findings row, a board row and a row of docs/system.md
+CARD = r"#\d+|-"   # "-": a card the owner has decided, before its issue exists
+COLUMNS = {r"F\d+": 6, CARD: 3, ITEM: 6}   # of a findings row, a board row and a row of docs/system.md
 # A place in findings.md without one of these folders is in crates/core.
 OUTSIDE = re.compile(r"(crates/(?!core/)|(containers|deploy|docs|functions|integrations|py|sdk|services|tools|web)/)")
 
@@ -72,9 +74,11 @@ def findings(text):
 def board(text):
     """-> [{issue, state, pr}]"""
     out = []
-    for r in table(text, r"#\d+"):
+    for r in table(text, CARD):
+        if not r[-1].strip("-:"):   # a separator line with one dash a cell
+            continue
         pr = re.search(r"#(\d+)", r[-1])
-        out.append({"issue": int(r[0][1:]), "state": re.split(r"[ ,;]", r[-1])[0], "pr": int(pr[1]) if pr else None})
+        out.append({"issue": int(r[0][1:]) if r[0] != "-" else None, "state": re.split(r"[ ,;]", r[-1])[0], "pr": int(pr[1]) if pr else None})
     return out
 
 
@@ -95,7 +99,7 @@ def load(root=ROOT):
 
     log, status, system = read(FINDINGS), read(STATUS), read(SYSTEM)
     return {"findings": findings(log), "board": board(status), "status_lines": len(status.splitlines()),
-            "unread": [f"{FINDINGS}: {x}" for x in unread(log, r"F\d+")] + [f"{STATUS}: {x}" for x in unread(status, r"#\d+")]
+            "unread": [f"{FINDINGS}: {x}" for x in unread(log, r"F\d+")] + [f"{STATUS}: {x}" for x in unread(status, CARD)]
             + [f"{SYSTEM}: {x}" for x in unread(system, ITEM)],
             "requirements": requirements(system),
             "corpus": json.loads(read(CORPUS))["files"], "cards": json.loads(read(RECORDS))["cards"],
@@ -129,11 +133,13 @@ def problems(d):
     for c in d["board"]:
         if c["state"] not in CARD_STATES:
             out.append(f"card #{c['issue']}: unknown state '{c['state']}'")
+        if c["state"] == "done" and c["issue"] is None:
+            out.append("a card without an issue is done")
         if c["state"] == "done" and not c["pr"]:
             out.append(f"card #{c['issue']} is done without a pull request number")
     if sum(c["state"] in ("next", "running") for c in d["board"]) > 1:
         out.append("more than one card is next or running")
-    issues = [c["issue"] for c in d["board"]]
+    issues = [c["issue"] for c in d["board"] if c["issue"] is not None]
     out += [f"card #{i} is on the board twice" for i in sorted({i for i in issues if issues.count(i) > 1})]
     recorded = [(c["issue"], c["pr"]) for c in d["cards"]]
     out += [f"#{p} is the pull request of two cards" for p in sorted({p for i, p in set(recorded) if len({j for j, q in recorded if q == p}) > 1})]
@@ -165,6 +171,33 @@ def open_defects(log):
 def minutes(a, b):
     t = [datetime.fromisoformat(x.replace("Z", "+00:00")) for x in (a, b)]
     return (t[1] - t[0]).total_seconds() / 60
+
+
+def defects(log):
+    return {f["id"]: f["state"] for f in findings(log) if f["kind"] == "defect"}
+
+
+def changes(before, after):
+    """The defects a change of the findings log recorded as found and as fixed; not known where the log began."""
+    if before is None:
+        return {"found": None, "fixed": None}
+    old, new = defects(before), defects(after)
+    order = sorted(new, key=lambda i: int(i[1:]))
+    return {"found": [i for i in order if i not in old], "fixed": [i for i in order if new[i] == "fixed" != old.get(i)]}
+
+
+def full_checks(body):
+    """What card.py merge wrote about the runs of the full check, or None."""
+    said = re.search(r"(?m)^Full-checks: (\d+), (\d+) passed\r?$", body)
+    return {"run": int(said[1]), "passed": int(said[2])} if said else None
+
+
+def known_of(values, cards, figure):
+    """`figure` over the values that are known, of one for each card."""
+    have = [v for v in values if v is not None]
+    if not have:
+        return "not known"
+    return figure(have) + (f" ({len(have)} of {cards} cards known)" if len(have) < cards else "")
 
 
 def median(values):
@@ -216,6 +249,11 @@ def figures(d):
     escaped = [f for c in d["cards"] for f in c.get("escaped", [])]
     add("Quality", "Recorded defects that a finished card brought in", str(len(escaped)), "0", not escaped)
 
+    for key in ("found", "fixed"):
+        lists = [p.get(key) for p in recent]
+        add("Quality", f"Defects {key}, {n}", known_of(lists, len(recent), lambda v: str(sum(map(len, v)))))
+    add("Quality", f"Defects brought in, {n}", str(sum(len(c.get("escaped", [])) for c in cards[-LAST:])))
+
     days = {p["merged"][:10] for p in merged}
     add("Pace", "Cards merged", f"{len(merged)} on {len(days)} day{'s' * (len(days) != 1)}")
     add("Pace", f"First commit to merge, median, {n}", f"{median([minutes(p['first_commit'], p['merged']) for p in recent])} min")
@@ -226,6 +264,8 @@ def figures(d):
         add("Pace", "Slowest workflow on the latest pull request", f"{slow['workflow']}, {round(slow['seconds'] / 60)} min")
     clean = [p for p in merged if all(r["conclusion"] != "failure" for r in p["runs"])]
     add("Pace", "Pull requests with no failed CI run", f"{len(clean)} of {len(merged)}", "all", len(clean) == len(merged))
+    runs = [p["full_checks"]["run"] if p.get("full_checks") else None for p in recent]
+    add("Pace", f"Full checks a card, average, {n}", known_of(runs, len(recent), lambda v: f"{sum(v) / len(v):.1f}"))
     add("Pace", f"Lines changed a card, median, {n}", str(median([p["added"] + p["removed"] for p in recent])))
     waiting = [f"#{c['pr']}" for c in d["cards"] if str(c["pr"]) not in prs]
     add("Pace", "Cards not in the GitHub data yet", ", ".join(waiting) or "0")
@@ -235,25 +275,38 @@ def figures(d):
 def render(d):
     lines = ["# Metrics", "",
              "Generated by `tools/metrics.py write`; do not edit. How they are used: [workflow.md](workflow.md).",
-             f"GitHub data as of {d['github']['collected_at']}."]
+             f"GitHub data as of {d['github']['collected_at']}.", "",
+             "Found and fixed: `defect` rows a card's merge added to [findings.md](findings.md), or turned to fixed.",
+             "Brought in: the card's `escaped` in `metrics/records.json`, also when a later card found it.",
+             "A gap that becomes a defect counts as found; a defect found and fixed in one card counts in both.",
+             "Full checks: runs of `card.py check`, those that stopped at a cheap step or were stopped included; a run "
+             "passed if it stamped its commit."]
     group = None
     for g, name, value, target, met in figures(d):
         if g != group:
             lines += ["", f"## {g}", "", "| Figure | Now | Target | Met |", "|---|---|---|---|"]
             group = g
         lines.append(f"| {name} | {value} | {target} | {'' if met is None else 'yes' if met else '**no**'} |")
-    lines += ["", "## Cards", "", "| Card | Pull request | Lines changed | Review rounds | First commit to merge | Open to merge | Open defects after it |",
-              "|---|---|---|---|---|---|---|"]
+    lines += ["", "## Cards", "", "| Card | Pull request | Lines changed | Review rounds | First commit to merge | Open to merge | Open defects after it "
+              "| Defects found | Defects fixed | Brought in | Full checks |",
+              "|---|---|---|---|---|---|---|---|---|---|---|"]
     for c in d["cards"]:
         p = d["github"]["pull_requests"].get(str(c["pr"]))
         times = [f"{round(minutes(p[k], p['merged']))} min" for k in ("first_commit", "opened")] if p else ["", ""]
         size, left = (p["added"] + p["removed"], p["open_defects"]) if p else ("", "")
-        lines.append(f"| #{c['issue']} | #{c['pr']} | {size} | {rounds(c, d['github']) or 'not known'} | {times[0]} | {times[1]} | {left} |")
+        found, fixed = ["" if not p else "not known" if p.get(k) is None else len(p[k]) for k in ("found", "fixed")]
+        ran = p and p.get("full_checks")
+        ran = f"{ran['run']}, {ran['passed']} passed" if ran else "not known"
+        lines.append(f"| #{c['issue']} | #{c['pr']} | {size} | {rounds(c, d['github']) or 'not known'} | {times[0]} | {times[1]} | {left} "
+                     f"| {found} | {fixed} | {len(c.get('escaped', []))} | {ran} |")
     return "\n".join(lines) + "\n"
 
 
 def gh(*args):
-    r = subprocess.run(["gh", *args], capture_output=True, text=True, cwd=ROOT)
+    try:
+        r = subprocess.run(["gh", *args], capture_output=True, text=True, cwd=ROOT, timeout=GH_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"gh {' '.join(args[:3])}: no answer in {GH_TIMEOUT} s")
     if r.returncode:
         raise RuntimeError(f"gh {' '.join(args[:3])}: {r.stderr.strip()}")
     return json.loads(r.stdout)
@@ -270,12 +323,32 @@ def first_attempt(run, jobs):
             "seconds": round(minutes(run["created_at"], max(ran)) * 60) if ran else 0}
 
 
+API = "repos/{owner}/{repo}"
+
+
+def log_at(commit):
+    return base64.b64decode(gh("api", f"{API}/contents/{FINDINGS}?ref={commit}")["content"]).decode("utf-8")
+
+
+def defect_changes(commit):
+    """What a merge changed in the findings log, against main as it was before (its first parent)."""
+    try:
+        before = log_at(gh("api", f"{API}/commits/{commit}")["parents"][0]["sha"])
+    except RuntimeError as e:
+        if "HTTP 404" not in str(e):
+            raise
+        before = None
+    return changes(before, None if before is None else log_at(commit))
+
+
 def collect(cards, known):
-    api = "repos/{owner}/{repo}"
+    api = API
 
     def defects_at(commit):
-        text = base64.b64decode(gh("api", f"{api}/contents/{FINDINGS}?ref={commit}")["content"]).decode("utf-8")
-        return len(open_defects(findings(text)))
+        return len(open_defects(findings(log_at(commit))))
+
+    def merge_of(n):
+        return gh("pr", "view", n, "--json", "mergeCommit")["mergeCommit"]["oid"]
 
     def one(n):
         try:
@@ -292,7 +365,8 @@ def collect(cards, known):
         return {
             "opened": p["createdAt"], "merged": p["mergedAt"], "added": p["additions"], "removed": p["deletions"],
             "first_commit": min(c["authoredDate"] for c in p["commits"]),
-            "open_defects": defects_at(p["mergeCommit"]["oid"]),
+            "open_defects": defects_at(p["mergeCommit"]["oid"]), **defect_changes(p["mergeCommit"]["oid"]),
+            "full_checks": full_checks(p["body"]),
             "review_rounds": int(said[1]) if (said := re.search(r"(?m)^Review-rounds: ([1-9]\d*)\s*$", p["body"])) else None,
             "runs": sorted((first_attempt(r, gh("api", f"{api}/actions/runs/{r['id']}/jobs?filter=all&per_page=100")["jobs"])
                             for r in runs), key=lambda r: (r["workflow"], r["commit"], r["conclusion"], r["seconds"]))}
@@ -300,7 +374,9 @@ def collect(cards, known):
     numbers = sorted({c["pr"] for c in cards} - {int(n) for n in known})
     for n, p in known.items():
         if "open_defects" not in p:   # saved before this figure existed
-            p["open_defects"] = defects_at(gh("pr", "view", n, "--json", "mergeCommit")["mergeCommit"]["oid"])
+            p["open_defects"] = defects_at(merge_of(n))
+        if "found" not in p:
+            p.update(defect_changes(merge_of(n)))
     with ThreadPoolExecutor(6) as pool:
         prs = known | {str(n): p for n, p in zip(numbers, pool.map(one, numbers)) if p}
     prs = {n: prs[n] for n in sorted(prs, key=int)}

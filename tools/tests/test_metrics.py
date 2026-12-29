@@ -119,6 +119,38 @@ class Figures(unittest.TestCase):
         d["findings"], old["open_defects"] = [], 0
         self.assertEqual(figure(d, "Change of that"), ("+0", "below 0", True))   # none left is good as well
 
+    def test_found_fixed_and_brought_in_with_sums_of_the_latest_cards(self):
+        d = self.six()
+        prs = d["github"]["pull_requests"]
+        prs["11"] |= {"found": ["F1"] * 50, "fixed": ["F1"] * 50, "full_checks": {"run": 50, "passed": 50}}
+        for n in range(20, 25):
+            prs[str(n)] |= {"found": ["F1", "F2"], "fixed": ["F4"], "full_checks": {"run": 3, "passed": 1}}
+        d["cards"][-1]["escaped"] = ["F1"] * 7   # the old card
+        d["cards"][0]["escaped"] = ["F1", "F2", "F3"]
+        self.assertEqual(figure(d, "Defects found, last")[0], "10")
+        self.assertEqual(figure(d, "Defects fixed, last")[0], "5")
+        self.assertEqual(figure(d, "Defects brought in, last")[0], "3")
+        self.assertEqual(figure(d, "Full checks a card")[0], "3.0")
+        self.assertEqual(figure(d, "Recorded defects that")[0], "10")
+        self.assertIn("| #24 | #24 | 9 | 1 | 18 min | 8 min | 4 | 2 | 1 | 3 | 3, 1 passed |", metrics.render(d))
+        prs["24"] |= {"found": None, "fixed": None, "full_checks": None}
+        self.assertEqual(figure(d, "Defects found, last")[0], "8 (4 of 5 cards known)")
+        self.assertEqual(figure(d, "Defects fixed, last")[0], "4 (4 of 5 cards known)")
+        self.assertEqual(figure(d, "Full checks a card")[0], "3.0 (4 of 5 cards known)")
+        self.assertIn("| #24 | #24 | 9 | 1 | 18 min | 8 min | 4 | not known | not known | 3 | not known |", metrics.render(d))
+
+    def test_figures_without_the_new_data_are_not_known(self):
+        d = data()
+        for name in ("Defects found, last", "Defects fixed, last", "Full checks a card"):
+            self.assertEqual(figure(d, name)[0], "not known")
+        self.assertIn("| 2 | not known | not known | 0 | not known |", metrics.render(d))
+
+    def test_the_page_says_what_is_counted(self):
+        page = metrics.render(data())
+        for said in ("A gap that becomes a defect counts as found", "found and fixed in one card counts in both",
+                     "runs of `card.py check`, those that stopped at a cheap step"):
+            self.assertIn(said, page)
+
     def test_a_card_row(self):
         self.assertIn("| #10 | #11 | 15 | 2 | 40 min | 25 min | 2 |", metrics.render(data()))
 
@@ -194,7 +226,7 @@ class Collect(unittest.TestCase):
         def gh(*args):
             url = args[1]
             if args[0] == "pr" and args[-1] == "mergeCommit":   # only for an entry without its count
-                self.assertEqual(args[2], "10")
+                self.assertIn(args[2], ("10", "11"))
                 return {"mergeCommit": {"oid": "c12"}}
             if args[0] == "pr":
                 if args[2] == "14":
@@ -204,7 +236,11 @@ class Collect(unittest.TestCase):
                 self.assertEqual(args[2], "12")   # 11 is not fetched again
                 return {"createdAt": "2026-12-29T01:00:00Z", "mergedAt": "2026-12-29T01:09:00Z", "additions": 1, "deletions": 2,
                         "commits": [{"authoredDate": "2026-12-29T00:50:00Z"}, {"authoredDate": "2026-12-29T00:30:00Z"}],
-                        "headRefName": "x", "body": "text\n\nReview-rounds: 2\n", "mergeCommit": {"oid": "c12"}}
+                        "headRefName": "x", "body": "text\n\nReview-rounds: 2\nFull-checks: 3, 1 passed\n", "mergeCommit": {"oid": "c12"}}
+            if url.endswith("/commits/c12"):
+                return {"parents": [{"sha": "c11"}]}
+            if url.endswith("?ref=c11"):
+                return {"content": base64.b64encode(Changes.HEAD.encode()).decode()}
             if "/contents/" in url:
                 self.assertTrue(url.endswith("?ref=c12"))
                 return {"content": base64.b64encode(FINDINGS.encode()).decode()}
@@ -221,12 +257,67 @@ class Collect(unittest.TestCase):
         finally:
             metrics.gh = real
         self.assertEqual(list(got["pull_requests"]), ["10", "11", "12"])
-        self.assertEqual(got["pull_requests"]["10"], {"kept": True, "open_defects": 1})
-        self.assertEqual(got["pull_requests"]["11"], {"kept": True, "open_defects": 4})
+        changed = {"found": ["F1", "F2", "F4", "F5"], "fixed": ["F4"]}
+        self.assertEqual(got["pull_requests"]["10"], {"kept": True, "open_defects": 1} | changed)
+        self.assertEqual(got["pull_requests"]["11"], {"kept": True, "open_defects": 4} | changed)
+        self.assertEqual({k: got["pull_requests"]["12"][k] for k in ("found", "fixed", "full_checks")},
+                         changed | {"full_checks": {"run": 3, "passed": 1}})
         self.assertEqual(got["pull_requests"]["12"]["open_defects"], 1)
         new = got["pull_requests"]["12"]
         self.assertEqual((new["first_commit"], new["review_rounds"], len(new["runs"])), ("2026-12-29T00:30:00Z", 2, 1))
         self.assertEqual(got["required_checks"], ["core"])
+
+
+class Changes(unittest.TestCase):
+    HEAD = "| ID | Kind | What | Where | Evidence | State |\n|---|---|---|---|---|---|\n"
+
+    def log(self, *rows):
+        return self.HEAD + "".join(f"| {i} | {kind} | a | `x` | reproduced | {state} |\n" for i, kind, state in rows)
+
+    def test_new_defects_are_found_and_newly_fixed_ones_are_fixed(self):
+        before = self.log(("F1", "defect", "open"), ("F2", "defect", "fixed, #1"), ("F3", "gap", "open"), ("F4", "defect", "open"))
+        after = self.log(("F1", "defect", "fixed, #2"), ("F2", "defect", "fixed, #1"), ("F3", "gap", "fixed, #2"),
+                         ("F4", "defect", "disabled"), ("F10", "defect", "open"), ("F9", "defect", "fixed, #2"), ("F11", "test", "open"))
+        self.assertEqual(metrics.changes(before, after), {"found": ["F9", "F10"], "fixed": ["F1", "F9"]})
+        self.assertEqual(metrics.changes(None, after), {"found": None, "fixed": None})   # the log began here
+
+    def test_read_from_the_merge_and_its_first_parent(self):
+        def gh(*args):
+            url = args[1]
+            if url.endswith("/commits/m"):
+                return {"parents": [{"sha": "p1"}, {"sha": "p2"}]}
+            if url.endswith("?ref=p1"):
+                if self.gone:
+                    raise RuntimeError(f"gh api x: gh: {self.gone}")
+                return {"content": base64.b64encode(self.log().encode()).decode()}
+            self.assertTrue(url.endswith("?ref=m"), url)
+            return {"content": base64.b64encode(self.log(("F1", "defect", "open")).encode()).decode()}
+        real, metrics.gh = metrics.gh, gh
+        self.addCleanup(setattr, metrics, "gh", real)
+        self.gone = None
+        self.assertEqual(metrics.defect_changes("m"), {"found": ["F1"], "fixed": []})
+        self.gone = "Not Found (HTTP 404)"
+        self.assertEqual(metrics.defect_changes("m"), {"found": None, "fixed": None})
+        self.gone = "HTTP 502"
+        with self.assertRaises(RuntimeError):
+            metrics.defect_changes("m")
+
+    def test_the_count_of_full_checks_is_read_exactly(self):
+        for body, want in (("a\n\nReview-rounds: 2\nFull-checks: 12, 3 passed\n", {"run": 12, "passed": 3}),
+                           ("Full-checks: 0, 0 passed\r\n", {"run": 0, "passed": 0}), ("no line", None),
+                           ("Full-checks: 3, 1 passed or so\n", None), ("see Full-checks: 3, 1 passed\n", None)):
+            self.assertEqual(metrics.full_checks(body), want, body)
+
+
+class Gh(unittest.TestCase):
+    def test_a_gh_that_hangs_is_given_up(self):
+        def run(cmd, **kw):
+            self.assertEqual(kw["timeout"], metrics.GH_TIMEOUT)
+            raise metrics.subprocess.TimeoutExpired(cmd, kw["timeout"])
+        real, metrics.subprocess.run = metrics.subprocess.run, run
+        self.addCleanup(setattr, metrics.subprocess, "run", real)
+        with self.assertRaisesRegex(RuntimeError, "no answer"):
+            metrics.gh("api", "x")
 
 
 class Problems(unittest.TestCase):
@@ -269,6 +360,16 @@ class Problems(unittest.TestCase):
 
 
 class Rows(unittest.TestCase):
+    def test_a_card_without_an_issue_is_read(self):
+        board = "| Card | What | State |\n|---|---|---|\n| - | new | next |\n|-|-|-|\n"
+        self.assertEqual(metrics.board(board), [{"issue": None, "state": "next", "pr": None}])
+        self.assertEqual(metrics.unread(board, metrics.CARD), [])
+        d = data()
+        d["board"] = metrics.board("| - | a | waits |\n| - | b | blocked |\n")
+        self.assertEqual(metrics.problems(d), [])
+        d["board"] = metrics.board("| - | a | done, #11 |\n")
+        self.assertIn("without an issue", "".join(metrics.problems(d)))
+
     def test_a_row_that_would_be_skipped_is_named(self):
         self.assertEqual(metrics.unread(FINDINGS, r"F\d+"), [])
         for row in ("| **F9** | defect | a | b | reproduced | open |", "| [F9](x) | defect | a | b | reproduced | open |",
