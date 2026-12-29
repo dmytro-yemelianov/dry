@@ -1,5 +1,5 @@
 {
- "collected_at": "2026-12-29T10:58Z",
+ "collected_at": "2026-12-29T11:16Z",
  "pull_requests": {
   "397": {
    "opened": "2026-12-28T23:46:16Z",
@@ -222,6 +222,46 @@
      "commit": "e23760635c67",
      "conclusion": "success",
      "seconds": 1312
+    }
+   ]
+  },
+  "404": {
+   "opened": "2026-12-29T11:08:53Z",
+   "merged": "2026-12-29T11:16:30Z",
+   "added": 1332,
+   "removed": 2,
+   "first_commit": "2026-12-29T10:54:08Z",
+   "review_rounds": 3,
+   "runs": [
+    {
+     "workflow": "CI",
+     "commit": "16d897da5482",
+     "conclusion": "success",
+     "seconds": 417
+    },
+    {
+     "workflow": "Codecov",
+     "commit": "16d897da5482",
+     "conclusion": "success",
+     "seconds": 153
+    },
+    {
+     "workflow": "Documentation & The Dry Book",
+     "commit": "16d897da5482",
+     "conclusion": "success",
+     "seconds": 65
+    },
+    {
+     "workflow": "Secret & Credential Scanning",
+     "commit": "16d897da5482",
+     "conclusion": "success",
+     "seconds": 31
+    },
+    {
+     "workflow": "verify-runner-ci",
+     "commit": "16d897da5482",
+     "conclusion": "success",
+     "seconds": 253
     }
    ]
   }

@@ -14,9 +14,11 @@ Dry provides analytic forward and inverse kinematics for standard machine topolo
 * **AB Head-Head**: $B = \text{atan2}(i, k)$, $A = \text{atan2}(j, \sqrt{i^2 + k^2})$
 * **BC Table-Table**: Reference five-axis model with singular cone hold at pole $k = \pm 1$.
 
+G-code with rotary words is [disabled](https://github.com/dmytro-yemelianov/dry/blob/main/docs/14-known-limitations.md#disabled-outputs)
+for now, because it is wrong. What remains is 3-axis output, which leaves the orientation out:
+
 ```python
-# Emit 5-axis G-code
-gcode_lines = design.gcode(five_axis=True, rotary_axes="bc")
+gcode_lines = design.gcode()
 ```
 
 ---

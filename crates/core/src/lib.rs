@@ -102,7 +102,7 @@ pub use gcode::{
     import_parsed_gcode, import_parsed_gcode_with_map, parse_gcode_lines, DistanceMode,
     ExtrusionMode, GcodeImportError, GcodeImportParams, GcodeModalState, GcodeMotionSpan,
     GcodeParseError, GcodeParser, GcodeRecord, GcodeRewriteSpan, GcodeWord, ImportedGcode,
-    MotionMode, MotionRecord, ParsedGcodeLine, ProcessCommand, StateCommand, UnitMode,
+    MotionMode, MotionRecord, ParsedGcodeLine, ProcessCommand, ProgramKind, StateCommand, UnitMode,
 };
 pub use generate::{
     drape_design, drape_ops, generate_chamfer_ops, generate_corner_rest_machining_ops,
@@ -152,8 +152,8 @@ pub use quality::{
     evaluate_mrr, evaluate_surface_quality, MrrReport, SurfaceQualityReport,
 };
 pub use recommend::{
-    apply_executable, classify, ActionKind, Classified, ContractField, ContractOverride,
-    ExecutableAction, ExecutionResult, MetricSnapshot, Recommendation, Verdict,
+    apply_executable, classify, classify_for_program, ActionKind, Classified, ContractField,
+    ContractOverride, ExecutableAction, ExecutionResult, MetricSnapshot, Recommendation, Verdict,
 };
 pub use report::{
     BatchFileResult, BatchStatus, LicenseStamp, LocatedFinding, ReviewBatch, ReviewReport,

@@ -15,8 +15,8 @@ Commands:
   pocket         Contour-parallel CNC pocket/profile (rect or circle). Writes resolved Dry IR JSON
   brep           Slice a STEP ISO 10303-21 B-Rep solid. Writes resolved Dry IR JSON
   drape          Conformal 5-axis drape over an STL/OBJ triangle mesh. Writes resolved Dry IR JSON
-  lathe-facing   CNC lathe facing pass. Writes resolved Dry IR JSON
-  lathe-turning  CNC lathe OD turning. Writes resolved Dry IR JSON
+  lathe-facing   DISABLED: refused with an error, because every cut came out as a G0 rapid (issue #386)
+  lathe-turning  DISABLED: refused with an error, because every cut came out as a G0 rapid (issue #386)
   tpms           TPMS lattice infill from an option bundle. Writes resolved Dry IR JSON
   help           Print this message or the help of the given subcommand(s)
 

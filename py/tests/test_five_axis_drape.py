@@ -10,8 +10,8 @@ NOTE: like the rest of `py/tests`, these require the compiled `_native` extensio
 `maturin develop`; they are gated by the `python-sdk` CI job.
 
 The fixture is NOT oracle-backed (see its `vector.json`): the committed g-code is this engine's own
-`emit`. What these tests establish is native/Python *parity* on the orientation path, not that the
-rotary convention is correct.
+`emit`, and its rotary convention is wrong, so 5-axis output is refused here (#386). What these tests
+establish is native/Python *parity* on the orientation path up to the IR.
 """
 
 import json
@@ -50,27 +50,18 @@ def drape():
     return design, emit, rotary
 
 
-def test_five_axis_drape_gcode_matches_the_committed_vector(drape):
+def test_five_axis_drape_gcode_is_refused(drape):
+    """Rotary output is wrong and refused (#386); the engine's own tests hold it to `expected.gcode`."""
     design, emit, rotary = drape
-    got = dry._native.resolve_gcode(
-        json.dumps(design["ops"]),
-        json.dumps(design["resolve_params"]),
-        emit["relative_e"],
-        emit["travel_g1_e0"],
-        True,
-        rotary,
-    )
-    assert got == _lines("expected.gcode")
-
-    # A byte match against a file that carried no rotary words would prove nothing.
-    letters = rotary.upper()
-    rotary_words = [
-        w
-        for line in got
-        for w in line.split(" ")
-        if w[:1] in letters and w[1:].lstrip("-").replace(".", "", 1).isdigit()
-    ]
-    assert len(rotary_words) >= 4, got
+    with pytest.raises(ValueError, match="5-axis A/B output is disabled.*#386"):
+        dry._native.resolve_gcode(
+            json.dumps(design["ops"]),
+            json.dumps(design["resolve_params"]),
+            emit["relative_e"],
+            emit["travel_g1_e0"],
+            True,
+            rotary,
+        )
 
 
 def test_five_axis_drape_three_axis_emit_drops_the_orientation(drape):

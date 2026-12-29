@@ -46,7 +46,10 @@ Do not rely on Dry for any of these today:
   has happened, and should be checked before reading either field as a prediction.
 - **A complete non-planar / 5-axis workflow.** The toolframe orientation is a first-class IR property and
   5-axis rotary emission exists, but there is no kinematics validation, collision/singularity handling, or
-  real-machine gating. Treat 5-axis as experimental.
+  real-machine gating. G-code with rotary words is wrong and [disabled](#disabled-outputs).
+  The `rotary-travel` and `orientation-reachability` rules of `verify` use the same wrong
+  coordinates and the same wrong sign of `A`, for all three models. Do not rely on them: they can fail a good
+  toolpath and pass a bad one.
 - **A frozen external IR standard.** Dry IR v0 is published and conformance-gated
   (`docs/10-dry-ir-v0-spec.md`), but it is **v0** — expect evolution under the documented compatibility
   policy, not an immutable standard.
@@ -56,7 +59,9 @@ Do not rely on Dry for any of these today:
 
 ## Disabled outputs
 
-Two outputs were unsafe and are switched off until they are properly fixed. Both fail closed.
+These outputs were unsafe and are switched off until they are properly fixed. Every route to them, in the
+CLI, the SDKs and the browser build, refuses with an error and writes nothing. Do not run programs that
+earlier versions made with them.
 
 - **ABB RAPID** (`emit --format robot-rapid`, the `rapid` / `robot-rapid` flavor names in the SDKs and
   in a profile's `firmware.flavor`). Every route refuses with an error and writes nothing. The emitter
@@ -69,6 +74,21 @@ Two outputs were unsafe and are switched off until they are properly fixed. Both
   how far each chord lies from the arc, so a 20 mm square became a full circle that bulged 4.1 mm past
   each side. Check any `G2`/`G3` in files rewritten by earlier versions against the original. Curves
   authored or imported as arcs are unaffected; curves made of short lines now stay lines.
+
+- **Lathe facing and turning** (`dry generate lathe-facing`, `lathe-turning`, and the SDK functions). Every
+  cut was output as a `G0` rapid through the stock: `G0 Z-45` for a 45 mm pass. Dry has no other lathe
+  output (#386).
+- **Helical pocket entry** (`dry generate pocket --helical-entry true`, `helicalEntry` in the SDKs). The helix
+  could leave the pocket: with a 6 mm tool in a 20 mm square it cut 3 mm into the wall. Leave the option out
+  for the plain entry, a straight plunge at the plunge feed (#386).
+- **5-axis G-code** (`emit --five-axis`, `five_axis` / `fiveAxis` in the SDKs), for all three rotary models.
+  With `bc`, the default of the CLI, a tool tilted by 37 degrees at X10 Y0 Z5 was sent to a place where its
+  tip is at X7.6 Z-8.2 of the part. `ac` also tilts the tool in the wrong direction. `ab`, the default of the
+  SDKs, wrote `A` with the opposite sign of the right-hand rule (ISO 841), so a tilt towards +Y became one
+  towards -Y. What remains is 3-axis output (without `--five-axis`), which leaves the tilt out. KRL, APT,
+  IRBCAM and OpenToolpath output has no rotary words and is not affected (#386).
+- **Rewriting a CNC program with `--mode max`**, `--optimize --reorder-travel` or `upload --rewrite max`. Use
+  `--mode safe`; the [next section](#rewriting-an-existing-program) has the details (#382).
 
 ## Rewriting an existing program
 
@@ -111,9 +131,23 @@ reports how many motion lines it kept.
   with named parameters (`PRINT_START BED=60`) are refused at import.
 - **`G90`/`G91` are read as not affecting `E`.** Marlin 2 lets them switch the extruder mode too. A file
   that relies on that, stating `G90` after `M83` and then absolute `E` values, is misread.
-- **`--mode max` lifts CNC cuts.** Its z-hop pass raises every move that deposits nothing, which on a
-  mill is every cut, and the safety gate accepts the result. `--optimize --reorder-travel` changes such
-  moves too. Use `safe` for CNC programs.
+- **`--mode max` and `--optimize --reorder-travel` refuse CNC programs.** Their z-hop pass raises every
+  straight move that deposits nothing by 0.4 mm, which on a mill is every cut, and the safety gate accepts
+  the result. Use `safe` there; `balanced` and `--optimize` give the same output as `safe` on a CNC program.
+  `--reorder-travel` without `--optimize` or a mode has no effect: moves are written again, but not merged.
+- **How a program is recognised.** Two things speak for a mill: a profile whose firmware has no extruder
+  (`rs274`, `grbl`, `haas`, ...), and a command for a spindle, coolant or tool change (`M3`-`M9`, `M13`,
+  `M14`), `G40`, `G41`, `G43`, `G49`, `G64`, `G93`-`G97`, or a canned cycle with `Z` and `R`. Two speak for a
+  printer: an `E` word outside threading (`G32`, `G33`, `G76`), and an extruder mode or heater command (`M82`,
+  `M83`, `M104`, `M109`, `M140`, `M190`). The last does not count in a file that starts a spindle, because Haas
+  uses some of these codes for other things. A program is refused only if something speaks for a mill,
+  nothing for a printer, and the profile's firmware is not a printer's (`marlin`, `klipper`, `duet`).
+- **Some programs do not say what they are for.** A file with neither kind of evidence, or with both, is
+  **not refused**: `max` rewrites it and warns on stderr that moves without extrusion are raised. If any of
+  them cuts, do not run the result. A mill program rewritten with a printer's profile always gets this
+  warning instead of the refusal, because mills run printer firmware too. `explain
+  --llm` does not try `max` on it. `dry optimize --reorder-travel` cannot tell at all, because the IR does
+  not keep spindle commands, so it warns whenever feed moves deposit nothing.
 - **`M221` scales extrusion but not retraction.** Import applies the flow factor to positive `E` only, so
   under `M221 S90` a rewrite retracts 0.8 mm for `E-0.8` and primes 0.72 mm for `E0.8`. Firmware may well
   scale both; this has not been tested on a machine. Compare the primes in a rewritten file that uses
@@ -171,7 +205,7 @@ additions are reachable only from `dry-core` and, in part, the CLI:
 | Pocket / profile milling | yes | yes | yes | yes | yes |
 | STEP single-solid slicing | yes | yes | yes | yes | yes |
 | Mesh heightfield 5-axis drape | yes | yes | yes | yes | yes |
-| Lathe turning / facing | yes | yes | yes | yes | yes |
+| Lathe turning / facing | **disabled** | **disabled** | **disabled** | **disabled** | **disabled** |
 | Siemens / Haas / Heidenhain emit | yes | `--format` | yes | yes | yes |
 | ABB RAPID emit | **disabled** | **disabled** | **disabled** | **disabled** | **disabled** |
 | CNC machine preamble (`cnc_frame`) | yes | profile | yes | yes | yes |
@@ -198,7 +232,7 @@ same physics numbers through two different FFI paths (native PyO3 and wasm), and
 bit.
 
 **Every generator now has a CLI surface.** `dry generate` carries `pocket`, `tpms`, `brep`, `drape`,
-`lathe-facing` and `lathe-turning`. TPMS was the notable gap — H1.4 called it "the most-exposed
+`lathe-facing` and `lathe-turning`; the last two are [disabled](#disabled-outputs). TPMS was the notable gap — H1.4 called it "the most-exposed
 generator (wasm + PyO3 + TS)" while it was absent from the product that actually ships. Facing and
 turning are separate subcommands because their parameters genuinely differ (turning is specified by
 raw/target diameter, cut length and depth of cut; facing by a target Z and pass count), so a merged

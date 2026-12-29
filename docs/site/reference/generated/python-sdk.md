@@ -43,8 +43,8 @@ Generated from `py/python/dry/__init__.py` using Python AST extraction.
 | `drape_ops` | function | [Module API](/reference/generated/python-sdk/module) |  | Generate 5-axis conformal mesh draping L1 ops over a 3D triangle mesh. |
 | `parse_obj_mesh` | function | [Module API](/reference/generated/python-sdk/module) |  | Parse Wavefront OBJ format string into a serialized TriangleMesh dict. |
 | `slice_step_solid` | function | [Module API](/reference/generated/python-sdk/module) |  | Slice an ISO 10303-21 STEP CAD solid directly into L1 ops with analytical surface normals. |
-| `lathe_facing_ops` | function | [Module API](/reference/generated/python-sdk/module) |  | Generate CNC Lathe Facing L1 ops from parameters dict. |
-| `lathe_turning_ops` | function | [Module API](/reference/generated/python-sdk/module) |  | Generate CNC Lathe OD Turning (roughing & finishing) L1 ops from parameters dict. |
+| `lathe_facing_ops` | function | [Module API](/reference/generated/python-sdk/module) |  | Disabled: raises `ValueError`, because every cut came out as a G0 rapid (#386). |
+| `lathe_turning_ops` | function | [Module API](/reference/generated/python-sdk/module) |  | Disabled: raises `ValueError`, because every cut came out as a G0 rapid (#386). |
 | `check_tool_holder_collision` | function | [Module API](/reference/generated/python-sdk/module) |  | Check toolpath for tool holder collisions against stock volume bounds. |
 | `analyze_machining_physics` | function | [Module API](/reference/generated/python-sdk/module) |  | Run the digital-twin machining physics analysis. |
 | `optimize_five_axis_lookahead` | function | [Module API](/reference/generated/python-sdk/module) |  | Apply the synchronised 5-axis jerk-limited lookahead optimiser to a toolpath. |

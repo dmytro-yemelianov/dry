@@ -10,7 +10,7 @@
 
 - **100% Client-Side Execution**: Zero network latency and zero server costs.
 - **In-Browser G-Code Verification**: `verify_gcode_to_report_wasm(gcode, contracts_json)`.
-- **Parametric CAM Generators**: TPMS lattices, CNC pocketing, and lathe turning directly in the browser.
+- **Parametric CAM Generators**: TPMS lattices and CNC pocketing directly in the browser.
 - **Bitwise Parity**: Produces byte-identical output to native Rust binaries.
 
 ---

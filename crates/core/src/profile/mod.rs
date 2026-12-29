@@ -483,14 +483,14 @@ impl Profile {
         }
     }
 
+    /// The firmware flavor that this profile names, if it names a known one.
+    pub fn stated_flavor(&self) -> Option<FirmwareFlavor> {
+        FirmwareFlavor::named(self.firmware.flavor.as_deref()?).ok()
+    }
+
     /// Convert firmware/profile settings to emitter parameters.
     pub fn emit_params(&self) -> EmitParams {
-        let flavor = self
-            .firmware
-            .flavor
-            .as_deref()
-            .and_then(|s| FirmwareFlavor::named(s).ok())
-            .unwrap_or(FirmwareFlavor::Marlin);
+        let flavor = self.stated_flavor().unwrap_or(FirmwareFlavor::Marlin);
         let mut params = EmitParams {
             flavor,
             kinematics: REFERENCE_FIVE_AXIS_MACHINE,

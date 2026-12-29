@@ -36,9 +36,12 @@ test('gcode options match the positional form', () => {
     .point(10, 0, 0.2);
 
   assert.deepEqual(
-    oriented.gcode({ fiveAxis: true, rotaryAxes: 'ab' }),
-    oriented.gcode('generic', true, false, true, 'ab')
+    oriented.gcode({ relativeE: false, travelG1E0: true, rotaryAxes: 'ab' }),
+    oriented.gcode('generic', false, true, false, 'ab')
   );
+  // `fiveAxis` is refused (#386), so that is how it shows that it arrives, in both forms.
+  assert.throws(() => oriented.gcode({ fiveAxis: true }), /#386/);
+  assert.throws(() => oriented.gcode('generic', true, false, true), /#386/);
   assert.deepEqual(oriented.gcode(), oriented.gcode({}));
 });
 

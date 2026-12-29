@@ -49,8 +49,8 @@ dry rewrite-gcode examples/part.gcode --optimize -o optimized.gcode # also merge
 ```
 
 Non-motion lines (comments, `M104`, `M140`, `G28`, …) are preserved **in place**; only motion is
-re-emitted. `--reorder-travel` additionally reorders independent extrusion runs (this changes print
-order — opt in deliberately).
+re-emitted. `--optimize --reorder-travel` additionally reorders independent extrusion runs (this changes print
+order — opt in deliberately). It refuses CNC programs, whose cuts it would raise.
 
 ## Acceptance check
 

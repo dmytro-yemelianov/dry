@@ -4,7 +4,7 @@
 Demonstrates:
 - 5-axis toolframe orientation vectors (i, j, k).
 - Multi-axis kinematics resolution (AB / BC head-table configuration).
-- Emitting 5-axis rotary moves (A, B or B, C words) for multi-axis CNC & 3D printers.
+- Emitting 3-axis G-code: output with rotary words is disabled (#386).
 """
 import math
 import sys
@@ -50,11 +50,11 @@ def main():
     print(f"✓ Extruded Volume: {metrics['extruded_volume']:.3f} mm³")
     print(f"✓ Total Time: {metrics['total_time_s']:.2f}s")
 
-    # 2. Emit 5-axis G-code with AB rotary kinematics
-    gcode_5axis = drape.gcode(five_axis=True, rotary_axes="ab")
-    print(f"✓ Emitted {len(gcode_5axis)} lines of 5-axis (AB) G-code.")
-    print("--- Sample 5-axis G-code Lines ---")
-    for line in gcode_5axis[:8]:
+    # 2. Emit 3-axis G-code, which leaves the orientations out
+    gcode = drape.gcode()
+    print(f"✓ Emitted {len(gcode)} lines of G-code.")
+    print("--- Sample G-code Lines ---")
+    for line in gcode[:8]:
         print("  ", line)
 
 if __name__ == "__main__":

@@ -33,7 +33,7 @@ L3 Target Code (G-code [Marlin/Klipper/GRBL/RS274], KUKA KRL, STEP-NC)
 | `simulate.rs` | Cycle-accurate kinematics and physical extrusion/machining metrics calculation. |
 | `verify/` | Safety contract enforcement, bounding volume verification, acceleration bounds, and tool holder collision detection. |
 | `optimize/` | S-curve 7-phase trajectory profiling, Euler clothoid corner transitions, collinear segment merging, and chip thinning compensation. |
-| `generate/` | High-level CAM generators: TPMS minimal surfaces, CNC pocketing, stepped pockets, lathe facing/turning, and 5-axis heightfield draping. |
+| `generate/` | High-level CAM generators: TPMS minimal surfaces, CNC pocketing, stepped pockets, lathe facing/turning (disabled, #386), and 5-axis heightfield draping. |
 | `emit/` | Target machine code emission: RS-274, GRBL, Marlin, Klipper, Duet, KUKA KRL, and ISO 14649 STEP-NC. ABB RAPID is disabled: every entry point refuses it. |
 | `codec/` | Ultra-compact DRY0/DRY1 binary columnar encoding and decoding. |
 

@@ -5,6 +5,7 @@
   {"issue": 383, "pr": 399, "review_rounds": 1, "escaped": []},
   {"issue": 385, "pr": 400, "review_rounds": 2, "escaped": []},
   {"issue": 384, "pr": 401, "review_rounds": 3, "escaped": []},
-  {"issue": 403, "pr": 404, "escaped": []}
+  {"issue": 403, "pr": 404, "escaped": []},
+  {"issue": 386, "pr": 405, "escaped": []}
  ]
 }

@@ -135,6 +135,11 @@ pub struct Segment {
 }
 
 impl Segment {
+    /// A straight move at a stated feed that deposits nothing: a slicer's travel, or a mill's cut.
+    pub fn is_feed_travel(&self) -> bool {
+        self.travel && self.at_feed && self.kind == SegmentKind::Line
+    }
+
     /// Whether the move may be commanded as a rapid: a travel the source did not state a feed for.
     pub fn is_rapid(&self) -> bool {
         self.travel && !self.at_feed

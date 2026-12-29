@@ -128,15 +128,26 @@ def test_rotary_axes_selector_and_kinematics_alias_for_five_axis_emit():
     """`gcode` renamed `kinematics` → `rotary_axes` (the ab/ac/bc string). The new keyword selects the
     rotary axes; the old `kinematics` keyword stays a back-compat alias; both are non-breaking."""
     d = _oriented_5axis_design()
-    ab = d.gcode(five_axis=True, rotary_axes="ab")
-    ac_new = d.gcode(five_axis=True, rotary_axes="ac")
-    # The selector actually changes the emitted rotary words.
-    assert ac_new != ab, "rotary_axes='ac' must differ from the default 'ab' rotary words"
-    # The legacy `kinematics=` alias still works and matches the new keyword.
-    ac_alias = d.gcode(five_axis=True, kinematics="ac")
-    assert ac_alias == ac_new, "legacy kinematics= alias must equal rotary_axes="
-    # Positional compatibility: the 5th positional arg is still the rotary-axes string.
-    assert d.gcode("generic", True, False, True, "ac") == ac_new
+    # Every spelling reaches the model, and all three models are refused (#386).
+    for name, model in (("ab", "A/B"), ("ac", "A/C"), ("bc", "B/C")):
+        for call in (
+            lambda: d.gcode(five_axis=True, rotary_axes=name),
+            lambda: d.gcode(five_axis=True, kinematics=name),
+            lambda: d.gcode("generic", True, False, True, name),
+        ):
+            with pytest.raises(ValueError, match=f"5-axis {model} output is disabled.*#386"):
+                call()
+        # 3-axis output does not use the model.
+        assert d.gcode(rotary_axes=name) == d.gcode()
+
+
+@pytest.mark.parametrize("rotary_axes", ["ab", "ac", "bc"])
+def test_the_gcode_generators_refuse_rotary_output_too(rotary_axes):
+    pocket = {"shape": "rect", "x": 0, "y": 0, "width": 20, "height": 20, "toolDiameter": 6, "depth": 2}
+    for generate, options in ((dry.pocket_gcode, pocket), (dry.tpms_gcode, {"cellsX": 1, "cellsY": 1, "cellsZ": 1})):
+        with pytest.raises(ValueError, match="#386"):
+            generate(options, five_axis=True, rotary_axes=rotary_axes)
+        assert generate(options, rotary_axes=rotary_axes) == generate(options)
 
 
 def test_spline_authors_through_the_builder():

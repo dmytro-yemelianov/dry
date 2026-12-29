@@ -185,7 +185,10 @@ export interface GcodeOptions {
   travelG1E0?: boolean;
   /** Derive rotary words from the toolframe orientation. Defaults to `false`. */
   fiveAxis?: boolean;
-  /** Rotary axis pair to emit when `fiveAxis` is set. Defaults to `'ab'`. */
+  /**
+   * Rotary axis pair to emit when `fiveAxis` is set. Defaults to `'ab'`. G-code throws for all of them,
+   * because the rotary output is wrong (#386).
+   */
   rotaryAxes?: string;
   /** Target controller dialect. Defaults to `'marlin'`; an unknown name throws. */
   flavor?: FirmwareFlavor;

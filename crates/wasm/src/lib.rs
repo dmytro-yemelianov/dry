@@ -81,19 +81,20 @@ pub fn resolve_gcode(
         None => dry_core::FirmwareFlavor::default(),
     };
     let cnc_frame = parse_cnc_frame(cnc_frame_json)?;
-    emit_stream(
-        tp.segments.iter().cloned().map(Ok),
-        &EmitParams {
-            relative_e,
-            travel_g1_e0,
-            five_axis,
-            kinematics,
-            flavor,
-            cnc_frame,
-            ..EmitParams::default()
-        },
-    )
-    .map_err(|e| JsError::new(&e.to_string()))
+    let emit_params = EmitParams {
+        relative_e,
+        travel_g1_e0,
+        five_axis,
+        kinematics,
+        flavor,
+        cnc_frame,
+        ..EmitParams::default()
+    };
+    emit_params
+        .check_rotary_output()
+        .map_err(|e| JsError::new(&e))?;
+    emit_stream(tp.segments.iter().cloned().map(Ok), &emit_params)
+        .map_err(|e| JsError::new(&e.to_string()))
 }
 
 /// Generate a gyroid TPMS infill design, resolve it, and emit motion g-code (a JS array of strings).
@@ -122,17 +123,18 @@ pub fn resolve_tpms_gcode(
     let design = Design { ops };
     let tp = resolve_checked(&design, &params).map_err(|e| JsError::new(&e.to_string()))?;
     let kinematics = Kinematics::named(rotary_axes).map_err(|e| JsError::new(&e.to_string()))?;
-    emit_stream(
-        tp.segments.iter().cloned().map(Ok),
-        &EmitParams {
-            relative_e,
-            travel_g1_e0,
-            five_axis,
-            kinematics,
-            ..EmitParams::default()
-        },
-    )
-    .map_err(|e| JsError::new(&e.to_string()))
+    let emit_params = EmitParams {
+        relative_e,
+        travel_g1_e0,
+        five_axis,
+        kinematics,
+        ..EmitParams::default()
+    };
+    emit_params
+        .check_rotary_output()
+        .map_err(|e| JsError::new(&e))?;
+    emit_stream(tp.segments.iter().cloned().map(Ok), &emit_params)
+        .map_err(|e| JsError::new(&e.to_string()))
 }
 
 /// Generate a TPMS infill design and return its L1 `Op` list as a JSON string (`[{"op":"move",..},..]`).

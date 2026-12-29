@@ -39,8 +39,8 @@ Generated from `py/python/dry/__init__.py` using Python AST extraction.
 | `drape_ops` | `def drape_ops(options: Dict[str, Any]) -&gt; List[Op]` |  | Generate 5-axis conformal mesh draping L1 ops over a 3D triangle mesh. |
 | `parse_obj_mesh` | `def parse_obj_mesh(obj_text: str) -&gt; Dict[str, Any]` |  | Parse Wavefront OBJ format string into a serialized TriangleMesh dict. |
 | `slice_step_solid` | `def slice_step_solid(step_content: str, z_start: float = 0.0, z_end: float = 10.0, layer_height: float = 0.2, samples_per_slice: int = 36, feedrate: float = 1800.0) -&gt; List[Op]` |  | Slice an ISO 10303-21 STEP CAD solid directly into L1 ops with analytical surface normals. |
-| `lathe_facing_ops` | `def lathe_facing_ops(params: Dict[str, Any]) -&gt; List[Op]` |  | Generate CNC Lathe Facing L1 ops from parameters dict. |
-| `lathe_turning_ops` | `def lathe_turning_ops(params: Dict[str, Any]) -&gt; List[Op]` |  | Generate CNC Lathe OD Turning (roughing & finishing) L1 ops from parameters dict. |
+| `lathe_facing_ops` | `def lathe_facing_ops(params: Dict[str, Any]) -&gt; List[Op]` |  | Disabled: raises `ValueError`, because every cut came out as a G0 rapid (#386). |
+| `lathe_turning_ops` | `def lathe_turning_ops(params: Dict[str, Any]) -&gt; List[Op]` |  | Disabled: raises `ValueError`, because every cut came out as a G0 rapid (#386). |
 | `check_tool_holder_collision` | `def check_tool_holder_collision(toolpath: Union[Toolpath, Dict[str, Any]], holder: Dict[str, Any], stock_bounds: Sequence[float]) -&gt; List[Dict[str, Any]]` |  | Check toolpath for tool holder collisions against stock volume bounds. |
 | `reverse_toolpath` | `def reverse_toolpath(toolpath: Union[Toolpath, Dict[str, Any]]) -&gt; List[Op]` |  | Reverse-engineer an L1 Design op list from a resolved L2 Toolpath dict/JSON. |
 | `analyze_machining_physics` | `def analyze_machining_physics(tool: Dict[str, Any], material: str, params: Dict[str, Any]) -&gt; Dict[str, Any]` |  | Run the digital-twin machining physics analysis. |
@@ -167,6 +167,7 @@ Generate CNC pocket/profile milling L1 ops from an options dict.
 `options` specifies shape (e.g. `{"shape": "rect", "x": 0, "y": 0, "width": 50, "height": 30}`
 or `{"shape": "circle", "cx": 25, "cy": 25, "radius": 20}`), `toolDiameter`, `depth`,
 and optional `stepover`, `depthPerPass`, `safeZ`, `zTop`, `cutFeed`, `plungeFeed`, `mode` ("pocket" | "profile").
+`helicalEntry: True` raises `ValueError`, because the helix can cut into the wall (#386).
 
 ### `pocket_gcode`
 
@@ -259,7 +260,7 @@ def lathe_facing_ops(params: Dict[str, Any]) -> List[Op]
 
 Returns: `List[Op]`
 
-Generate CNC Lathe Facing L1 ops from parameters dict.
+Disabled: raises `ValueError`, because every cut came out as a G0 rapid (#386).
 
 ### `lathe_turning_ops`
 
@@ -275,7 +276,7 @@ def lathe_turning_ops(params: Dict[str, Any]) -> List[Op]
 
 Returns: `List[Op]`
 
-Generate CNC Lathe OD Turning (roughing & finishing) L1 ops from parameters dict.
+Disabled: raises `ValueError`, because every cut came out as a G0 rapid (#386).
 
 ### `check_tool_holder_collision`
 

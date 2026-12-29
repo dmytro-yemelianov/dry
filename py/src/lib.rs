@@ -116,19 +116,20 @@ fn resolve_gcode(
     // no tool change, no spindle, and for Siemens no TRAORI. Exposing the flavor without this would
     // have been a hollow parity claim.
     let cnc_frame = parse_cnc_frame(cnc_frame_json)?;
-    emit_stream(
-        tp.segments.iter().cloned().map(Ok),
-        &EmitParams {
-            relative_e,
-            travel_g1_e0,
-            five_axis,
-            kinematics,
-            flavor: firmware_flavor,
-            cnc_frame,
-            ..EmitParams::default()
-        },
-    )
-    .map_err(|e| PyValueError::new_err(e.to_string()))
+    let emit_params = EmitParams {
+        relative_e,
+        travel_g1_e0,
+        five_axis,
+        kinematics,
+        flavor: firmware_flavor,
+        cnc_frame,
+        ..EmitParams::default()
+    };
+    emit_params
+        .check_rotary_output()
+        .map_err(PyValueError::new_err)?;
+    emit_stream(tp.segments.iter().cloned().map(Ok), &emit_params)
+        .map_err(|e| PyValueError::new_err(e.to_string()))
 }
 
 /// Generate a TPMS infill design and emit motion g-code (one string per line).
@@ -153,17 +154,18 @@ fn resolve_tpms_gcode(
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
     let kinematics =
         Kinematics::named(rotary_axes).map_err(|e| PyValueError::new_err(e.to_string()))?;
-    emit_stream(
-        tp.segments.iter().cloned().map(Ok),
-        &EmitParams {
-            relative_e,
-            travel_g1_e0,
-            five_axis,
-            kinematics,
-            ..EmitParams::default()
-        },
-    )
-    .map_err(|e| PyValueError::new_err(e.to_string()))
+    let emit_params = EmitParams {
+        relative_e,
+        travel_g1_e0,
+        five_axis,
+        kinematics,
+        ..EmitParams::default()
+    };
+    emit_params
+        .check_rotary_output()
+        .map_err(PyValueError::new_err)?;
+    emit_stream(tp.segments.iter().cloned().map(Ok), &emit_params)
+        .map_err(|e| PyValueError::new_err(e.to_string()))
 }
 
 /// Generate a TPMS infill design and return its L1 `Op` list as a JSON string.
@@ -202,17 +204,18 @@ fn resolve_pocket_gcode(
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
     let kinematics =
         Kinematics::named(rotary_axes).map_err(|e| PyValueError::new_err(e.to_string()))?;
-    emit_stream(
-        tp.segments.iter().cloned().map(Ok),
-        &EmitParams {
-            relative_e,
-            travel_g1_e0,
-            five_axis,
-            kinematics,
-            ..EmitParams::default()
-        },
-    )
-    .map_err(|e| PyValueError::new_err(e.to_string()))
+    let emit_params = EmitParams {
+        relative_e,
+        travel_g1_e0,
+        five_axis,
+        kinematics,
+        ..EmitParams::default()
+    };
+    emit_params
+        .check_rotary_output()
+        .map_err(PyValueError::new_err)?;
+    emit_stream(tp.segments.iter().cloned().map(Ok), &emit_params)
+        .map_err(|e| PyValueError::new_err(e.to_string()))
 }
 
 /// Resolve a design and return its simulation metrics as a JSON string.

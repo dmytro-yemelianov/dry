@@ -28,7 +28,7 @@ Options:
       --force
           Explicitly override error/warning/profile gates. Can start unsafe machine motion
       --rewrite <REWRITE>
-          Rewrite with the selected gated optimization mode before review and upload [possible values: safe, balanced, max]
+          Rewrite with the selected gated optimization mode before review and upload. `max` is refused for CNC programs, as in `rewrite-gcode` [possible values: safe, balanced, max]
       --profile <PROFILE>
           Machine/material profile JSON used for import defaults and safety contracts
       --filament-diameter <FILAMENT_DIAMETER>

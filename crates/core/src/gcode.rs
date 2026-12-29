@@ -12,7 +12,7 @@ pub use lift::{
     import_parsed_gcode, import_parsed_gcode_with_map, GcodeImportError, GcodeImportParams,
     GcodeMotionSpan, ImportedGcode,
 };
-pub use rewrite::GcodeRewriteSpan;
+pub use rewrite::{GcodeRewriteSpan, ProgramKind};
 
 use std::io::{BufRead, BufReader, Read};
 
