@@ -9,9 +9,9 @@ confirms it.
 
 | Card | What | State |
 |---|---|---|
-| #396 | This process, and CNC deferred in the plan | done with its pull request |
-| #395 | Spike: compare printer G-code through Klipper | next |
-| #383 | Verifier: cold extrusion on `G0`, flow on the first move | waits |
+| #396 | This process, and CNC deferred in the plan | done, #397 |
+| #395 | Klipper reads printer G-code before and after a rewrite, in CI | done, #398 |
+| #383 | Verifier: cold extrusion on `G0`, flow on the first move | next |
 | #385 | Import: `M104 S200 T1` changes the active tool | waits |
 | #384 | Verifier: `--monotonic-z` looks only at end points | waits |
 | #386 | Frozen and deferred features say so, or refuse to run | waits |

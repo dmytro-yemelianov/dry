@@ -43,6 +43,7 @@ SETUP_ACTIONS = ("actions/cache", "actions/checkout", "actions/setup-node", "act
                  "dtolnay/rust-toolchain")
 CI_ONLY_JOBS = {
     "linuxcnc": "needs the LinuxCNC interpreter (tools/linuxcnc_check.sh)",
+    "klipper": "builds Klipper, on Linux only (tools/klipper_check.sh)",
     "krl": "needs a JRE and the external grammar (tools/krl_check.sh)",
 }
 CI_ONLY_STEPS = {

@@ -16,7 +16,7 @@ Paths without a folder are in `crates/core/src`.
 | F2 | defect | Flow limit not checked when the start position is unknown, and the report does not say so | `verify.rs:1285` | reproduced | open, #383 |
 | F3 | defect | `--monotonic-z` compares only the ends of a move, so a spline can dip | `verify.rs:1308` | read in code | open, #384 |
 | F4 | defect | `M104 S200 T1` changes the active tool | `gcode.rs:699` | reproduced | open, #385 |
-| F5 | gap | No independent program checks printer G-code |  |  | open, #395 |
+| F5 | gap | No independent program checked rewritten printer G-code | `tools/klipper_motion_diff.py` | Klipper | fixed for `--mode safe`, #398 |
 | F6 | unknown | Whether `M221` flow applies to retractions; needs a real printer | [limitations](14-known-limitations.md) | not decided | open, #391 |
 | F7 | unknown | `balanced` can write `F0` | `optimize/adaptive_speed.rs` | tried, not reproduced | open |
 | F8 | test | Fewer programs are reordered in the generated-print test (126 of 1000, was 166 of 600) | `crates/core/tests/gcode_feed_and_homing.rs` | measured | open, #391 |
