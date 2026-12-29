@@ -4,19 +4,20 @@
 
     tools/rewrite_filament_diff.py DRY [NAME]       DRY is the dry binary; with NAME one program, printed
 
-The programs `print` and `e` of conformance/machine-model/cases.py go through `dry rewrite-gcode` in each of MODES, with
+The programs KINDS of conformance/machine-model/cases.py go through `dry rewrite-gcode` in each of MODES, with
 relative and with absolute E. The interpreter of the machine model, which shares no code with the engine, runs the
-source and the result on each firmware. A command that may run a macro changes the E coordinate there, so that
-a rewrite which relies on it is seen.
+source and the result on each firmware. A command that may change the E coordinate there (`may` in the table, for
+instance as a macro) does, so that a rewrite which relies on it is seen.
 
 Every source line has a mark in a comment, and a line that rewrite copies keeps it. A copied line must push what it
 pushes in the source. Between two of them, every move that pushes must end where the source stood with as much
 filament pushed. `max` puts moves in another order and coasts, so there only the filament pushed and
 withdrawn counts, less at most what coasting may leave out.
 
-Only filament is compared. KNOWN lists the open findings that show here; an entry that no program needs is a fault.
+Only filament is compared. KNOWN lists the open findings that show here, each with the number of rewrites that it
+explains. Another number is a fault: more may be a new defect under an old name, fewer a finding that is gone.
 Each run also changes good rewrites on purpose (CONTROLS) and fails if that is not seen.
-Exit: 0 the same filament, 1 a difference, an entry of KNOWN that is not needed or a control not seen, 2 a fault of the setup.
+Exit: 0 the same filament, 1 a difference, another count of KNOWN or a control not seen, 2 a fault of the setup.
 """
 import itertools
 import math
@@ -32,14 +33,14 @@ from typing import NamedTuple
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "conformance/machine-model"))
 from cases import cases  # noqa: E402
-from interpreter import Printer, known  # noqa: E402
+from interpreter import Printer, known, load, may_parts  # noqa: E402
 
 FIRMWARES = ("klipper", "marlin", "rrf")
 MODES = {"plain": [], "optimize": ["--optimize"], "safe": ["--mode", "safe"], "balanced": ["--mode", "balanced"],
          "max": ["--mode", "max"]}
 VARIANTS = {name + e: [*flags, *(["--absolute-e"] if e else [])] for name, flags in MODES.items()
             for e in ("", ", absolute E")}
-KINDS = ("print: ", "e: ")
+KINDS = ("print: ", "e: ", "beside: ", "neutral: ")
 MARK = re.compile(r" ;@(\d+)$")
 FILAMENT = 2e-6  # mm, of one word; rewrite writes six decimals
 PLACE = 0.002  # mm
@@ -48,28 +49,29 @@ MACRO_PUSHES = 7.25  # mm that a macro is taken to move the E coordinate
 
 
 class Reading(NamedTuple):
-    """How rewrite takes a firmware, where it is not so: rows of the table with other statements, other rules, commands
-    that change no E, and whether the flow factor scales what is pushed and nothing that is withdrawn."""
+    """How rewrite takes a firmware, where it is not so: rows of the table with other statements, other rules, whether a
+    command changes no E here because it changes none on another firmware that has it, and whether the flow factor scales
+    what is pushed and nothing that is withdrawn. `count` rewrites differ from their source because of it."""
+    count: int
     rows: dict = {}
     rule: dict = {}
-    harmless: tuple = ()
+    as_elsewhere: bool = False
     flow_pushes: bool = False
 
 
 # The open findings of docs/findings.md that show here. A difference belongs to one if there is none on a machine that is
 # as rewrite takes it. {finding: {firmware: that reading}}
 KNOWN = {
-    "F6": {"klipper": Reading(flow_pushes=True), "marlin": Reading(flow_pushes=True),
-           "rrf": Reading(flow_pushes=True, rule={"factors": "every move"})},
-    "F58": {"marlin": Reading(rows={"G90": ["distance = absolute"]})},
-    "F63": {"rrf": Reading(rows={"M121": []})},
-    "F81": {"klipper": Reading(rows={"G01": ["move"]}), "marlin": Reading(rule={"case": "either"}),
-            "rrf": Reading(rule={"e_after_digit": "a word"})},
-    "F82": {"rrf": Reading(rows={"M221": ["flow = S / 100"]})},
-    "F83": {"marlin": Reading(rows={"G20": ["units = 25.4"]})},
-    "F84": {"klipper": Reading(harmless=("G30", "G53", "G55", "G93", "G94")), "marlin": Reading(harmless=("G93", "G94")),
-            "rrf": Reading(rows={"G1": ["feedrate = F * units", "when H: forget position: H is a move of a homing file",
-                                        "move"]})},
+    "F6": {"klipper": Reading(290, flow_pushes=True), "marlin": Reading(290, flow_pushes=True),
+           "rrf": Reading(96, flow_pushes=True, rule={"factors": "every move"})},
+    "F58": {"marlin": Reading(350, rows={"G90": ["distance = absolute"]})},
+    "F63": {"rrf": Reading(100, rows={"M121": []})},
+    "F81": {"klipper": Reading(80, rows={"G01": ["move"]}), "marlin": Reading(90, rule={"case": "either"}),
+            "rrf": Reading(88, rule={"e_after_digit": "a word"})},
+    "F82": {"rrf": Reading(200, rows={"M221": ["flow = S / 100"]})},
+    "F83": {"marlin": Reading(1500, rows={"G20": ["units = 25.4"]})},
+    "F84": {"klipper": Reading(140, as_elsewhere=True), "marlin": Reading(20, as_elsewhere=True),
+            "rrf": Reading(20, as_elsewhere=True)},
 }
 
 
@@ -79,8 +81,8 @@ class Machine(Printer):
     def __init__(self, firmware, readings=()):
         super().__init__(firmware, bare=True)
         self.set("tool", 0)
-        self.rows, self.rule = dict(self.rows), dict(self.rule)
-        self.harmless = {name for reading in readings for name in reading.harmless}
+        self.rows, self.rule, self.others = dict(self.rows), dict(self.rule), load()[0]["neutral"]
+        self.as_elsewhere = any(reading.as_elsewhere for reading in readings)
         self.flow_pushes = any(reading.flow_pushes for reading in readings)
         for reading in readings:
             self.rule |= reading.rule
@@ -93,14 +95,25 @@ class Machine(Printer):
         super().record(kind, start, filament, feedrate)
 
     def obey(self, row):
-        cell = row[self.firmware]
+        if row is self.rows["left out"]:
+            # The table says nothing about it. Units and modes stay, as in every part of Dry (F63).
+            row = self.rows["unknown command"]
+        cell, elsewhere = row[self.firmware], self.as_elsewhere and self.known_elsewhere(row)
         if cell == "unknown":
             cell = self.rows["unknown command"][self.firmware]
+        may = [may_parts(text) for text in cell.get("may", [])]
+        # The condition is about the state before the command.
+        changed = any("e" in self.names(fields.split(":")[0]) and (not condition or self.test(condition) is not False)
+                      for condition, fields in may)
         super().obey(row)
-        if self.command_now.name in self.harmless:
-            return
-        if any("e" in self.names(re.sub(r"^when .*?: ", "", may).split(":")[0]) for may in cell.get("may", [])):
+        if changed and not elsewhere:
             self.set("e", self.state["e"] + MACRO_PUSHES)
+
+    def known_elsewhere(self, row):
+        """Whether this firmware does not have the command and another does."""
+        name = self.command_now.name
+        cells = self.others.get(name) or ({f: row[f] for f in FIRMWARES if f in row} if name in self.rows else {})
+        return cells.get(self.firmware) == "unknown" and any(cell != "unknown" for cell in cells.values())
 
 
 def marked(lines):
@@ -290,15 +303,16 @@ def main(argv):
         print(f"{firmware}: " + ", ".join(f"{variant} {new[firmware, variant]}" for variant in VARIANTS))
     if wanted:
         return int(bool(new))
-    entries = [(finding, firmware) for finding, readings in KNOWN.items() for firmware in readings]
-    print("known: " + ", ".join(f"{' '.join(entry)} {listed[entry]}" for entry in entries))
-    unneeded, missed = [entry for entry in entries if not listed[entry]], [*missed_controls()]
-    for entry in unneeded:
-        print(f"NOT NEEDED: {' on '.join(entry)} shows in no program any more, so its entry in KNOWN must go")
+    expected = {(finding, firmware): reading.count for finding, readings in KNOWN.items() for firmware, reading in readings.items()}
+    print("known: " + ", ".join(f"{' '.join(entry)} {listed[entry]}" for entry in expected))
+    changed, missed = [entry for entry in expected if listed[entry] != expected[entry]], [*missed_controls()]
+    for entry in changed:
+        print(f"ANOTHER COUNT: {' on '.join(entry)} explains {listed[entry]} differences, and KNOWN says {expected[entry]}. "
+              "Look at each new one before the number is changed; an entry that explains none must go")
     for what in missed:
         print(f"NOT NOTICED: {what}")
     print(f"{len(CONTROLS) - len(missed)} of {len(CONTROLS)} wrong rewrites were noticed")
-    return int(bool(new) or bool(unneeded) or bool(missed))
+    return int(bool(new) or bool(changed) or bool(missed))
 
 
 if __name__ == "__main__":
