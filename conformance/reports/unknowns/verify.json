@@ -1,0 +1,63 @@
+{
+  "findings": [
+    {
+      "rule": "bounds",
+      "severity": "error",
+      "segment": 2,
+      "message": "X = 500 is outside the build volume [0, 200]"
+    },
+    {
+      "rule": "not-checked",
+      "severity": "warning",
+      "segment": 0,
+      "message": "bounds was not checked on 3 moves, this is the first: its Z position is unknown"
+    },
+    {
+      "rule": "not-checked",
+      "severity": "warning",
+      "segment": 1,
+      "message": "max-flow was not checked on 1 move: its start Y is unknown"
+    },
+    {
+      "rule": "not-checked",
+      "severity": "warning",
+      "segment": 1,
+      "message": "continuity was not checked on 1 move: its start Y is unknown"
+    }
+  ],
+  "segments_inspected": 3,
+  "rules_evaluated": [
+    "finite",
+    "travel-extrudes",
+    "bead",
+    "orientation-not-unit",
+    "arc-radius",
+    "bounds",
+    "max-flow",
+    "unmodeled-gcode",
+    "continuity",
+    "negative-quantity",
+    "segment-length",
+    "arc-length",
+    "filament-consistency",
+    "not-checked"
+  ],
+  "contracts": {
+    "bounds": [
+      [
+        0.0,
+        200.0
+      ],
+      [
+        0.0,
+        200.0
+      ],
+      [
+        0.0,
+        200.0
+      ]
+    ],
+    "max_flow": 15.0,
+    "monotonic_z": false
+  }
+}

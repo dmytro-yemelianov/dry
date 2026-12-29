@@ -152,7 +152,17 @@ hash_mode = "file"
 # use has no boundary entry of its own yet (docs/findings.md, F36). The start and end of every move,
 # splines included, are still compared exactly. No existing predicate, constant or boundary `operation`
 # text changed.
-sha256 = "ad68a49973484cc1fb9539aab5d751c0d0388110d487eb2d9c8f8f7c75dae07c"
+#
+# Re-pinned 2026-12-29 for #411. **This does change rule behaviour**: a rule that needs a value the segment does
+# not state judges nothing, and the new rule `not-checked` (warning) says so. No tolerance, constant or boundary
+# `operation` text changed. What the pinned predicates see did change in two places, both narrower:
+#   1. `continuity` compares only the end of the segment directly before. A position that a segment leaves
+#      undefined was bridged with an older one; now neither side of the gap is compared, and it is reported.
+#   2. `arc-length` skips an arc that climbs from an undefined Z, which it took for a climb of 0.
+# `segment-length`, `filament-consistency` and `arc-radius` are untouched. Everything else is exact: presence
+# tests on optional values, `speed == 0` for a feedrate that is not stated, and `length > 0` as before. The
+# lower bound for `travel-without-retraction` is the distance over the known axes and carries no tolerance.
+sha256 = "e9b1b55ab62fbfd9c6b6a949fc0fe611e8a94a539ec7e92d2f7511a9d57b1daa"
 
 [[source]]
 # The collision rule lives in its own file and is not wired into `Report`; pinning it keeps its

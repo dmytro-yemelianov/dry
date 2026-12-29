@@ -1503,6 +1503,53 @@ fn review_gcode_reports_unmodeled_commands_in_json() {
     }));
 }
 
+/// A check that could not be made names its line and leaves the exit code alone; what is known is still
+/// judged (#411). The same through `verify` on the imported IR.
+#[test]
+fn a_check_that_was_not_made_is_reported_and_does_not_fail_the_file() {
+    let stem = format!("dry-cli-not-checked-{}", std::process::id());
+    let input = std::env::temp_dir().join(format!("{stem}.gcode"));
+    let ir = std::env::temp_dir().join(format!("{stem}.json"));
+    for (last, ok) in [("X10", true), ("X500", false)] {
+        std::fs::write(&input, format!("G28\nG1 {last} F600\n")).unwrap();
+        let imported = Command::new(bin())
+            .args(["import-gcode", input.to_str().unwrap(), "-o"])
+            .arg(&ir)
+            .output()
+            .unwrap();
+        assert!(imported.status.success());
+        for (command, file) in [("review-gcode", &input), ("verify", &ir)] {
+            let out = Command::new(bin())
+                .args([command, file.to_str().unwrap(), "--json"])
+                .args(["--bounds", "0,200,0,200,0,200"])
+                .output()
+                .unwrap();
+            assert_eq!(out.status.success(), ok, "{command} {last}");
+            let report: Value = serde_json::from_slice(&out.stdout).expect("report JSON");
+            let findings = report["findings"].as_array().unwrap();
+            let of = |rule: &str| -> Vec<&Value> {
+                findings.iter().filter(|f| f["rule"] == rule).collect()
+            };
+            assert_eq!(of("bounds").is_empty(), ok, "{command} {last}");
+            let missing = of("not-checked");
+            assert_eq!(missing.len(), 2, "{command} {last}: {findings:?}");
+            for (finding, axis) in missing.iter().zip(["Y", "Z"]) {
+                assert_eq!(finding["severity"], "warning");
+                assert_eq!(finding["segment"], 0);
+                assert_eq!(
+                    finding["message"],
+                    format!("bounds was not checked on 1 move: its {axis} position is unknown")
+                );
+                if command == "review-gcode" {
+                    assert_eq!(finding["source_line"], 2);
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&input);
+    let _ = std::fs::remove_file(&ir);
+}
+
 /// Stock OrcaSlicer output for a Bambu X1C or a Prusa MK4 used to abort `review-gcode` and
 /// `trace-gcode` on the vendor macros in the machine start g-code — a hard exit before any report,
 /// on 4/4 measured files. Both constructs are here, with the moves they used to hide.

@@ -9,13 +9,17 @@
 //!  - **contract-driven** (checked when the contract supplies a limit): the move stays inside the build
 //!    **bounds**; the volumetric **flow** stays under a ceiling; the feedrate stays within a **speed**
 //!    range; **Z is monotonic** (non-decreasing) when required (e.g. vase mode).
+//!
+//! A segment may leave values open: a position before it is first set, a feedrate, a bead. A rule asks for
+//! the values its answer depends on ([`Unchecked::ask`]); if one is unknown, it judges nothing and the
+//! report says so once, as `not-checked`.
 
 use crate::emit::RotaryState;
 use crate::engine::segment_motion_time;
 use crate::ir::{Segment, SegmentKind, Toolpath};
 use crate::optimize::{get_tangents, junction_cos_half_angle, junction_velocity_limit_mm_s};
 use crate::resolve::{catmull_rom, SAMPLES};
-use crate::units::Length;
+use crate::units::{Length, Time};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -268,7 +272,7 @@ pub enum Severity {
 /// report schema (`spec/dry-reports-v1.schema.json`) are derived from it. A rule is **error** unless it
 /// is a process/quality advisory (stringing, first-layer adhesion, an IR classification the controller
 /// does not act on) rather than a machine-safety or geometric-validity violation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RuleId {
     /// A quantity is non-finite (NaN/inf).
     Finite,
@@ -304,8 +308,7 @@ pub enum RuleId {
     PeakAcceleration,
     /// A junction is entered faster than its direction change allows.
     JunctionVelocity,
-    /// Verbatim or imported G-code is preserved but not semantically verified, or a move's flow could not
-    /// be checked because its start or feedrate is unknown.
+    /// Verbatim or imported G-code is preserved but not semantically verified.
     UnmodeledGcode,
     /// A segment starts somewhere other than where the previous one ended.
     Continuity,
@@ -327,6 +330,8 @@ pub enum RuleId {
     OrientationReachability,
     /// The spindle or laser power is active (> 0) during a rapid traversal move (travel: true).
     LaserPowerDuringTravel,
+    /// Another rule in force could not judge a move, because a value it needs is unknown.
+    NotChecked,
 }
 
 /// One rule's catalog entry.
@@ -339,7 +344,7 @@ pub struct Rule {
 
 impl RuleId {
     /// Every rule, in catalog order.
-    pub const ALL: [RuleId; 28] = [
+    pub const ALL: [RuleId; 29] = [
         RuleId::Finite,
         RuleId::TravelExtrudes,
         RuleId::Bead,
@@ -368,6 +373,7 @@ impl RuleId {
         RuleId::RotaryFeed,
         RuleId::OrientationReachability,
         RuleId::LaserPowerDuringTravel,
+        RuleId::NotChecked,
     ];
 
     /// The stable kebab-case wire id.
@@ -401,6 +407,7 @@ impl RuleId {
             RuleId::RotaryFeed => "rotary-feed",
             RuleId::OrientationReachability => "orientation-reachability",
             RuleId::LaserPowerDuringTravel => "laser-power-during-travel",
+            RuleId::NotChecked => "not-checked",
         }
     }
 
@@ -417,6 +424,8 @@ impl RuleId {
             | RuleId::FirstLayerSpeed
             | RuleId::JunctionVelocity
             | RuleId::UnmodeledGcode
+            // It says nothing against the program: a file that is fine has unknown values too.
+            | RuleId::NotChecked
             // `travel` is a *classification*, and this rule states that the classification disagrees
             // with the deposited volume — not that anything unsafe happens. Three facts settle the
             // severity, all of them about who sets the flag:
@@ -489,7 +498,7 @@ impl RuleId {
                 "a junction is entered faster than its direction change allows"
             }
             RuleId::UnmodeledGcode => {
-                "verbatim or imported G-code is preserved but not semantically verified, or the flow of a move could not be checked because its start or feedrate is unknown"
+                "verbatim or imported G-code is preserved but not semantically verified"
             }
             RuleId::Continuity => {
                 "a segment starts somewhere other than where the previous one ended"
@@ -517,6 +526,9 @@ impl RuleId {
             RuleId::LaserPowerDuringTravel => {
                 "spindle or laser power is active (> 0) during a rapid traversal move"
             }
+            RuleId::NotChecked => {
+                "a rule could not judge some moves, because a value it needs is unknown"
+            }
         }
     }
 
@@ -538,7 +550,8 @@ impl RuleId {
             | RuleId::NegativeQuantity
             | RuleId::SegmentLength
             | RuleId::ArcLength
-            | RuleId::FilamentConsistency => true,
+            | RuleId::FilamentConsistency
+            | RuleId::NotChecked => true,
             // Process-gated: see `Contracts::travel_must_be_dark`. A spindle running through a rapid
             // and a laser burning through one are the same `Segment.power`; only a profile knows
             // which it is.
@@ -698,9 +711,184 @@ fn differs_beyond(a: f64, b: f64, rel: f64) -> bool {
     (a - b).abs() > rel * a.abs().max(b.abs()).max(1.0)
 }
 
-/// Per-segment volumetric flow (mm³/s), or `None` for a move with no duration.
-fn flow(s: &Segment) -> Option<f64> {
-    segment_motion_time(s).map(|time| (s.volume / time).value())
+const AXES: [char; 3] = ['X', 'Y', 'Z'];
+
+/// A value that a rule needs and a segment does not state. The positions carry the index of their axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Missing {
+    /// Where the move starts, on an axis that it moves.
+    Start(usize),
+    /// Where the move ends.
+    End(usize),
+    /// Where the move before ended.
+    EndBefore(usize),
+    DirectionBefore,
+    FeedrateBefore,
+    Feedrate,
+    Width,
+    Height,
+    /// An earlier move, lower than this one, may have printed or primed in place.
+    LowestLayer,
+}
+
+impl std::fmt::Display for Missing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Missing::Start(k) => write!(f, "its start {}", AXES[*k]),
+            Missing::End(k) => write!(f, "its {} position", AXES[*k]),
+            Missing::EndBefore(k) => {
+                write!(f, "the {} where the move before it ended", AXES[*k])
+            }
+            Missing::DirectionBefore => write!(f, "the direction of the move before it"),
+            Missing::FeedrateBefore => write!(f, "the feedrate of the move before it"),
+            Missing::Feedrate => write!(f, "its feedrate"),
+            Missing::Width => write!(f, "its bead width"),
+            Missing::Height => write!(f, "its bead height"),
+            Missing::LowestLayer => write!(f, "which printed layer is the lowest"),
+        }
+    }
+}
+
+/// A value a rule asks for, or everything that is missing to know it.
+type Need<T> = Result<T, Vec<Missing>>;
+
+/// Two values that are both needed.
+fn both<A, B>(a: Need<A>, b: Need<B>) -> Need<(A, B)> {
+    match (a, b) {
+        (Ok(a), Ok(b)) => Ok((a, b)),
+        (Err(mut a), Err(b)) => {
+            a.extend(b);
+            Err(a)
+        }
+        (Err(missing), _) | (_, Err(missing)) => Err(missing),
+    }
+}
+
+/// The checks that could not be made: for each rule and missing value the first segment and the number of
+/// segments. Its size is bounded by the number of rules and values, not by the program.
+#[derive(Default)]
+struct Unchecked(std::collections::BTreeMap<(RuleId, Missing), (usize, usize)>);
+
+impl Unchecked {
+    /// The value `rule` needs to judge segment `i`. If it is unknown, the check is recorded as not made.
+    fn ask<T>(&mut self, rule: RuleId, i: usize, need: Need<T>) -> Option<T> {
+        match need {
+            Ok(value) => Some(value),
+            Err(mut missing) => {
+                missing.sort_unstable();
+                missing.dedup();
+                for value in missing {
+                    self.0.entry((rule, value)).or_insert((i, 0)).1 += 1;
+                }
+                None
+            }
+        }
+    }
+
+    /// One finding for each rule in force and missing value, in catalog order.
+    fn report(self, r: &mut Report, c: &Contracts) {
+        for ((rule, missing), (first, count)) in self.0 {
+            if rule.is_evaluated(c) {
+                let moves = match count {
+                    1 => "1 move".to_string(),
+                    n => format!("{n} moves, this is the first"),
+                };
+                push_finding(
+                    r,
+                    RuleId::NotChecked,
+                    Some(first),
+                    format!(
+                        "{} was not checked on {moves}: {missing} is unknown",
+                        rule.as_str()
+                    ),
+                );
+            }
+        }
+    }
+}
+
+/// The axes this segment moves to a known position from an unknown one. Empty for a pure filament move,
+/// which leaves every axis as it was.
+fn unknown_starts(s: &Segment) -> Vec<Missing> {
+    (0..3)
+        .filter(|k| s.start[*k].is_none() && s.end[*k].is_some())
+        .map(Missing::Start)
+        .collect()
+}
+
+/// Whether the segment traverses a path ([`traverses_path`]). With a start axis unknown and no other axis
+/// moving this cannot be said: the machine may stand at the end already.
+fn path(s: &Segment) -> Need<bool> {
+    let unknown = unknown_starts(s);
+    if traverses_path(s) || unknown.is_empty() {
+        Ok(traverses_path(s))
+    } else {
+        Err(unknown)
+    }
+}
+
+/// The path length in mm. From an unknown start, the declared one covers the known axes only, or nothing.
+fn length(s: &Segment) -> Need<f64> {
+    let unknown = unknown_starts(s);
+    if unknown.is_empty() {
+        Ok(s.length.value())
+    } else {
+        Err(unknown)
+    }
+}
+
+/// The distance between the ends on the axes where both are known, never more than the whole path.
+fn known_distance_mm(s: &Segment) -> f64 {
+    let square = |k: usize| match (s.start[k], s.end[k]) {
+        (Some(a), Some(b)) => (b.value() - a.value()) * (b.value() - a.value()),
+        _ => 0.0,
+    };
+    libm::sqrt(square(0) + square(1) + square(2))
+}
+
+/// The feedrate in mm/min. The IR writes one that the program does not state as 0.
+fn feedrate(s: &Segment) -> Need<f64> {
+    if s.speed.value() == 0.0 {
+        Err(vec![Missing::Feedrate])
+    } else {
+        Ok(s.speed.value())
+    }
+}
+
+/// The bead width in mm.
+fn width(s: &Segment) -> Need<f64> {
+    s.width.map(Length::value).ok_or(vec![Missing::Width])
+}
+
+/// The bead height in mm.
+fn height(s: &Segment) -> Need<f64> {
+    s.height.map(Length::value).ok_or(vec![Missing::Height])
+}
+
+/// How long the move takes; `Ok(None)` if it moves neither the tool nor filament.
+fn motion_time(s: &Segment) -> Need<Option<Time>> {
+    let distance = length(s).map(|mm| mm > 0.0 || s.filament != Length::ZERO);
+    let time = segment_motion_time(s).ok_or_else(|| vec![Missing::Feedrate]);
+    match distance {
+        Ok(false) => Ok(None),
+        distance => both(distance, time).map(|(_, time)| Some(time)),
+    }
+}
+
+/// Entry and exit direction of a move, `Ok(None)` if it is too short to have one. An unknown axis that
+/// does not move takes no part in it.
+fn directions(s: &Segment) -> Need<Option<([f64; 3], [f64; 3])>> {
+    length(s)?;
+    if s.end.iter().all(Option::is_some) {
+        return Ok(get_tangents(s));
+    }
+    let mut s = s.clone();
+    for k in 0..3 {
+        if s.start[k].is_none() && s.end[k].is_none() {
+            (s.start[k], s.end[k]) = (Some(Length::ZERO), Some(Length::ZERO));
+        }
+    }
+    Ok(get_tangents(&s))
 }
 
 /// True when the segment traverses a path of non-zero geometric length — as opposed to a **pure
@@ -725,21 +913,10 @@ fn traverses_path(s: &Segment) -> bool {
     s.length.value() > 0.0
 }
 
-/// True when the segment lays material *along a path*: the domain of every deposition rule that also
-/// needs the producer's own classification to agree ([`traverses_path`] states the geometric half).
-fn deposits_along_path(s: &Segment) -> bool {
-    !s.travel && traverses_path(s) && s.volume.value() > 0.0
-}
-
-/// The axes this segment moves to a known position from an unknown one. Empty for a pure filament move,
-/// which leaves every axis as it was.
-fn unknown_start_axes(s: &Segment) -> Vec<&'static str> {
-    ["X", "Y", "Z"]
-        .into_iter()
-        .zip(s.start.iter().zip(&s.end))
-        .filter(|(_, (start, end))| start.is_none() && end.is_some())
-        .map(|(axis, _)| axis)
-        .collect()
+/// True when the segment deposits material and may traverse a path, the domain of every deposition rule.
+/// Whether it does is asked with [`path`] only if the answer depends on it.
+fn may_deposit_along_path(s: &Segment) -> bool {
+    !s.travel && s.volume.value() > 0.0 && path(s) != Ok(false)
 }
 
 fn segment_numbers(s: &Segment) -> Vec<f64> {
@@ -836,6 +1013,8 @@ fn push_arc_bounds_points(s: &Segment, points: &mut Vec<[Option<Length>; 3]>) {
     }
 }
 
+/// The points emit writes for a spline. On an axis with an unknown start it shapes the curve from 0; the
+/// points are commanded all the same, but 0 itself is not, so it is not among them.
 fn push_spline_bounds_points(s: &Segment, points: &mut Vec<[Option<Length>; 3]>) {
     let Some(control_points) = &s.control_points else {
         return;
@@ -845,11 +1024,6 @@ fn push_spline_bounds_points(s: &Segment, points: &mut Vec<[Option<Length>; 3]>)
         s.start[1].unwrap_or(Length::ZERO).value(),
         s.start[2].unwrap_or(Length::ZERO).value(),
     ];
-    points.push([
-        Some(Length::mm(start[0])),
-        Some(Length::mm(start[1])),
-        Some(Length::mm(start[2])),
-    ]);
     let mut through = Vec::with_capacity(control_points.len() + 1);
     through.push(start);
     through.extend(
@@ -878,8 +1052,9 @@ fn push_spline_bounds_points(s: &Segment, points: &mut Vec<[Option<Length>; 3]>)
     }
 }
 
-/// The largest fall in Z along a spline that starts at `start_z`, as `(from, to)`; `None` if Z falls by no
-/// more than `CONTINUITY_TOLERANCE_MM`.
+/// The largest fall in Z along a spline, as `(from, to)`; `None` if Z falls by no more than
+/// `CONTINUITY_TOLERANCE_MM`. From an unknown start the curve is shaped from 0, as emit does, and only
+/// what follows the start is compared.
 ///
 /// Each span is a cubic, so its Z can turn only where the derivative is zero, at most twice. Those
 /// heights are solved for rather than sampled: a dip between two samples is found too, and it counts
@@ -887,11 +1062,12 @@ fn push_spline_bounds_points(s: &Segment, points: &mut Vec<[Option<Length>; 3]>)
 ///
 /// A fall is measured from the highest Z so far, so many small steps add up. The tolerance is the smallest
 /// step the emitter can write: rounding puts control points that are meant to be level about 1e-17 mm apart.
-fn spline_z_fall(s: &Segment, start_z: f64) -> Option<(f64, f64)> {
-    let mut through = vec![start_z];
+fn spline_z_fall(s: &Segment) -> Option<(f64, f64)> {
+    let start_z = s.start[2].map(Length::value);
+    let mut through = vec![start_z.unwrap_or(0.0)];
     through.extend(s.control_points.iter().flatten().map(|p| p[2].value()));
 
-    let mut high = start_z;
+    let mut high = start_z.unwrap_or(f64::NEG_INFINITY);
     let mut worst: Option<(f64, f64)> = None;
     let mut visit = |z: f64| {
         let fall = high - z;
@@ -946,19 +1122,31 @@ fn arc_radius_mm(s: &Segment) -> Option<f64> {
     }
 }
 
-/// True when the previous printing segment's end ≈ this segment's start (within 0.1 mm in X/Y/Z).
-fn junction_contiguous(
-    prev_end: &Option<[Option<Length>; 3]>,
-    start: &[Option<Length>; 3],
-) -> bool {
-    let Some(pe) = prev_end else {
-        return false;
-    };
-    (0..3).all(|k| match (pe[k], start[k]) {
-        (Some(a), Some(b)) => (a.value() - b.value()).abs() <= 0.1,
-        (None, None) => true,
-        _ => false,
-    })
+/// The printing move before this one, for `junction-velocity`.
+struct PrintBefore {
+    end: [Option<Length>; 3],
+    speed_mm_s: Need<f64>,
+    exit: Need<Option<[f64; 3]>>,
+}
+
+/// Whether the previous printing move ended where this one starts (within 0.1 mm in X/Y/Z). An axis that is
+/// unknown on both sides did not move in between.
+fn contiguous(end_before: &[Option<Length>; 3], start: &[Option<Length>; 3]) -> Need<bool> {
+    let mut missing = Vec::new();
+    for k in 0..3 {
+        match (end_before[k], start[k]) {
+            (Some(a), Some(b)) if (a.value() - b.value()).abs() <= 0.1 => {}
+            (Some(_), Some(_)) => return Ok(false),
+            (Some(_), None) => missing.push(Missing::Start(k)),
+            (None, Some(_)) => missing.push(Missing::EndBefore(k)),
+            (None, None) => {}
+        }
+    }
+    if missing.is_empty() {
+        Ok(true)
+    } else {
+        Err(missing)
+    }
 }
 
 fn arc_radius_error(s: &Segment) -> Option<String> {
@@ -989,7 +1177,9 @@ fn arc_radius_error(s: &Segment) -> Option<String> {
 }
 
 /// The straight-line distance between a segment's own endpoints, or `None` when any axis is
-/// undefined on either side (an undefined axis inherits, so no displacement is asserted).
+/// undefined on either side: then the IR states no displacement for the declared length to contradict.
+/// That is not a check to report as missing. No rule uses such a length ([`length`]), and the first move
+/// of every program has one.
 fn endpoint_distance_mm(s: &Segment) -> Option<f64> {
     let (Some(sx), Some(sy), Some(sz), Some(ex), Some(ey), Some(ez)) = (
         s.start[0], s.start[1], s.start[2], s.end[0], s.end[1], s.end[2],
@@ -1020,6 +1210,7 @@ fn arc_length_mm(s: &Segment) -> Option<f64> {
     let sweep = swept_delta(start_a, end_a, s.clockwise);
     let dz = match (s.start[2], s.end[2]) {
         (Some(z0), Some(z1)) => z1.value() - z0.value(),
+        (None, Some(_)) => return None, // the climb is unknown, so the IR states no length
         _ => 0.0,
     };
     Some(libm::hypot(radius * sweep, dz))
@@ -1058,26 +1249,28 @@ where
         contracts: c.clone(),
         ..Report::default()
     };
-    let axis = ['X', 'Y', 'Z'];
+    let mut unchecked = Unchecked::default();
     let mut first_layer_z: Option<f64> = None;
+    // The lowest move that may have printed: its start is unknown, so it may have primed in place.
+    let mut maybe_printed_z = f64::INFINITY;
 
+    // The part of the run on known axes, and whether that is all of it.
     let mut travel_run_length = 0.0;
+    let mut travel_run_known = true;
     let mut retracted = true;
     let mut flagged_travel = false;
-    // For junction-velocity: track the exit tangent and speed of the previous printing segment so we
-    // can measure the direction change at contiguous junctions (reset on travel moves).
-    let mut prev_print_end: Option<[Option<Length>; 3]> = None;
-    let mut prev_speed_mm_s: Option<f64> = None;
-    let mut prev_exit_tangent: Option<[f64; 3]> = None;
+    // For junction-velocity: the previous printing segment, so we can measure the direction change at
+    // contiguous junctions (reset on travel moves).
+    let mut print_before: Option<PrintBefore> = None;
     // The C axis is history-dependent inside the singular cone, so the angles the emitter will
     // actually write depend on what came before. Threaded here exactly as `emit_stream` threads it —
     // advanced once per motion segment, untouched by dwells and manual g-code — because a rotary
     // limit checked against a *differently* resolved C would be judging a program nobody emits. That
     // is the `junction-velocity` mistake: two names, two quantities.
     let mut rotary_state = RotaryState::default();
-    // For continuity: the machine position after the previous segment, per axis. An axis stays at its
-    // last defined value ("inherit"), which is what both `resolve` and the emitter do.
-    let mut tracked_pos: [Option<Length>; 3] = [None; 3];
+    // For continuity: the machine position after the previous segment, per axis. `None` before the first
+    // segment and after verbatim G-code.
+    let mut end_before: Option<[Option<Length>; 3]> = None;
     // For filament-consistency: the first volume/filament ratio observed for each tool.
     let mut tool_ratio: std::collections::BTreeMap<Option<u32>, f64> =
         std::collections::BTreeMap::new();
@@ -1132,10 +1325,11 @@ where
                 ),
             );
         }
-        if !s.travel && s.length > Length::ZERO {
+        if !s.travel && path(&s) != Ok(false) {
+            // A bead that the IR leaves out counts as none: the rule asks that there is one.
             let w = s.width.map(|l| l.value()).unwrap_or(0.0);
             let h = s.height.map(|l| l.value()).unwrap_or(0.0);
-            if w <= 0.0 || h <= 0.0 {
+            if (w <= 0.0 || h <= 0.0) && unchecked.ask(RuleId::Bead, i, path(&s)).is_some() {
                 push_finding(
                     &mut r,
                     RuleId::Bead,
@@ -1167,11 +1361,17 @@ where
         // claim to know where it ended: `unmodeled-gcode` already says the segment is outside the
         // model, and asserting continuity through it would be a stronger claim than we can support.
         if s.kind == SegmentKind::ManualGcode {
-            tracked_pos = [None; 3];
+            end_before = None;
         } else {
-            for (k, (prev, start)) in tracked_pos.iter().zip(s.start.iter()).enumerate() {
-                if let (Some(p), Some(q)) = (prev, start) {
-                    let (p, q) = (p.value(), q.value());
+            for (k, start) in s.start.iter().enumerate() {
+                // Unknown on both sides: nothing is said about this axis, so nothing disagrees.
+                let need = match (end_before.map(|end| end[k]), start) {
+                    (Some(Some(p)), Some(q)) => Ok((p.value(), q.value())),
+                    (Some(Some(_)), None) => Err(vec![Missing::Start(k)]),
+                    (Some(None), Some(_)) => Err(vec![Missing::EndBefore(k)]),
+                    _ => continue,
+                };
+                if let Some((p, q)) = unchecked.ask(RuleId::Continuity, i, need) {
                     if differs_beyond(p, q, CONTINUITY_TOLERANCE_MM) {
                         push_finding(
                             &mut r,
@@ -1181,16 +1381,14 @@ where
                                 "{} starts at {q} but the previous move ended at {p} (gap {:.6} mm); \
                                  the emitter writes endpoints only, so no repositioning move is \
                                  produced and the machine cuts straight across",
-                                axis[k],
+                                AXES[k],
                                 (p - q).abs()
                             ),
                         );
                     }
                 }
             }
-            for (tracked, end) in tracked_pos.iter_mut().zip(s.end.iter()) {
-                *tracked = end.or(*tracked);
-            }
+            end_before = Some([0, 1, 2].map(|k| s.end[k].or(s.start[k])));
         }
 
         // --- negative quantities: outside the IR's own type contract, so no contract can excuse them ---
@@ -1294,11 +1492,14 @@ where
             // right-hand side is 0 and *any* volume recovered from `E` differs from it by more than a
             // relative tolerance. There is no bead to compare against.
             let applies = matches!(s.kind, SegmentKind::Line | SegmentKind::Spline)
-                && deposits_along_path(&s);
-            if let (true, Some(w), Some(h)) = (applies, s.width, s.height) {
+                && may_deposit_along_path(&s);
+            let bead = applies.then(|| both(length(&s), both(width(&s), height(&s))));
+            if let Some((length, (w, h))) =
+                bead.and_then(|need| unchecked.ask(RuleId::BeadVolume, i, need))
+            {
                 // `flow` is omitted from the wire when exactly 1.0, so it must be defaulted.
                 let flow = s.flow.unwrap_or(1.0);
-                let expected = s.length.value() * w.value() * h.value() * flow;
+                let expected = length * w * h * flow;
                 if (s.volume.value() - expected).abs() > tol * expected.abs() {
                     push_finding(
                         &mut r,
@@ -1313,7 +1514,19 @@ where
                 }
             }
         }
+        // Each axis on its own. A straight move needs only its end: its start is where the move before it
+        // ended. An arc is also followed between them, for which its start in X and Y is needed.
         if let Some(b) = c.bounds {
+            if path(&s) != Ok(false) {
+                for k in 0..3 {
+                    let end = s.end[k].or(s.start[k]).ok_or(vec![Missing::End(k)]);
+                    unchecked.ask(RuleId::Bounds, i, end);
+                    if s.kind == SegmentKind::Arc && k < 2 && s.end[k].is_some() {
+                        let start = s.start[k].ok_or(vec![Missing::Start(k)]);
+                        unchecked.ask(RuleId::Bounds, i, start);
+                    }
+                }
+            }
             'points: for point in bounds_points(&s) {
                 for (k, coord) in point.iter().enumerate() {
                     if let Some(v) = coord {
@@ -1325,7 +1538,7 @@ where
                                 Some(i),
                                 format!(
                                     "{} = {v} is outside the build volume [{}, {}]",
-                                    axis[k], b[k][0], b[k][1]
+                                    AXES[k], b[k][0], b[k][1]
                                 ),
                             );
                             break 'points; // one bounds finding per segment
@@ -1339,51 +1552,22 @@ where
         // its purge/prime lines as `G0` with an `E` word, and material pushed out at 30 mm³/s is a real
         // flow event whether or not the producer classified the move as a travel. `travel-extrudes`
         // reports the misclassification; this rule still reports the rate.
-        if let (Some(max), Some(f), true) = (c.max_flow, flow(&s), traverses_path(&s)) {
-            if f > max {
-                push_finding(
-                    &mut r,
-                    RuleId::MaxFlow,
-                    Some(i),
-                    format!("flow {f:.3} mm³/s exceeds the ceiling {max:.3}"),
-                );
+        if let (Some(max), true) = (c.max_flow, s.volume.value() > 0.0 && path(&s) != Ok(false)) {
+            if let Some(Some(time)) = unchecked.ask(RuleId::MaxFlow, i, motion_time(&s)) {
+                let f = (s.volume / time).value();
+                if f > max {
+                    push_finding(
+                        &mut r,
+                        RuleId::MaxFlow,
+                        Some(i),
+                        format!("flow {f:.3} mm³/s exceeds the ceiling {max:.3}"),
+                    );
+                }
             }
         }
-        // A silent skip would read as a pass, so a deposit along a path whose flow cannot be computed is
-        // reported. Two things can be missing: the length, when the move starts from an unknown position
-        // (the first one of an import), and the feedrate, before the first `F`. When only some axes are
-        // unknown, the length is a lower bound and the flow an upper one, so that move was judged.
-        if let (Some(max), true) = (
-            c.max_flow.filter(|max| usable(*max)),
-            s.volume.value() > 0.0,
-        ) {
-            let unknown = unknown_start_axes(&s);
-            let has_path = traverses_path(&s) || !unknown.is_empty();
-            let mut missing = Vec::new();
-            if !traverses_path(&s) && !unknown.is_empty() {
-                missing.push(format!("its start {} is unknown", unknown.join(", ")));
-            }
-            if has_path && flow(&s).is_none() {
-                missing.push("it has no feedrate".to_string());
-            }
-            if !missing.is_empty() {
-                push_finding(
-                    &mut r,
-                    RuleId::UnmodeledGcode,
-                    Some(i),
-                    format!(
-                        "flow was not checked against the ceiling {max:.3}: the move deposits {:.4} \
-                         mm³, but {}",
-                        s.volume.value(),
-                        missing.join(" and ")
-                    ),
-                );
-            }
-        }
-        if let Some([lo, hi]) = c.speed_range {
-            if deposits_along_path(&s) {
-                let v = s.speed.value();
-                if v < lo || v > hi {
+        if let (Some([lo, hi]), true) = (c.speed_range, may_deposit_along_path(&s)) {
+            if let Some(v) = unchecked.ask(RuleId::Speed, i, feedrate(&s)) {
+                if (v < lo || v > hi) && unchecked.ask(RuleId::Speed, i, path(&s)).is_some() {
                     push_finding(
                         &mut r,
                         RuleId::Speed,
@@ -1396,24 +1580,23 @@ where
         if c.monotonic_z {
             // The two ends are compared exactly. They decide for a straight move, and for an arc, whose Z is
             // linear in its angle; a spline is also followed between them.
-            if let (Some(z0), Some(z1)) = (s.start[2], s.end[2]) {
-                if z1 < z0 {
-                    push_finding(
-                        &mut r,
-                        RuleId::MonotonicZ,
-                        Some(i),
-                        format!("Z decreases from {} to {}", z0.value(), z1.value()),
-                    );
-                } else if s.kind == SegmentKind::Spline {
-                    if let Some((from, to)) = spline_z_fall(&s, z0.value()) {
-                        push_finding(
-                            &mut r,
-                            RuleId::MonotonicZ,
-                            Some(i),
-                            format!("Z decreases from {from} to {to} within the spline"),
-                        );
-                    }
+            let fall = match (s.start[2], s.end[2]) {
+                (Some(z0), Some(z1)) if z1 < z0 => Some((z0.value(), z1.value(), "")),
+                (_, Some(_)) if s.kind == SegmentKind::Spline => {
+                    spline_z_fall(&s).map(|(from, to)| (from, to, " within the spline"))
                 }
+                _ => None,
+            };
+            if let Some((from, to, place)) = fall {
+                push_finding(
+                    &mut r,
+                    RuleId::MonotonicZ,
+                    Some(i),
+                    format!("Z decreases from {from} to {to}{place}"),
+                );
+            } else if s.end[2].is_some() {
+                let start = s.start[2].ok_or(vec![Missing::Start(2)]);
+                unchecked.ask(RuleId::MonotonicZ, i, start);
             }
         }
         if let Some(min) = c.min_temp {
@@ -1447,28 +1630,29 @@ where
         // rules see only the stationary part. The coverage that costs is recorded in `docs/14`: a
         // slicer that retracted entirely inside a wipe would never be distance-checked. A wipe is a
         // different physical act and wants its own rule, not a reinterpretation of these two.
-        let stationary = !traverses_path(&s);
+        let path_known = path(&s);
+        let may_be_stationary = path_known != Ok(true);
         let is_retract = s.filament.value() < 0.0;
         // A pure unretract stages filament with no motion *and deposits nothing*. The `volume == 0`
-        // conjunct is not redundant with `stationary`: it is what separates a prime from a stationary
+        // conjunct is not redundant with the missing path: it is what separates a prime from a stationary
         // **deposit** — the L1 `deposit` op lays material in place, and pinning that it is not a prime
         // is what `verify_contracts::stationary_deposit_is_not_a_retraction_prime` exists for. For
         // Dry-authored IR `volume` carries the distinction exactly. For imported G-code it cannot:
         // `lift` recovers a volume from any positive `E`, so a de-retraction and a stationary deposit
         // are the same segment, and this rule judges neither (`docs/14`).
-        let is_unretract = s.filament.value() > 0.0 && stationary && s.volume.value() == 0.0;
-        if stationary && (is_retract || is_unretract) {
-            if let Some(max_speed) = c.max_retraction_speed {
-                if s.speed.value() > max_speed {
+        let is_unretract = s.filament.value() > 0.0 && s.volume.value() == 0.0;
+        if let (Some(max_speed), true) = (
+            c.max_retraction_speed,
+            may_be_stationary && (is_retract || is_unretract),
+        ) {
+            if let Some(speed) = unchecked.ask(RuleId::RetractionSpeed, i, feedrate(&s)) {
+                let path = path_known.clone();
+                if speed > max_speed && unchecked.ask(RuleId::RetractionSpeed, i, path).is_some() {
                     push_finding(
                         &mut r,
                         RuleId::RetractionSpeed,
                         Some(i),
-                        format!(
-                            "retraction speed {} mm/min exceeds the limit of {}",
-                            s.speed.value(),
-                            max_speed
-                        ),
+                        format!("retraction speed {speed} mm/min exceeds the limit of {max_speed}"),
                     );
                 }
             }
@@ -1476,8 +1660,12 @@ where
         let extrudes_material = !s.travel && s.volume.value() > 0.0;
         if is_retract {
             let dist = -s.filament.value();
-            if let (Some(max_dist), true) = (c.max_retraction_distance, stationary) {
-                if dist > max_dist {
+            if let (Some(max_dist), true) = (c.max_retraction_distance, may_be_stationary) {
+                if dist > max_dist
+                    && unchecked
+                        .ask(RuleId::RetractionDistance, i, path_known)
+                        .is_some()
+                {
                     push_finding(
                         &mut r,
                         RuleId::RetractionDistance,
@@ -1506,20 +1694,30 @@ where
             // a clean unretracted travel run.
             retracted = false;
             travel_run_length = 0.0;
+            travel_run_known = true;
             flagged_travel = false;
         } else if s.travel {
-            travel_run_length += s.length.value();
-            if let Some(max_travel) = c.max_travel_without_retract {
-                if travel_run_length > max_travel && !retracted && !flagged_travel {
+            // The way along the known axes is a lower bound of the whole: enough to see that a run is too
+            // long, not enough to see that it is not.
+            let distance = length(&s);
+            travel_run_length += *distance.as_ref().unwrap_or(&known_distance_mm(&s));
+            travel_run_known &= distance.is_ok();
+            if let (Some(max_travel), false, false) =
+                (c.max_travel_without_retract, retracted, flagged_travel)
+            {
+                if travel_run_length > max_travel {
+                    let at_least = if travel_run_known { "" } else { "at least " };
                     push_finding(
                         &mut r,
                         RuleId::TravelWithoutRetraction,
                         Some(i),
                         format!(
-                            "travel run distance {travel_run_length:.3} mm exceeds limit of {max_travel:.3} without retraction"
+                            "travel run distance {at_least}{travel_run_length:.3} mm exceeds limit of {max_travel:.3} without retraction"
                         ),
                     );
                     flagged_travel = true;
+                } else {
+                    unchecked.ask(RuleId::TravelWithoutRetraction, i, distance);
                 }
             }
         }
@@ -1529,62 +1727,75 @@ where
         // filament move on the first layer has no height to compare and no print speed to judge — its
         // `F` is the de-retraction rate, which is how `G1 E1 F2400` was being reported as a first-layer
         // speed of 2400 mm/min.
-        if deposits_along_path(&s) {
-            let z = s.end[2]
-                .or(s.start[2])
-                .map(Length::value)
-                .filter(|z| z.is_finite());
-            let is_first_layer = if let Some(z) = z {
-                match first_layer_z {
-                    None => {
-                        first_layer_z = Some(z);
-                        true
-                    }
-                    Some(current) if z < current - 1e-4 => {
-                        // A later, lower layer invalidates provisional findings from the earlier
-                        // minimum. Removing only those two rule ids keeps this pass streaming.
-                        r.findings.retain(|finding| {
-                            finding.rule != RuleId::FirstLayerHeight.as_str()
-                                && finding.rule != RuleId::FirstLayerSpeed.as_str()
-                        });
-                        first_layer_z = Some(z);
-                        true
-                    }
-                    Some(current) => (z - current).abs() < 1e-4,
+        if may_deposit_along_path(&s) {
+            let z = s.end[2].or(s.start[2]).map(Length::value);
+            let is_first_layer = match (z, first_layer_z) {
+                (None, _) => Err(vec![Missing::End(2)]),
+                (Some(z), _) if !z.is_finite() => Ok(false),
+                (Some(z), Some(current)) if z >= current - 1e-4 => Ok((z - current).abs() < 1e-4),
+                (Some(z), _) if path(&s).is_err() => {
+                    maybe_printed_z = maybe_printed_z.min(z);
+                    Ok(true)
                 }
-            } else {
-                false
+                (Some(z), _) => {
+                    // A later, lower layer invalidates provisional findings from the earlier
+                    // minimum, and the checks not made there. Removing only those of these two rules
+                    // keeps this pass streaming. A check stays open if the move may be lower still.
+                    let first_layer = [RuleId::FirstLayerHeight, RuleId::FirstLayerSpeed];
+                    r.findings
+                        .retain(|f| first_layer.iter().all(|rule| f.rule != rule.as_str()));
+                    if maybe_printed_z >= z - 1e-4 {
+                        unchecked.0.retain(|(rule, missing), _| {
+                            !first_layer.contains(rule) || *missing == Missing::End(2)
+                        });
+                    }
+                    first_layer_z = Some(z);
+                    Ok(true)
+                }
+            };
+            let is_first_layer = match (is_first_layer, z) {
+                (Ok(true), Some(z)) if maybe_printed_z < z - 1e-4 => {
+                    Err(vec![Missing::LowestLayer])
+                }
+                (known, _) => known,
             };
 
-            if is_first_layer {
+            if is_first_layer != Ok(false) {
+                let bead_on_it = both(is_first_layer, path(&s));
                 if let Some([min_h, max_h]) = c.first_layer_height_range {
-                    let h_val = s
-                        .height
-                        .map(|height| height.value())
-                        .or(first_layer_z)
-                        .unwrap_or(0.0);
-                    if h_val < min_h || h_val > max_h {
-                        push_finding(
-                            &mut r,
-                            RuleId::FirstLayerHeight,
-                            Some(i),
-                            format!(
-                                "first layer height {h_val:.3} mm is outside the range [{min_h:.3}, {max_h:.3}]"
-                            ),
-                        );
+                    // Without a bead height, the height of the first layer above the plate is its Z.
+                    let h = height(&s).or_else(|_| z.ok_or(vec![Missing::Height, Missing::End(2)]));
+                    let h_val = unchecked.ask(RuleId::FirstLayerHeight, i, h);
+                    if let Some(h_val) = h_val.filter(|h| *h < min_h || *h > max_h) {
+                        let need = bead_on_it.clone();
+                        if unchecked.ask(RuleId::FirstLayerHeight, i, need).is_some() {
+                            push_finding(
+                                &mut r,
+                                RuleId::FirstLayerHeight,
+                                Some(i),
+                                format!(
+                                    "first layer height {h_val:.3} mm is outside the range [{min_h:.3}, {max_h:.3}]"
+                                ),
+                            );
+                        }
                     }
                 }
                 if let Some([min_s, max_s]) = c.first_layer_speed_range {
-                    let speed_val = s.speed.value();
-                    if speed_val < min_s || speed_val > max_s {
-                        push_finding(
-                            &mut r,
-                            RuleId::FirstLayerSpeed,
-                            Some(i),
-                            format!(
-                                "first layer speed {speed_val:.3} mm/min is outside the range [{min_s:.3}, {max_s:.3}]"
-                            ),
-                        );
+                    let speed = unchecked.ask(RuleId::FirstLayerSpeed, i, feedrate(&s));
+                    if let Some(speed_val) = speed.filter(|v| *v < min_s || *v > max_s) {
+                        if unchecked
+                            .ask(RuleId::FirstLayerSpeed, i, bead_on_it)
+                            .is_some()
+                        {
+                            push_finding(
+                                &mut r,
+                                RuleId::FirstLayerSpeed,
+                                Some(i),
+                                format!(
+                                    "first layer speed {speed_val:.3} mm/min is outside the range [{min_s:.3}, {max_s:.3}]"
+                                ),
+                            );
+                        }
                     }
                 }
             }
@@ -1592,14 +1803,26 @@ where
 
         // --- kinematic checks ---
         if let Some(kin) = &c.kinematics {
-            let is_print = deposits_along_path(&s);
+            let is_print = may_deposit_along_path(&s);
 
             // PeakAcceleration: centripetal acceleration of an arc must not exceed the machine max.
             // a = v² / r  where v is in mm/s and r is the arc radius in mm.
             if let Some(max_a) = kin.max_acceleration_mm_s2 {
-                if s.kind == SegmentKind::Arc {
-                    if let Some(radius) = arc_radius_mm(&s) {
-                        let v = s.speed.value() / 60.0;
+                // Without a start in X or Y there is no radius; an arc malformed otherwise is
+                // `arc-radius`'s business.
+                let no_start: Vec<_> = (0..2)
+                    .filter(|k| s.start[*k].is_none())
+                    .map(Missing::Start)
+                    .collect();
+                let radius = match arc_radius_mm(&s) {
+                    Some(radius) => Some(Ok(radius)),
+                    None if no_start.is_empty() => None,
+                    None => Some(Err(no_start)),
+                };
+                if let (SegmentKind::Arc, Some(radius)) = (s.kind, radius) {
+                    let need = both(radius, feedrate(&s));
+                    if let Some((radius, feed)) = unchecked.ask(RuleId::PeakAcceleration, i, need) {
+                        let v = feed / 60.0;
                         let a = v * v / radius;
                         if a > max_a {
                             push_finding(
@@ -1643,17 +1866,23 @@ where
             //
             // Contiguity is still required (within 0.1 mm) so non-adjacent segments — e.g. across a
             // travel — never produce a false positive.
-            let tangents = get_tangents(&s);
-            if let (Some(max_jv), Some(pv), Some(pt), true) = (
+            let direction = directions(&s);
+            let speed_mm_s = feedrate(&s).map(|v| v / 60.0);
+            if let (Some(max_jv), Some(before), true) = (
                 kin.max_junction_velocity_mm_s,
-                prev_speed_mm_s,
-                prev_exit_tangent,
+                print_before.take(),
                 is_print,
             ) {
-                if junction_contiguous(&prev_print_end, &s.start) {
-                    if let Some((entry, _)) = tangents {
-                        let v_junction = (s.speed.value() / 60.0).min(pv);
-                        let cos_half = junction_cos_half_angle(pt, entry);
+                let touching = contiguous(&before.end, &s.start);
+                if touching != Ok(false) {
+                    let turn = both(before.exit, direction.clone());
+                    let speeds = both(before.speed_mm_s, speed_mm_s.clone());
+                    let need = both(touching, both(turn, speeds));
+                    if let Some((_, ((Some(exit), Some((entry, _))), (before, now)))) =
+                        unchecked.ask(RuleId::JunctionVelocity, i, need)
+                    {
+                        let v_junction = now.min(before);
+                        let cos_half = junction_cos_half_angle(exit, entry);
                         let allowed = junction_velocity_limit_mm_s(max_jv, cos_half);
                         if v_junction > allowed {
                             let turn_deg = 2.0 * libm::acos(cos_half.clamp(-1.0, 1.0)).to_degrees();
@@ -1672,24 +1901,26 @@ where
             }
 
             if is_print {
-                prev_print_end = Some(s.end);
-                prev_speed_mm_s = Some(s.speed.value() / 60.0);
-                prev_exit_tangent = tangents.map(|(_, exit)| exit);
+                print_before = Some(PrintBefore {
+                    end: s.end,
+                    speed_mm_s: speed_mm_s.map_err(|_| vec![Missing::FeedrateBefore]),
+                    exit: direction
+                        .map(|tangents| tangents.map(|(_, exit)| exit))
+                        .map_err(|_| vec![Missing::DirectionBefore]),
+                });
             } else {
                 // Reset junction tracking on every non-deposition segment, not just declared travels
                 // (#277). This state is "the previous printing segment's exit", and a segment that
                 // deposits nothing along a path — a travel, a stationary prime/retract (`G1 E±n`, zero
                 // geometric length), a stationary deposit — ends that printing run. A stationary move
                 // leaves the tool at rest, so the next printing segment starts from zero XY velocity:
-                // there is no junction to measure across the stop, and `junction_contiguous` cannot
+                // there is no junction to measure across the stop, and `contiguous` cannot
                 // screen the pair (the position is unchanged, so the two prints still agree within
                 // 0.1 mm). Before this reset, a prime between two prints made the rule compare their
                 // tangents as if the tool had never stopped — a false positive in the corpus's loudest
                 // rule. The RULE scope (`deposits_along_path`) stays as #276 narrowed it; only this
                 // STATE tracking widens.
-                prev_print_end = None;
-                prev_speed_mm_s = None;
-                prev_exit_tangent = None;
+                print_before = None;
             }
         }
 
@@ -1731,14 +1962,15 @@ where
 
                     // The rotary axes turn *during* this move: the emitter writes the rotary words on
                     // the same line as the linear endpoint, so the sweep and the motion share one
-                    // duration. A segment Dry cannot time (zero length and no filament, or a
-                    // non-positive feedrate) states no duration to divide by and is skipped — recorded
-                    // rather than guessed at, because a zero-time reorientation is a modelling gap
-                    // rather than a machine-limit violation.
-                    if let (Some(max_rate), Some(prev), Some(time)) = (
+                    // duration. A segment that moves nothing else (zero length and no filament) states
+                    // no duration to divide by and is skipped — recorded rather than guessed at, because
+                    // a zero-time reorientation is a modelling gap rather than a machine-limit violation.
+                    let turned = prev_rotary
+                        .filter(|prev| words.iter().zip(prev).any(|(w, p)| w.value != *p));
+                    if let (Some(max_rate), Some(prev), Some(Some(time))) = (
                         rot.max_rotary_feed_deg_min,
                         prev_rotary,
-                        segment_motion_time(&s),
+                        turned.and_then(|_| unchecked.ask(RuleId::RotaryFeed, i, motion_time(&s))),
                     ) {
                         let minutes = time.value() / 60.0;
                         if minutes > 0.0 {
@@ -1768,9 +2000,15 @@ where
                     // transform the emitter applies produces from them. Endpoints only — an arc's
                     // swept interior is not mapped, so this under-reports rather than over-reports.
                     if let Some(env) = rot.envelope_mm {
+                        if path(&s) != Ok(false) {
+                            for k in 0..3 {
+                                let end = s.end[k].or(s.start[k]).ok_or(vec![Missing::End(k)]);
+                                unchecked.ask(RuleId::OrientationReachability, i, end);
+                            }
+                        }
                         'rotary_points: for point in [s.start, s.end] {
                             let (Some(x), Some(y), Some(z)) = (point[0], point[1], point[2]) else {
-                                continue; // an undefined axis inherits; no position is asserted
+                                continue; // no position is asserted; for the end, reported above
                             };
                             let p = [x.value(), y.value(), z.value()];
                             let machine = rot.model.machine_position(p, joints);
@@ -1792,7 +2030,7 @@ where
                                             p[0],
                                             p[1],
                                             p[2],
-                                            axis[k],
+                                            AXES[k],
                                             env[k][0],
                                             env[k][1]
                                         ),
@@ -1806,6 +2044,7 @@ where
             }
         }
     }
+    unchecked.report(&mut r, c);
     Ok(r)
 }
 
