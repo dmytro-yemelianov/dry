@@ -93,6 +93,14 @@ jobs:
           list=$(mktemp)
           cargo test --workspace --all-features --locked -- --list > "$list" 2>&1
           python3 tools/check_system.py --listed "$list"
+      # The machine model runs programs before and after `rewrite-gcode` on Klipper, Marlin and
+      # RepRapFirmware. The same flags as `test`, so nothing is built again.
+      - name: a rewritten program pushes the filament of its source on three firmwares
+        id: rewrite_filament
+        continue-on-error: true
+        run: |
+          cargo build --workspace --all-features --locked
+          python3 tools/rewrite_filament_diff.py target/debug/dry
       - name: validate formal proof claims registry
         id: proof_claims
         continue-on-error: true
@@ -152,6 +160,7 @@ jobs:
             wasm-bindgen-install=${{ steps.wasm_bindgen.outcome }}
             test=${{ steps.test.outcome }}
             system-tests=${{ steps.system_tests.outcome }}
+            rewrite-filament=${{ steps.rewrite_filament.outcome }}
             proof-claims=${{ steps.proof_claims.outcome }}
             license-headers=${{ steps.license_headers.outcome }}
             capability-parity=${{ steps.capability_parity.outcome }}
