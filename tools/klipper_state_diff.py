@@ -61,7 +61,7 @@ def close(a, b):
 def klipper_state(raw):
     """Klipper's variables as the fields of effects.toml."""
     last, base, homing, flow = raw["last_position"], raw["base_position"], raw["homing_position"], raw["extrude_factor"]
-    state = {"units": 1, "e": (last[3] - base[3]) / flow, "feedrate": raw["speed"] / raw["speed_factor"],
+    state = {"units": 1, "f_mode": "rate", "e": (last[3] - base[3]) / flow, "feedrate": raw["speed"] / raw["speed_factor"],
              "distance": "absolute" if raw["absolute_coord"] else "relative",
              "e_mode": "absolute" if raw["absolute_extrude"] else "relative",
              "plane": PLANES[raw["plane"]], "bed": raw["bed"], "fan": min(raw["fan"], 1), "flow": flow,
