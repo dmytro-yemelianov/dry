@@ -16,6 +16,7 @@ derived from it, so the engine can be checked against it.
 python3 conformance/machine-model/check.py [SOURCES [-v]]       # with SOURCES it also looks up every cited line
 python3 conformance/machine-model/interpreter.py marlin FILE.gcode
 python3 conformance/machine-model/cases.py                      # how many programs; with a name, that program
+tools/rewrite_filament_diff.py target/debug/dry                 # does a rewrite push the filament of its source?
 tools/klipper_state_diff.py                                     # against the real Klipper; Linux only
 tools/klipper_state_diff.py --local KLIPPER_SOURCE              # against Klipper's files with stand-ins for the machine
 ```
@@ -61,7 +62,8 @@ read one. The `[[rule]]` entries are for a whole line or move: which command run
 
 `cases.py` puts each example and form in each of 17 starting states, each two examples on two lines and on one line in both
 orders, and makes every sequence of three lines that set a mode, a coordinate or a factor. Two moves at the end show
-what is in force. A test holds that every statement of the table is reached, and every condition met and not met.
+what is in force. `print` and `e` do the same in the middle of a print, for `tools/rewrite_filament_diff.py`: it runs
+`dry rewrite-gcode` on them in every mode and compares the filament before and after on the three firmwares. A test holds that every statement of the table is reached, and every condition met and not met.
 **A missing case goes into the table or into `cases.py`, not into a script of one's own.**
 
 ## How far it is confirmed
