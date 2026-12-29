@@ -77,6 +77,13 @@ class Interpreter(unittest.TestCase):
         self.assertFalse(end("M104 S", "rrf").stopped)
         self.each("G1 X10E2", "x", 10, 10, 1000)
 
+    def test_a_rule_changed_later_counts_for_a_line_read_before(self):
+        printer = Printer("rrf", bare=True)
+        self.assertEqual(printer.line("G1 X1E1").after["x"], 10)
+        printer.rule |= {"e_after_digit": "a word"}
+        self.assertEqual(printer.line("G1 X1E1").after["x"], 1)
+        self.assertEqual(Printer("rrf", bare=True).line("G1 X1E1").after["x"], 10)
+
     def test_a_long_line(self):
         self.each("G1 " + " " * 100 + "X5", "x", 5, 0, 5)
 

@@ -94,19 +94,17 @@ def load(path=TABLE):
 
 
 @lru_cache
-def lines_read(path, firmware):
+def lines_read(rule):
     """What `commands` found in each line, because the same lines come again and again."""
     return {}
 
 
 class Printer:
     def __init__(self, firmware, bare=False, table=None):
-        table_path = table or TABLE
-        table, self.rows = load(table_path)
+        table, self.rows = load(table or TABLE)
         self.firmware, self.bare, self.groups, self.name_words = firmware, bare, table["groups"], table["name_words"]
         self.rule = {r["id"]: r[firmware]["is"] for r in table["rule"]}
         self.neutral = {name for name, cell in table["neutral"].items() if cell[firmware] != "unknown"}
-        self.read = lines_read(table_path, firmware)
         self.moves, self.stopped = [], None
         self.block = None  # the indentation of an `if` or `while`: the lines indented more may not run
         self.lost = []  # what the line leaves unknown whatever its other commands do
@@ -117,6 +115,14 @@ class Printer:
             if not bare and job:
                 value = Unknown(job)
             self.state[field["name"]] = {"*": value} if field.get("per_tool") else value
+
+    @property
+    def rule(self):
+        return self._rule
+
+    @rule.setter
+    def rule(self, rule):  # another rule reads a line in another way
+        self._rule, self.read = rule, lines_read(repr(rule))
 
     # The state. A field of a tool is a dict: tool number, "*" for every other tool, and "active" for the active
     # tool while its number is not known.

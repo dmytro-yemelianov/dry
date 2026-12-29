@@ -82,7 +82,7 @@ def difference(line, firmware, text, bare, rows=None, rule=None):
     tool, parts = program(line)
     machine = printer(firmware, bare, tool, rows)
     if rule:
-        machine.rule, machine.read = {**machine.rule, **rule}, {}
+        machine.rule = {**machine.rule, **rule}
     before, stopped = flat(machine.state), None
     for part in parts:
         result = machine.line(part)
