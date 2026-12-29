@@ -236,10 +236,36 @@ impl ImportedGcode {
     }
 }
 
+/// The `E` coordinate in mm, as each kind of firmware counts it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(super) struct ExtruderCoordinate {
+    /// Klipper and Marlin: a relative `E` moves it on.
+    pub counting: f64,
+    /// RepRapFirmware (`GCodes.cpp`, line 1877): a relative `E` leaves it.
+    pub resting: f64,
+}
+
+impl ExtruderCoordinate {
+    fn at(value: f64) -> Self {
+        ExtruderCoordinate {
+            counting: value,
+            resting: value,
+        }
+    }
+
+    /// Whether every firmware has the same one.
+    pub(super) fn is_agreed(self) -> bool {
+        (self.counting - self.resting).abs() <= E_WORD_RESOLUTION_MM
+    }
+}
+
+/// Coordinates no further apart than the last decimal of an emitted word are the same.
+pub(super) const E_WORD_RESOLUTION_MM: f64 = 1e-6;
+
 #[derive(Debug, Clone, PartialEq)]
 struct LiftState {
     pos: [Option<f64>; 3],
-    e: f64,
+    e: ExtruderCoordinate,
     feedrate: Option<f64>,
     /// The last temperature set without naming a tool, whichever tool was active.
     shared_temperature: Option<f64>,
@@ -265,7 +291,7 @@ impl Default for LiftState {
     fn default() -> Self {
         LiftState {
             pos: [None, None, None],
-            e: 0.0,
+            e: ExtruderCoordinate::default(),
             feedrate: None,
             shared_temperature: None,
             tool_temperatures: BTreeMap::new(),
@@ -473,6 +499,8 @@ fn run_command(
 ) -> Result<(Option<Segment>, Option<UnmodeledGcode>), GcodeImportError> {
     let mut lifted = None;
     let mut left_out = None;
+    let unclear =
+        matches!(&line.record, GcodeRecord::Motion(motion) if has_two_amounts(motion, state));
     match &line.record {
         // An arc in another plane, or about an absolute centre, has no form in the IR. It is
         // reported below; the gap it leaves is a `continuity` error, which a wrong arc would hide.
@@ -510,6 +538,13 @@ fn run_command(
     if let Some(word) = dropped_word(line) {
         // An arc that was not lifted is named already.
         left_out = left_out.or_else(|| Some(unmodeled(line, word.letter, word.value)));
+    }
+    if unclear {
+        left_out = left_out.or_else(|| {
+            let code = line.words.iter().find(|word| word.letter == 'G');
+            code.or_else(|| line.words.iter().find(|word| word.letter == 'E'))
+                .map(|word| unmodeled(line, word.letter, word.value))
+        });
     }
     if let Some(f) = standalone_feedrate(line) {
         let factor = unit_factor(line.state_after.units);
@@ -964,6 +999,17 @@ fn apply_axis(
     }
 }
 
+/// Whether the filament of `motion` depends on the firmware: an absolute `E` after a relative one, with no
+/// `G92 E` in between.
+fn has_two_amounts(motion: &super::MotionRecord, state: &LiftState) -> bool {
+    motion.mode != MotionMode::Dwell
+        && motion.e.is_some()
+        && motion.state.extrusion_mode == ExtrusionMode::Absolute
+        && !state.e.is_agreed()
+}
+
+/// The filament that `motion` moves. Where firmwares differ it is the larger amount, because the limits are
+/// upper ones.
 fn extrusion_delta(motion: &super::MotionRecord, state: &mut LiftState, factor: f64) -> f64 {
     let Some(value) = motion.e else {
         return 0.0;
@@ -971,12 +1017,13 @@ fn extrusion_delta(motion: &super::MotionRecord, state: &mut LiftState, factor: 
     let value = value * factor;
     match motion.state.extrusion_mode {
         ExtrusionMode::Absolute => {
-            let delta = value - state.e;
-            state.e = value;
+            // Where they differ the line is reported ([`has_two_amounts`]).
+            let delta = (value - state.e.counting).max(value - state.e.resting);
+            state.e = ExtruderCoordinate::at(value);
             delta
         }
         ExtrusionMode::Relative => {
-            state.e += value;
+            state.e.counting += value;
             value
         }
     }
@@ -1001,7 +1048,7 @@ fn apply_g92(line: &ParsedGcodeLine, state: &mut LiftState) -> Result<(), GcodeI
             'X' => state.pos[0] = Some(scaled),
             'Y' => state.pos[1] = Some(scaled),
             'Z' => state.pos[2] = Some(scaled),
-            'E' => state.e = scaled,
+            'E' => state.e = ExtruderCoordinate::at(scaled),
             _ => {}
         }
     }
@@ -1533,6 +1580,40 @@ mod tests {
                 "G1 X3",
             ]
         );
+    }
+
+    /// `M83`, `G1 E5`, `M82`, `G1 E6` pushes 1 mm at last on Klipper and Marlin, 6 mm on RepRapFirmware (F80).
+    #[test]
+    fn an_absolute_e_after_a_relative_one_is_reported() {
+        let reported = |source: &str| {
+            let imported = import_gcode_with_map(source, &GcodeImportParams::default()).unwrap();
+            let lines: Vec<_> = (imported.unmodeled_commands.iter())
+                .map(|command| (command.source_line, command.command.clone()))
+                .collect();
+            let filament: Vec<_> = (imported.toolpath.segments.iter())
+                .map(|segment| segment.filament.value())
+                .collect();
+            (lines, filament)
+        };
+        let g1 = |line| vec![(line, "G1".to_string())];
+        assert_eq!(
+            reported("M83\nG1 X10 E5\nM82\nG1 X20 E6\nG1 X30 E7\n"),
+            (g1(4), vec![5.0, 6.0, 1.0])
+        );
+        // The larger amount is the one of the other firmwares here.
+        assert_eq!(
+            reported("M83\nG1 X10 E-5\nM82\nG1 X20 E6\n"),
+            (g1(4), vec![-5.0, 11.0])
+        );
+        for ordinary in [
+            "M82\nG92 E0\nG1 X10 E5\nG92 E0\nG1 X20 E5\n",
+            "M83\nG92 E0\nG1 X10 E5\nG1 X20 E5\n",
+            "M83\nG1 X10 E5\nG92 E0\nM82\nG1 X20 E5\n",
+            "M82\nG1 X10 E5\nM83\nG1 E-.8\nG1 X20\nG1 E.8\nM82\nG1 X30 E6\n",
+            "M83\nG1 X10 E5\nM82\nG4 P5\nG1 X20\n",
+        ] {
+            assert_eq!(reported(ordinary).0, [], "{ordinary}");
+        }
     }
 
     #[test]

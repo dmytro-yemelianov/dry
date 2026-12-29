@@ -28,33 +28,52 @@ struct Controller {
     disturbs: bool,
     /// Whether a `G92` without words zeroes every axis.
     bare_g92_zeroes: bool,
+    /// RepRapFirmware: a relative `E` leaves the extruder coordinate where it is.
+    e_rests: bool,
 }
 
-const CONTROLLERS: [Controller; 5] = [
+const CONTROLLERS: [Controller; 7] = [
     Controller {
         cnc: true,
         disturbs: true,
         bare_g92_zeroes: false,
+        e_rests: false,
     },
     Controller {
         cnc: true,
         disturbs: false,
         bare_g92_zeroes: false,
+        e_rests: false,
     },
     Controller {
         cnc: false,
         disturbs: true,
         bare_g92_zeroes: true,
+        e_rests: false,
     },
     Controller {
         cnc: false,
         disturbs: false,
         bare_g92_zeroes: true,
+        e_rests: false,
     },
     Controller {
         cnc: false,
         disturbs: false,
         bare_g92_zeroes: false,
+        e_rests: false,
+    },
+    Controller {
+        cnc: false,
+        disturbs: true,
+        bare_g92_zeroes: false,
+        e_rests: true,
+    },
+    Controller {
+        cnc: false,
+        disturbs: false,
+        bare_g92_zeroes: false,
+        e_rests: true,
     },
 ];
 
@@ -467,7 +486,7 @@ impl Machine {
             let v = v * scale;
             if self.relative_e {
                 extruded = v;
-                self.e += v;
+                self.e += if self.controller.e_rests { 0.0 } else { v };
             } else {
                 extruded = v - self.e;
                 self.e = v;
@@ -833,6 +852,82 @@ fn machine_frame_moves_offsets_and_tool_changes_are_not_guessed_at() {
     ] {
         assert_same_motion(source, FirmwareFlavor::Rs274);
     }
+}
+
+/// On RepRapFirmware a relative `E` leaves the coordinate, so after moves in `M83` a copied
+/// absolute `E` counted from where the file was before them (F80).
+#[test]
+fn a_copied_absolute_e_finds_the_coordinate_of_the_source() {
+    for copied in [
+        "M106 S9",
+        "M566 X60",
+        "T0",
+        "G10\nG1 X25 F6000\nG11",
+        "G92 X20",
+        "G92",
+        "M400\nG1 X24\nM400",
+        "M83\nM82",
+        "G91\nG1 Z1\nG90\nM82",
+    ] {
+        let source = format!(
+            "M82\nG1 X10 Y10 Z1 F600\nG1 X11 E1\nG1 X20 E9.87654\n{copied}\nG1 X30 E11 S1\nG1 X31 E12\n"
+        );
+        for mode in [
+            OptimizeMode::Safe,
+            OptimizeMode::Balanced,
+            OptimizeMode::Max,
+        ] {
+            for relative_e in [true, false] {
+                let params = EmitParams {
+                    relative_e,
+                    ..EmitParams::default()
+                };
+                let out = rewrite(&source, &params, mode).expect("rewrite");
+                if let Err(difference) = same_print(&lines(&source), &out) {
+                    panic!("{mode:?} relative_e={relative_e}: {difference}\n{source}\n{out:#?}");
+                }
+            }
+        }
+    }
+}
+
+/// The coordinate is stated only for a copied line that counts from it.
+#[test]
+fn the_coordinate_is_stated_only_where_a_copied_line_needs_it() {
+    let states = |source: &str| {
+        let out = rewrite_safe(source, &EmitParams::default()).expect("rewrite");
+        out.iter().filter(|line| line.starts_with("G92")).count()
+    };
+    let print = "M82\nG1 X10 Y10 Z1 F600\nG1 X11 E1\nG1 X20 E2\n";
+    assert_eq!(states(&format!("{print}G1 X30 E3 S1\n")), 1);
+    assert_eq!(states(&format!("{print}M106 S9\nG1 X30 E3\n")), 0);
+    assert_eq!(states(&format!("{print}G92 E0\nG1 X30 E3 S1\n")), 1);
+    assert_eq!(states(&format!("{print}G1 X30 S1\n")), 0);
+    assert_eq!(states(&print.replace("M82", "M83")), 0);
+}
+
+/// A file that mixes the modes itself has two amounts for the first absolute `E`, and keeps both.
+#[test]
+fn a_file_that_mixes_the_modes_of_e_keeps_both_amounts() {
+    for source in [
+        "M83\nG1 X5 Y5 Z1 F600\nG1 X10 E5\nM82\nG1 X20 E6\nG1 X30 E7\n",
+        "M83\nG1 X5 Y5 Z1 F600\nG1 X10 E5\nG1 X15 E5\nM106 S9\nM82\nG1 X20 E6\nG1 X30 E7\nG1 X40 E8 S1\n",
+        "M82\nG1 X5 Y5 Z1 F600\nG1 X10 E5\nM83\nG1 E-0.8\nG1 X15\nM82\nG1 X20 E6\nG1 X30 E7\nG1 X40 E8 S1\n",
+        "M221 S90\nM83\nG1 X5 Y5 Z1 F600\nG1 X10 E5\nM82\nG1 X20 E6\nG1 X30 E7\n",
+    ] {
+        assert_survives(source);
+        assert_same_print(source);
+    }
+    // Nothing reads the coordinate before the file states it, so nothing has to stay.
+    let source = "M83\nG1 X5 Y5 Z1 F600\nG1 X10 E5\nG92 E0\nM82\nG1 X20 E6\n";
+    assert_survives(source);
+    let kept = import_gcode_with_map(source, &GcodeImportParams::default()).expect("import");
+    let rewritten: usize = kept
+        .rewrite_spans()
+        .iter()
+        .map(|s| s.span.segment_count)
+        .sum();
+    assert_eq!(rewritten, 3);
 }
 
 /// A named macro has no `LETTER value` form and the importer refuses the file, which is the safe

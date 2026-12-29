@@ -12,7 +12,9 @@
 //!   absolute coordinates, so units, distance mode, extruder mode, extruder coordinate, flow, feedrate
 //!   and motion command go back to the source's own after each span.
 
-use super::lift::{GcodeImportError, GcodeMotionSpan, ImportedGcode};
+use super::lift::{
+    ExtruderCoordinate, GcodeImportError, GcodeMotionSpan, ImportedGcode, E_WORD_RESOLUTION_MM,
+};
 use super::{
     word_value, DistanceMode, ExtrusionMode, GcodeModalState, GcodeRecord, MotionMode,
     ParsedGcodeLine, ProcessCommand, StateCommand, UnitMode,
@@ -365,7 +367,7 @@ struct SourceState {
     /// The extruder mode was stated after the distance mode, so no firmware lets the latter decide it.
     e_mode_is_later: bool,
     /// Extruder coordinate (mm) and feedrate (mm/min) as lifted.
-    e: f64,
+    e: ExtruderCoordinate,
     feedrate: Option<f64>,
     flow: f64,
 }
@@ -383,6 +385,8 @@ struct LineTraits {
     /// Reads the extruder coordinate, or states it (`G92 E`).
     reads_e: bool,
     sets_e: bool,
+    /// Moves the extruder coordinate on some firmware and leaves it on other.
+    splits_e: bool,
     states_motion: bool,
     /// Has axis words for whichever motion command is active.
     continues_motion: bool,
@@ -764,7 +768,7 @@ impl SourceContext {
                     ..Known::NOTHING
                 },
                 e_mode_is_later: false,
-                e: 0.0,
+                e: ExtruderCoordinate::default(),
                 feedrate: None,
                 flow: 1.0,
             }],
@@ -807,7 +811,7 @@ impl SourceContext {
     pub(super) fn push(
         &mut self,
         line: &ParsedGcodeLine,
-        e: f64,
+        e: ExtruderCoordinate,
         feedrate: Option<f64>,
         flow: f64,
         agreed: Option<Agreed>,
@@ -836,7 +840,11 @@ impl SourceContext {
         let states_motion = g_codes().any(|code| matches!(code, 0 | 10 | 20 | 30));
         let mut traits = LineTraits {
             states_e: states_e && matches!(line.record, GcodeRecord::Motion(_)),
-            reads_e: states_e && absolute_e && !is_plain_g92(line),
+            // In a mode that depends on the firmware it does both.
+            reads_e: states_e && (absolute_e || !assumed.extrusion) && !is_plain_g92(line),
+            splits_e: states_e
+                && (!absolute_e || !assumed.extrusion)
+                && matches!(line.record, GcodeRecord::Motion(_)),
             states_motion,
             continues_motion: !owned
                 && !states_motion
@@ -883,7 +891,9 @@ impl SourceContext {
             let arc_from_unknown =
                 arc && !(known.pos[0] && known.pos[1] && (known.pos[2] || !axis_words[2]));
             // `G91` makes `E` relative as well on some firmware, and not on others.
-            let unclear_e = states_e && absolute_e && (relative || !known.e);
+            // And an `E` that firmwares count from different coordinates has to stay as it is.
+            let unclear_e =
+                states_e && absolute_e && (relative || !known.e || !before.e.is_agreed());
             // The emitter writes an extruding `G0` as `G1`, and `safe` merges it with plain travels.
             let extruding_rapid = states_e && line.state_after.motion == Some(MotionMode::Rapid);
             traits.plain = !(from_unknown || arc_from_unknown || unclear_e || extruding_rapid);
@@ -981,15 +991,20 @@ impl SourceContext {
     }
 
     /// For the state before each line, whether a later line reads the extruder coordinate before one
-    /// states it anew.
-    fn extruder_is_read(&self) -> Vec<bool> {
+    /// states it anew. The lines for which `rewritten` holds do not count: a span with absolute `E` states
+    /// the coordinate itself, and after it this question is asked again.
+    fn extruder_is_read(&self, rewritten: impl Fn(usize) -> bool) -> Vec<bool> {
         if self.flow.jumps {
             // Any line may be the next one.
             return vec![self.lines.iter().any(|line| line.reads_e); self.states.len()];
         }
         let mut read = vec![false; self.states.len()];
         for (index, line) in self.lines.iter().enumerate().rev() {
-            read[index] = line.reads_e || (read[index + 1] && !line.sets_e);
+            read[index] = if line.reads_e {
+                !rewritten(index)
+            } else {
+                read[index + 1] && !line.sets_e
+            };
         }
         read
     }
@@ -1089,7 +1104,7 @@ impl ImportedGcode {
     /// Per source line, whether a rewrite may replace it.
     fn rewritable_lines(&self) -> Vec<bool> {
         let scales_flow = self.scales_flow();
-        let read = self.context.extruder_is_read();
+        let read = self.context.extruder_is_read(|_| false);
         let mut rewritable: Vec<bool> = self
             .context
             .lines
@@ -1102,7 +1117,9 @@ impl ImportedGcode {
                 let unclear_flow = scales_flow && line.states_e && !state.known.flow;
                 let unclear_shift =
                     line.states_e && !state.known.e && state.flow != 1.0 && read[index + 1];
-                line.plain && !unclear_flow && !unclear_shift
+                // The coordinate after a relative `E` depends on the firmware, so no `G92` restores it.
+                let unclear_split = line.splits_e && read[index + 1];
+                line.plain && !unclear_flow && !unclear_shift && !unclear_split
             })
             .collect();
 
@@ -1320,6 +1337,7 @@ impl ImportedGcode {
                 ),
             ));
         }
+        let rewritable = self.rewritable_lines();
         let mut writer = SpanWriter {
             imported: self,
             // The RS-274 frame is emitted once per program, never per span, and a caller may hand us a
@@ -1329,10 +1347,10 @@ impl ImportedGcode {
                 ..params.clone()
             },
             scales_flow: self.scales_flow(),
-            extruder_is_read: self.context.extruder_is_read(),
-            rewritable: self.rewritable_lines(),
+            extruder_is_read: self.context.extruder_is_read(|index| rewritable[index]),
+            rewritable,
             modal: ModalState::default(),
-            e_error: 0.0,
+            e_error: ExtruderCoordinate::default(),
             out: Vec::with_capacity(self.source_lines.len()),
         };
         let mut next = 0;
@@ -1401,10 +1419,6 @@ fn refuse_document_flavors(flavor: FirmwareFlavor) -> Result<(), GcodeImportErro
     ))
 }
 
-/// Below this the extruder coordinate the span left differs from the source's only by the rounding of
-/// the emitted words.
-const E_WORD_RESOLUTION_MM: f64 = 1e-6;
-
 struct SpanWriter<'a> {
     imported: &'a ImportedGcode,
     params: EmitParams,
@@ -1412,8 +1426,8 @@ struct SpanWriter<'a> {
     extruder_is_read: Vec<bool>,
     rewritable: Vec<bool>,
     modal: ModalState,
-    /// Controller extruder coordinate minus the source's.
-    e_error: f64,
+    /// Controller extruder coordinate minus the source's, on each kind of firmware.
+    e_error: ExtruderCoordinate,
     out: Vec<String>,
 }
 
@@ -1439,7 +1453,7 @@ impl SpanWriter<'_> {
                 self.modal.forget_speed();
             }
             if line.sets_e {
-                self.e_error = 0.0;
+                self.e_error = ExtruderCoordinate::default();
             }
             self.out.push(self.imported.source_lines[index].clone());
         }
@@ -1486,25 +1500,28 @@ impl SpanWriter<'_> {
             ..self.params.clone()
         };
         let sets_flow = has_extruder && self.scales_flow && before.known.flow;
+        self.modal.e_abs = Length::mm(before.e.counting);
+        let body = emit_span(segments, &params, &mut self.modal).map_err(|error| {
+            GcodeImportError::new(0, format!("emit refused the rewrite: {error}"))
+        })?;
+        // A bead without filament has an `E` word too, and it counts from the coordinate.
+        let states_e = !params.relative_e && body.iter().any(|line| line.contains(" E"));
         self.out.push("G21".to_string());
         self.out.push("G90".to_string());
         // `G21`/`G90` are universal; every other line here addresses a filament axis. CNC, laser and
         // robot controllers have none, and an unknown M-code aborts the program on LinuxCNC/Fanuc.
         if has_extruder {
             self.out.push(extruder_mode(params.relative_e));
-            if !params.relative_e && extrudes {
-                self.out.push(format!("G92 E{}", format_number(before.e)));
-                self.e_error = 0.0;
+            if states_e {
+                self.out
+                    .push(format!("G92 E{}", format_number(before.e.counting)));
+                self.e_error = ExtruderCoordinate::default();
             }
             if sets_flow {
                 self.out.push("M221 S100".to_string());
             }
         }
-        self.modal.e_abs = Length::mm(before.e + self.e_error);
 
-        let body = emit_span(segments, &params, &mut self.modal).map_err(|error| {
-            GcodeImportError::new(0, format!("emit refused the rewrite: {error}"))
-        })?;
         let mut motion = None;
         for line in body {
             motion = match line.split(' ').next() {
@@ -1527,27 +1544,35 @@ impl SpanWriter<'_> {
         }
 
         if has_extruder {
-            self.e_error = if params.relative_e {
+            self.e_error = if !states_e {
                 let written: f64 = segments
                     .iter()
                     .map(|segment| (segment.filament.value() * 1e6).round() / 1e6)
                     .sum();
-                self.e_error + written - (after.e - before.e)
+                // A relative `E` that the span writes is no step on RepRapFirmware.
+                ExtruderCoordinate {
+                    counting: self.e_error.counting + written
+                        - (after.e.counting - before.e.counting),
+                    resting: self.e_error.resting - (after.e.resting - before.e.resting),
+                }
             } else {
-                self.modal.e_abs.value() - after.e
+                ExtruderCoordinate {
+                    counting: self.modal.e_abs.value() - after.e.counting,
+                    resting: self.modal.e_abs.value() - after.e.resting,
+                }
             };
-            if self.extruder_is_read[span.last_source_line]
-                && self.e_error.abs() > E_WORD_RESOLUTION_MM
-            {
-                if !after.known.e {
+            let error = self.e_error.counting.abs().max(self.e_error.resting.abs());
+            if self.extruder_is_read[span.last_source_line] && error > E_WORD_RESOLUTION_MM {
+                if !(after.known.e && after.e.is_agreed()) {
                     return Err(GcodeImportError::new(
                         span.first_source_line,
                         "this span was altered to extrude a different amount, and a later line \
                          depends on an extruder coordinate the file does not establish",
                     ));
                 }
-                self.out.push(format!("G92 E{}", format_number(after.e)));
-                self.e_error = 0.0;
+                self.out
+                    .push(format!("G92 E{}", format_number(after.e.counting)));
+                self.e_error = ExtruderCoordinate::default();
             }
         }
         if sets_flow && after.flow != 1.0 {
