@@ -40,6 +40,10 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
 - A test that Dry reads its own output correctly does not show that a machine will. A change to import,
   rewrite or emit is compared with a program we did not write: LinuxCNC for RS-274
   (`tools/linuxcnc_motion_diff.py`), and Klipper for printers (`tools/klipper_motion_diff.py`).
+- What a printer firmware does with a command is looked up in the [machine model](../conformance/machine-model/README.md), not
+  argued. A card that touches import, verify, rewrite or emit names the rows of its table that it changes or relies on.
+  A simulator or generator written for one card and thrown away is not evidence: a missing case goes into the
+  table or into `cases.py`, where the next card finds it.
 - The check must fail on a version known to be wrong. A check that has never failed proves nothing.
 
 ## Review

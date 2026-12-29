@@ -77,7 +77,8 @@ do not change. `Program` stays `pub(crate)` until all four parts use it; making 
 
 ### Commands that firmwares read differently
 
-The start of the table that step 4 completes, from the source of the versions named in system.md. One cell was not found.
+The best known differences. All of them, with their sources, are in the effects table of the
+[machine model](../../conformance/machine-model/README.md), which also says what it does not cover; step 4 reads from it.
 
 | Command | Klipper | Marlin | RepRapFirmware |
 |---|---|---|---|
@@ -85,7 +86,8 @@ The start of the table that step 4 completes, from the source of the versions na
 | `G92` alone | `SetPosition` 0 on all axes | nothing | nothing |
 | `M109 R210` | `SetHeater` 0, no wait | `SetHeater` 210, wait | `SetHeater` 210, wait |
 | `G4 S2` | `Dwell` 0 | `Dwell` 2 s | `Dwell` 2 s |
-| `M106 S1` | `SetFan` 1/255 | `SetFan` 1/255 | ? |
+| `M106 S1` | `SetFan` 1/255 | `SetFan` 1/255 | `SetFan` 1: up to 1 it is a share |
+| `M83`, `G1 E5`, `M82`, `G1 E6` | last move pushes 1 | last move pushes 1 | last move pushes 6 |
 | `M106 P2 S255` | part fan | fan 2 | fan 2 |
 | `M221`, then a retraction in place | scaled | scaled | not scaled |
 | `T1` | nothing built in; a macro gives `Opaque` | `SelectTool`, position kept by default | `SelectTool` and its macros, `Opaque` |
@@ -162,9 +164,10 @@ the IR), F6 (the firmwares disagree; needs the firmware and a printer), F62 (the
 (parsing of comments), F64 (line ends), the missing tests (F65 to F68), F36, F40 and F53. F7 may go with F55, but was never
 reproduced.
 
-**Step 4 needs more than the harness has.** `tools/klipper` records positions, filament, speed and the command lines. It does
-not record modes, `E` base, flow, heater targets or fan, has one extruder, and runs on Linux only. It shows nothing
-about Marlin or RepRapFirmware; for those `read` rests on their source, line by line, until there is a program to ask.
+**What step 4 is checked against.** The interpreter of the machine model, after every line of the programs its generator makes.
+It agrees with the real Klipper in modes, offsets, `E`, feedrate, factors, heater targets, fan and tool. It shows
+nothing about Marlin or RepRapFirmware; for those the table rests on their source, line by line, until there is a program
+to ask.
 
 ## Alternatives considered
 

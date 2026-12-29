@@ -40,34 +40,49 @@ Paths without a folder are in `crates/core/src`.
 
 ## State
 
-- **Unknown after** is what the firmware may do, not what Dry does. "Unknown command" is any command Dry has no
-  meaning for, a macro included.
-- **At power-on** gives K for Klipper (commit 57330fa, which the harness runs), M for Marlin 2.1.2.5 and R for
-  RepRapFirmware 3.5.4, read in their source; `?` was not found or not confirmed. The state at the start of a
-  *job* is what the last one left: a reset was found only for `E` and the plane on RepRapFirmware.
+What sets a field, what makes it unknown and its value at power-on stand in the effects table,
+[`conformance/machine-model/effects.toml`](../conformance/machine-model/README.md), for Klipper 57330fa, Marlin 2.1.2.5 and
+RepRapFirmware 3.5.4, each with its place in the source. It is compared with the real Klipper after every line. The
+table below says which entries of it belong to a field, and what Dry does.
+
+- The state at the start of a *job* is what the last one left: a reset was found only for `E` and the plane on
+  RepRapFirmware.
 - **Tracked today** names the parts with their start value. A part that is not named does not have the field.
 
-| ID | Field | Set by | Unknown after | At power-on | Tracked today |
+| ID | Field | Values | Fields in the effects table | Rules in the effects table | Tracked today |
 |---|---|---|---|---|---|
-| ST-01 | Position X, Y, Z (mm) | `G0`-`G3`, `G92`, `G28` | homing, unknown command; tool change if a macro, parking or a tool offset moves it (the plain change of K and M keeps it) | not homed | import, rewrite, verify and emit: unknown on each axis |
-| ST-02 | Offset between the file's coordinates and the machine's | `G92 X Y Z`; Klipper `SET_GCODE_OFFSET` | homing, tool change, unknown command | K 0; M 0; R ? | nobody. After `G92 X0` rewrite knows X in the file's coordinates, and leaves the other axes as they were; `G92` alone makes all unknown |
-| ST-03 | Units | `G20`, `G21` | unknown command | mm on all; K refuses `G20`; M has `G20` only as a build option | reader: mm; rewrite: mm, assumed until stated; emit: always mm |
-| ST-04 | Distance mode of X, Y, Z | `G90`, `G91` | unknown command | absolute on all | reader: absolute; rewrite: absolute, assumed until stated; emit: always absolute |
-| ST-05 | Mode of `E`: the `E` flag, and whether the distance mode governs `E` too | `M82`, `M83`; M: `G90`, `G91` set it too, the last one counts; K: `E` is relative while `M83` or `G91` holds; R: `M82`, `M83` only | unknown command | absolute on all | reader: absolute, or as the import parameters say; rewrite: the same, and whether `G90` came later; emit: relative unless told otherwise |
-| ST-06 | `E` coordinate | `E` of a move, `G92 E` | tool change, unknown command | 0; R also at the start of a job | import: 0, never unknown; rewrite: 0, can be unknown; emit: 0 |
-| ST-07 | Feedrate (mm/min) | `F` | tool change, unknown command | K 1500; M 4000; R 3000 | import: unknown, written to the IR as 0; rewrite: unknown; emit: unknown; authored designs: print 1000, travel 8000 |
-| ST-08 | Motion command in force | `G0`-`G3` | unknown command | K none, a line needs its command; M, R ? | reader: none; rewrite: none |
-| ST-09 | Plane of arcs | `G17`-`G19` | unknown command | XY on K and R; M ? | rewrite: XY; import takes no arc outside XY |
-| ST-10 | Target temperature of each nozzle | `M104`, `M109` (`S`, `R`, `T`) | unknown command, a line that firmwares read differently | K 0; M ?; R ? | import: unknown, per tool; authored designs: unknown. Whether anything waited for it is not kept |
-| ST-11 | Target temperature of the bed | `M140`, `M190` | unknown command | K 0; M ?; R ? | nobody; import reports the command |
-| ST-12 | Part fan | `M106`, `M107` | unknown command | ? | import: unknown; authored designs: unknown |
-| ST-13 | Flow factor | `M221` | tool change (K resets it, M and R keep one for each extruder), unknown command | 100 % on all | import: 100 %, never unknown; rewrite: 100 %, can be unknown; authored designs: 100 % |
-| ST-14 | Speed factor | `M220` | unknown command | K 100 %; M 100 %; R ? | nobody; import reports the command |
-| ST-15 | Active tool | `T` | unknown command | K 0; M 0; R none | import: 0 for heaters, unknown in the IR; authored designs: unknown |
-| ST-16 | Filament is retracted | negative and positive `E` | tool change, unknown command | ? | verify: retracted |
-| ST-17 | First layer height, last printed direction and speed, filament cross-section per tool | printed moves | does not apply: verify derives it | does not apply | verify: none |
+| ST-01 | Position X, Y, Z | mm | `x`, `y`, `z` | - | import, rewrite, verify and emit: unknown on each axis |
+| ST-02 | Offset between the file's coordinates and the machine's | mm | `ox`, `oy`, `oz`; `hx`, `hy`, `hz` for the part that homing keeps | - | nobody. After `G92 X0` rewrite knows X in the file's coordinates, and leaves the other axes as they were; `G92` alone makes all unknown |
+| ST-03 | Units | mm or inches | `units` | - | reader: mm; rewrite: mm, assumed until stated; emit: always mm |
+| ST-04 | Distance mode of X, Y, Z | absolute, relative | `distance` | - | reader: absolute; rewrite: absolute, assumed until stated; emit: always absolute |
+| ST-05 | Mode of `E`: the `E` flag, and whether the distance mode governs `E` too | absolute, relative | `e_mode` | `e_relative` | reader: absolute, or as the import parameters say; rewrite: the same, and whether `G90` came later; emit: relative unless told otherwise |
+| ST-06 | `E` coordinate | mm | `e` | `relative_e_counts` | import: 0, never unknown; rewrite: 0, can be unknown; emit: 0 |
+| ST-07 | Feedrate | mm/min | `feedrate` | - | import: unknown, written to the IR as 0; rewrite: unknown; emit: unknown; authored designs: print 1000, travel 8000 |
+| ST-08 | Motion command in force | none, `G0` to `G3` | - | `motion` | reader: none; rewrite: none |
+| ST-09 | Plane of arcs | XY, XZ, YZ | `plane` | - | rewrite: XY; import takes no arc outside XY |
+| ST-10 | Target temperature of each nozzle | °C | `nozzle` | - | import: unknown, per tool; authored designs: unknown. Whether anything waited for it is not kept |
+| ST-11 | Target temperature of the bed | °C | `bed` | - | nobody; import reports the command |
+| ST-12 | Part fan | 0 to 1 | `fan` | - | import: unknown; authored designs: unknown |
+| ST-13 | Flow factor | share | `flow` | `flow_per_tool`, `factors` | import: 100 %, never unknown; rewrite: 100 %, can be unknown; authored designs: 100 % |
+| ST-14 | Speed factor | share | `speed` | `factors` | nobody; import reports the command |
+| ST-15 | Active tool | number, none | `tool` | `no_tool` | import: 0 for heaters, unknown in the IR; authored designs: unknown |
+| ST-16 | Filament is retracted | mm still withdrawn | `retracted` | - | verify: retracted |
+| ST-17 | First layer height, last printed direction and speed, filament cross-section per tool | several | - (verify derives it from printed moves) | - | verify: none |
 
 Acceleration, jerk and pressure advance (`M204`, `M205`, `M900`) are tracked by nobody; import reports them.
+
+### Easily missed
+
+Until 2026-12-29 this page had the first four otherwise or not at all; the effects table is right.
+
+- A macro file of RepRapFirmware runs on its own copy of units, modes, plane and feedrate, so it cannot change those of
+  the print. Position, `E`, heaters, fan, factors and tool it can. On Klipper a macro can change all but the units.
+- Homing does not end every offset: Klipper keeps `SET_GCODE_OFFSET` and Marlin `M206`; only that of `G92` goes.
+- A relative `E` does not move the `E` coordinate on RepRapFirmware: `M83`, `G1 X10 E5`, `M82`, `G1 X20 E6` pushes 6 mm in the
+  last move there, and 1 mm on Klipper and Marlin (F80).
+- No printer firmware here repeats the last motion command for a line that has only words.
+- After an unknown command, which on Klipper includes `M201`, `M203`, `M205`, `M900` and `T1`, a macro may have changed
+  everything but the units.
 
 ### Where the parts disagree
 
@@ -127,10 +142,10 @@ given: a wrong state from import counts under the rule for import.
 | REQ-22 | First-layer limits judge the lowest printed layer, wherever it stands in the file. | verify | ST-17 | `core/src/verify.rs::later_lower_layer_replaces_provisional_first_layer_findings`, `core/tests/verify_contracts.rs::first_layer_height_out_of_range_is_flagged`, `core/tests/verify_contracts.rs::first_layer_speed_out_of_range_is_flagged` | - |
 | REQ-23 | Verbatim G-code in a design is always reported as not checked. | verify | - | `core/src/verify.rs::manual_gcode_is_always_reported_as_unmodeled` | - |
 | REQ-24 | A finding about an imported file names the line of the file. | verify, CLI | - | `cli/tests/cli.rs::review_gcode_reports_findings_with_source_lines` | - |
-| REQ-25 | A rewrite in mode `safe` makes the same moves with the same filament and speed as its source. | rewrite | ST-01, ST-06, ST-07 | `core/tests/gcode_feed_and_homing.rs::the_slicer_corpus_survives_a_safe_rewrite`, `core/tests/gcode_feed_and_homing.rs::generated_programs_survive_a_safe_rewrite` | F58 |
+| REQ-25 | A rewrite in mode `safe` makes the same moves with the same filament and speed as its source. | rewrite | ST-01, ST-06, ST-07 | `core/tests/gcode_feed_and_homing.rs::the_slicer_corpus_survives_a_safe_rewrite`, `core/tests/gcode_feed_and_homing.rs::generated_programs_survive_a_safe_rewrite` | F58, F81 |
 | REQ-26 | After a line that may have moved the machine, the rewrite relies on no earlier position. | rewrite | ST-01, ST-02 | `core/tests/gcode_feed_and_homing.rs::homing_forgets_every_axis`, `core/tests/gcode_feed_and_homing.rs::an_origin_reset_is_not_a_known_position`, `core/tests/gcode_feed_and_homing.rs::machine_frame_moves_offsets_and_tool_changes_are_not_guessed_at` | - |
 | REQ-27 | After a line that may have changed `E` or a mode, the rewrite does not restate the old one. | rewrite | ST-03, ST-04, ST-05, ST-06 | `core/tests/gcode_feed_and_homing.rs::an_unknown_extruder_coordinate_is_not_restated`, `core/tests/gcode_feed_and_homing.rs::modes_hidden_in_the_text_of_a_command_are_unknown` | F63 |
-| REQ-28 | A copied line runs in the units, modes, `E` coordinate, flow and feedrate it was written for. | rewrite | ST-03, ST-04, ST-05, ST-06, ST-07, ST-13 | `core/tests/gcode_feed_and_homing.rs::preserved_lines_run_in_the_units_and_modes_they_were_written_in`, `core/tests/gcode_feed_and_homing.rs::generated_prints_survive_every_mode` | F79 |
+| REQ-28 | A copied line runs in the units, modes, `E` coordinate, flow and feedrate it was written for. | rewrite | ST-03, ST-04, ST-05, ST-06, ST-07, ST-13 | `core/tests/gcode_feed_and_homing.rs::preserved_lines_run_in_the_units_and_modes_they_were_written_in`, `core/tests/gcode_feed_and_homing.rs::generated_prints_survive_every_mode` | F79, F80 |
 | REQ-29 | Every line that is not plain motion is copied unchanged, in its place. | rewrite | - | `cli/tests/cli.rs::rewrite_gcode_preserves_non_motion_source_lines`, `cli/tests/cli.rs::rewrite_gcode_sees_moves_beside_other_commands`, `core/tests/gcode_commands_on_a_line.rs::a_rewrite_copies_such_a_line_and_does_not_rely_on_it` | F64 |
 | REQ-30 | Optimising keeps every retraction and its prime, and prints no layer before one below it. | optimise | ST-16 | `core/tests/gcode_feed_and_homing.rs::a_retraction_before_a_travel_survives_coasting_and_reordering`, `core/tests/gcode_feed_and_homing.rs::a_higher_layer_is_not_printed_before_a_lower_one`, `core/tests/gcode_feed_and_homing.rs::generated_prints_survive_every_mode` | F8 |
 | REQ-31 | Moves are merged only if the filament for each millimetre stays the same. | optimise | - | `core/tests/gcode_feed_and_homing.rs::a_bead_is_not_mixed_with_the_wipe_or_the_thinner_bead_after_it` | F9 |
