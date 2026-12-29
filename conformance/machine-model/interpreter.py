@@ -23,6 +23,9 @@ TABLE = Path(__file__).with_name("effects.toml")
 AXES = "xyz"
 CENTRE = {"xy": "IJ", "xz": "IK", "yz": "JK"}  # the words of an arc in each plane
 NUMBER = r"[+-]?(?:\d+\.?\d*|\.\d+)"
+LINE_NUMBER = {"N and all to the next letter": r"N(?![A-Z_])[^A-Z_*]*", "N and a number": r"N[\d+-]\d*\s*", "N and digits": r"N\d*\s*"}
+BLOCKS = ("if", "elif", "else", "while")  # what is indented below them may not run
+IN_BLOCK = "nobody can say whether a line below `if` or `while` runs"
 
 
 class Unknown(NamedTuple):
@@ -52,6 +55,7 @@ class Command(NamedTuple):
     name: str
     number: int | None  # of a T command
     words: dict
+    extended: bool = False  # NAME KEY=VALUE
 
 
 class Stop(Exception):
@@ -68,7 +72,10 @@ def known(value):
 
 def lift(function, *values):
     """The function of the values, or the first of them that is unknown."""
-    return next((v for v in values if not known(v)), None) or function(*values)
+    for value in values:
+        if isinstance(value, Unknown):
+            return value
+    return function(*values)
 
 
 @lru_cache
@@ -80,7 +87,16 @@ def load(path=TABLE):
             if name in rows:
                 raise ValueError(f"{name} stands in two rows")
             rows[name] = row
+    for group in table["left_out"]:
+        for name in group["commands"] if "row" in group else ():
+            rows[name] = rows[group["row"]]
     return table, rows
+
+
+@lru_cache
+def lines_read(rule, names):
+    """What `commands` found in each line, because the same lines come again and again."""
+    return {}
 
 
 class Printer:
@@ -90,6 +106,8 @@ class Printer:
         self.rule = {r["id"]: r[firmware]["is"] for r in table["rule"]}
         self.neutral = {name for name, cell in table["neutral"].items() if cell[firmware] != "unknown"}
         self.moves, self.stopped = [], None
+        self.block = None  # the indentation of an `if` or `while`: the lines indented more may not run
+        self.lost = []  # what the line leaves unknown whatever its other commands do
         self.state = {}
         for field in table["field"]:
             value = field[firmware]["start"]
@@ -97,6 +115,11 @@ class Printer:
             if not bare and job:
                 value = Unknown(job)
             self.state[field["name"]] = {"*": value} if field.get("per_tool") else value
+
+    def __setattr__(self, name, value):
+        super().__setattr__(name, value)
+        if name in ("rule", "rows"):  # both decide how a line is read
+            super().__setattr__("read", None)
 
     # The state. A field of a tool is a dict: tool number, "*" for every other tool, and "active" for the active
     # tool while its number is not known.
@@ -112,6 +135,8 @@ class Printer:
         return values.get("active", key) if not known(key) else values.get(key, values["*"])
 
     def set_of_tool(self, field, tool, value):
+        if tool in (None, "none"):
+            return None  # no tool, nothing to set
         if tool == "every":
             return self.set(field, {"*": value})
         values, key = dict(self.state[field]), self.key(field, tool)
@@ -134,13 +159,45 @@ class Printer:
     def names(self, fields):
         return [f for name in fields.split() for f in self.groups.get(name, [name])]
 
+    def join(self, other, reason):
+        """Either this state or the other holds: what differs is unknown."""
+        for field, value in other.items():
+            mine = self.state[field]
+            if mine == value:
+                continue
+            if isinstance(value, dict):
+                tools = ({*mine} | {*value}) - {"active"}
+                pairs = {tool: (mine.get(tool, mine["*"]), value.get(tool, value["*"])) for tool in tools}
+                self.set(field, {tool: a if a == b else Unknown(reason) for tool, (a, b) in pairs.items()})
+            else:
+                self.set(field, Unknown(reason))
+
+    def perhaps(self, moves, reason):
+        """The moves from this number on may not have happened."""
+        nothing = Unknown(reason)
+        self.moves[moves:] = [Move(m.kind, (nothing,) * 3, (nothing,) * 3, *[nothing] * 4) for m in self.moves[moves:]]
+
     # Reading a line.
 
     def commands(self, line):
         """The commands of a line that this firmware runs, in order."""
+        if self.read is None:
+            self.read = lines_read(repr(self.rule), frozenset(self.rows))
+        if line not in self.read:
+            found = self.read[line] = []
+            try:
+                found.extend(self.split(line))
+            except Stop as stop:
+                found.append(stop)
+        for command in self.read[line]:
+            if isinstance(command, Stop):
+                raise command
+            yield command
+
+    def split(self, line):
         rule = self.rule
         raw, line = line.strip(), self.visible(line).strip()
-        numbered = re.match(r"N[\d.+-]*\s*", line)
+        numbered = re.match(LINE_NUMBER[rule["line_number"]], line)
         if numbered:
             line = line[numbered.end():]
         if rule["checksum"] == "cut the line at it":
@@ -152,8 +209,9 @@ class Printer:
                 return
         if rule["length"]:
             line = line[:rule["length"]]
-        if line.split()[:1] and line.split()[0].lower() in rule["control_flow"]:
-            yield Command("control flow", None, {})
+        first = re.match(r"[A-Za-z]*", line)[0].lower()
+        if first in rule["control_flow"]:
+            yield Command("control flow", None, {"WORD": first})
             return
         while line:
             letter = re.match(r"[GMT]", line)
@@ -162,7 +220,7 @@ class Printer:
             following = re.search(r"[GM]", line[1:]) if rule["commands"] == "every one" else None
             end = following.start() + 1 if following else len(line)
             one, line = line[:end], line[end:]
-            command = self.command(one, raw)
+            command = self.command(one, raw, numbered)
             yield command
             if command.name in rule["text_commands"]:
                 return
@@ -175,7 +233,7 @@ class Printer:
         line = line.split(";")[0]
         return line.upper() if self.rule["case"] == "either" else line
 
-    def command(self, text, raw):
+    def command(self, text, raw, numbered):
         rule = self.rule
         if rule["names"] == "as text":
             parts = re.split(r"([A-Z_]+|[A-Z*])", text)
@@ -184,9 +242,12 @@ class Printer:
                 name = name.split()[0]
             if re.match(r"[A-Z_]{2}", name) and name in self.rows:  # NAME KEY=VALUE
                 raw = raw[raw.upper().find(name) + len(name):]
+                if numbered:
+                    raw = re.sub(r"\*\d+$", "", raw)
+                words = shlex.shlex(raw, posix=True)
+                words.whitespace_split, words.commenters = True, "#;"
                 try:
-                    pairs = [p.split("=", 1) for p in shlex.split(raw.split(";")[0])]
-                    return Command(name, None, {k.upper(): v for k, v in pairs})
+                    return Command(name, None, {k.upper(): v for k, v in (w.split("=", 1) for w in words)}, True)
                 except ValueError:
                     raise Stop("malformed command") from None
             pairs = [(parts[i], parts[i + 1].strip()) for i in range(1, len(parts), 2)]
@@ -202,6 +263,8 @@ class Printer:
             letter = r"((?<!\d)E|[A-DF-Z])" if rule["e_after_digit"] == "exponent" else r"([A-Z])"
             parts = re.split(letter, text[head.end():])
             pairs = [(parts[i], parts[i + 1].strip()) for i in range(1, len(parts), 2)]
+            if name == "T" and parts[0].strip().startswith("{"):  # T{global.t} is read as T T{global.t}
+                pairs.insert(0, ("T", "{"))
         words = {}
         for letter, value in pairs:
             if letter not in words or rule["repeated"] == "last":
@@ -216,12 +279,11 @@ class Printer:
         text = self.command_now.words.get(letter)
         if text is None:
             return None
-        if text.startswith("{"):
+        if text.startswith("{") and self.rule["quotes"] == "hide letters":
             return Unknown("the value is an expression")
-        pattern = NUMBER + (r"(?:E[+-]?\d+)?" if self.rule["e_after_digit"] == "exponent" else "")
-        match = (re.fullmatch if self.rule["number"] == "whole" else re.match)(pattern, text)
-        if match:
-            return float(match[0])
+        value = number(text, self.command_now.extended, self.rule["number"], self.rule["e_after_digit"])
+        if value is not None:
+            return value
         what = self.rule["no_number_in_move" if self.command_now.name in self.rule["moves"] else "no_number"]
         if what == "stop":
             raise Stop(f"no number behind {letter}")
@@ -248,7 +310,8 @@ class Printer:
 
     def atom(self, text):
         if text == "#":
-            return self.command_now.number
+            number = self.command_now.number
+            return self.word("T") if number is None and self.rule["names"] == "letter, signed number" else number
         if text == "NAME":
             return self.command_now.name
         if text in self.state:
@@ -288,21 +351,43 @@ class Printer:
         right = float(parts[2]) if re.fullmatch(NUMBER, parts[2]) else parts[2]
         return lift(lambda v: COMPARE[parts[1]](v, right), left)
 
-    def do(self, statement):
-        """Run one statement; False if the rest of the row does not count."""
-        action = statement
-        if statement.startswith("when "):
-            condition, action = statement[5:].split(": ", 1)
-            truth = self.test(condition)
-            if not known(truth):
-                self.forget(targets(action), truth.reason)
+    def do(self, statements):
+        """Run the statements of a cell; False if it ends with `ignore`."""
+        for n, statement in enumerate(statements):
+            condition, action = parts_of(statement)
+            truth = self.test(condition) if condition else True
+            if truth is False:
+                continue
+            if truth is True:
+                if action == "ignore":
+                    return False
+                if action == "stop":
+                    raise Stop(statement)
+                self.act(action)
+                continue
+            # Nobody can say: what is the same with and without the action is known.
+            before, moves = self.state, len(self.moves)
+            if action in ("ignore", "stop"):
+                try:
+                    self.do(statements[n + 1:])
+                except Refuse:
+                    pass
+                except Stop:
+                    if action == "stop":
+                        raise  # either way
+                    action = "stop"
+                self.perhaps(moves, truth.reason)
+                if action == "stop":
+                    self.forget("everything", truth.reason)
+                else:
+                    self.join(before, truth.reason)
                 return True
-            if not truth:
-                return True
-        if action == "ignore":
-            return False
-        if action == "stop":
-            raise Stop(statement)
+            self.act(action)
+            self.perhaps(moves, truth.reason)
+            self.join(before, truth.reason)
+        return True
+
+    def act(self, action):
         if action in ("move", "arc"):
             self.move(action)
         elif action == "home":
@@ -316,6 +401,9 @@ class Printer:
                         Unknown("the speed is configured in the firmware"))
         elif action.startswith("forget "):
             self.forget(*action[7:].split(": ", 1))
+        elif action.startswith("lose "):
+            self.lost.append(action[5:].split(": ", 1))
+            self.forget(*self.lost[-1])
         elif action.startswith("place "):  # a coordinate gets another number, the machine stays
             axis, value = action[6:].split(" = ", 1)
             value = self.value(value)
@@ -333,7 +421,6 @@ class Printer:
                 self.set(axis, lift(lambda a, b: a - b, self.state[axis], change))
         else:
             self.assign(*action.split(" = ", 1))
-        return True
 
     def assign(self, field, text):
         value = self.value(text)
@@ -348,7 +435,6 @@ class Printer:
             self.set_of_tool(name, self.value(tool[:-1]) if tool else self.state["tool"], value)
         else:
             self.set(name, value)
-        return None
 
     def machine(self):
         return tuple(lift(lambda a, b: a + b, self.state[a], self.state["o" + a]) for a in AXES)
@@ -375,6 +461,7 @@ class Printer:
             if filament != 0:
                 filament = lift(lambda f, flow: f * flow, filament, self.of_tool("flow", self.state["tool"]))
             feedrate = lift(lambda f, speed: f * speed, feedrate, self.state["speed"])
+        feedrate = lift(lambda mode, f: f if mode == "rate" else Unknown("F is a time after G93"), self.state["f_mode"], feedrate)
         if named and (start != self.machine() or not all(map(known, start))) or filament != 0 or kind == "arc":
             self.record("line" if kind == "move" else kind, start, filament, feedrate)
         self.set("retracted", lift(lambda r, f: max(0, r - f), self.state["retracted"], filament))
@@ -394,32 +481,59 @@ class Printer:
         cell = row[self.firmware]
         if cell == "unknown":
             cell = self.rows["unknown command"][self.firmware]
+        for letter in cell.get("whole", ()):
+            if not re.fullmatch(r"[+-]?\d+", self.command_now.words.get(letter, "0")):
+                raise Stop(f"no whole number behind {letter}")
         # A condition is about the state before the command.
-        may = [] if self.bare else [re.fullmatch(r"(?:when (.*?): )?(.*?: .*)", m).groups() for m in cell.get("may", [])]
+        may = [] if self.bare else [may_parts(m) for m in cell.get("may", [])]
         may = [fields for condition, fields in may if not condition or self.test(condition) is not False]
-        if all(self.do(statement) for statement in cell["do"]):
+        if self.do(cell["do"]):
             for fields in may:
-                self.do("forget " + fields)
+                self.act("forget " + fields)
 
     def row(self, name):
         """The row of a command; a name of letters is a macro, anything else that has no row is unknown."""
         return self.rows.get(name) or self.rows["macro" if re.match(r"[A-Z_]{2}", name) else "unknown command"]
 
+    def run_line(self, text):
+        for command in self.commands(text):
+            self.command_now = command
+            if command.name in self.neutral:
+                continue
+            try:
+                self.obey(self.row(command.name))
+            except Refuse:
+                pass
+            if command.words.get("WORD") in BLOCKS and self.block is None:
+                self.block = indentation(text)
+
     def line(self, text):
-        before, self.moves = self.state, []
+        before, self.moves, self.lost = self.state, [], []
+        if self.block is not None and self.visible(text).strip() and indentation(text) <= self.block:
+            self.block = None
+        within = self.block is not None
         if not self.stopped:
             try:
-                for command in self.commands(text):
-                    self.command_now = command
-                    if command.name in self.neutral:
-                        continue
-                    try:
-                        self.obey(self.row(command.name))
-                    except Refuse:
-                        pass
+                self.run_line(text)
             except Stop as stop:
-                self.stopped = str(stop)
+                if within:
+                    self.forget("everything", IN_BLOCK)
+                else:
+                    self.stopped = str(stop)
+        for fields, reason in self.lost:
+            self.forget(fields, reason)
+            place = [Unknown(reason) if axis in self.names(fields) else None for axis in AXES]
+            self.moves = [m._replace(start=tuple(p or v for p, v in zip(place, m.start)),
+                                     end=tuple(p or v for p, v in zip(place, m.end))) for m in self.moves]
+        if within:
+            self.perhaps(0, IN_BLOCK)
+            self.join(before, IN_BLOCK)
         return Line(text, before, self.state, self.moves, self.stopped)
+
+
+def indentation(line):
+    line = line.expandtabs(4)
+    return len(line) - len(line.lstrip(" "))
 
 
 def either(a, b):
@@ -427,12 +541,29 @@ def either(a, b):
     return True if a is True or b is True else a if not known(a) else b
 
 
-def targets(action):
-    """The fields a statement may change, for a condition that cannot be answered."""
-    if action.startswith("forget "):
-        return action[7:].split(":")[0]
-    field = re.match(r"(\w+)(\[.*\])? = ", action)
-    return field[1] if field else "everything"
+@lru_cache(None)
+def parts_of(statement):
+    """The condition of a statement, "" for none, and the action."""
+    return statement[5:].split(": ", 1) if statement.startswith("when ") else ("", statement)
+
+
+@lru_cache(None)
+def may_parts(text):
+    """The condition of a `may`, None for none, and the rest."""
+    return re.fullmatch(r"(?:when (.*?): )?(.*?: .*)", text).groups()
+
+
+@lru_cache(None)
+def number(text, extended, much, e_after_digit):
+    """The number that a text stands for or begins with, or None."""
+    if extended:  # float() of Python reads it
+        try:
+            return float(text)
+        except ValueError:
+            return None
+    pattern = NUMBER + (r"(?:E[+-]?\d+)?" if e_after_digit == "exponent" else "")
+    match = (re.fullmatch if much == "whole" else re.match)(pattern, text)
+    return float(match[0]) if match else None
 
 
 def tool_index(name):
@@ -444,6 +575,7 @@ def tool_index(name):
 
 FUNCTIONS = {
     "int": int,
+    "byte": lambda v: min(max(int(v), 0), 255),
     "share_of_255": lambda v: min(v / 255, 1),
     "int_share_of_255": lambda v: min(int(v) / 255, 1),
     "share_or_255": lambda v: min(max(v / 255 if v > 1 else v, 0), 1),

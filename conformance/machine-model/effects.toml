@@ -2,8 +2,8 @@
 # README.md explains the notation, what is assumed and what is not covered. interpreter.py runs this table.
 schema_version = 1
 
-# Words of Klipper's commands whose value is a name and not a number.
-name_words = ["EXTRUDER", "HEATER"]
+# Words whose value is a name and not a number: of Klipper's commands, and WORD, the first of a line of control flow.
+name_words = ["EXTRUDER", "HEATER", "WORD"]
 
 # `src` is a file and line under `root`, at that version. `unconfirmed` says what the source did not settle.
 [firmware]
@@ -16,6 +16,7 @@ rrf = { name = "RepRapFirmware 3.5.4, FFF mode, standalone", root = "src/" }
 position = ["x", "y", "z", "ox", "oy", "oz"]
 modes = ["units", "distance", "e_mode", "plane"]
 heaters = ["nozzle", "bed"]
+# All but f_mode: only G93, G94 and M121 of RepRapFirmware change it.
 everything = ["x", "y", "z", "ox", "oy", "oz", "hx", "hy", "hz", "units", "distance", "e_mode", "e", "feedrate", "plane", "nozzle", "bed", "fan", "flow", "speed", "tool", "retracted"]
 # What a macro of Klipper can change: everything but the units, because G20 is an error (extras/gcode_move.py:163).
 macro_klipper = ["x", "y", "z", "ox", "oy", "oz", "hx", "hy", "hz", "distance", "e_mode", "e", "feedrate", "plane", "nozzle", "bed", "fan", "flow", "speed", "tool", "retracted"]
@@ -109,12 +110,13 @@ state = "ST-03"
 what = "mm that a number in the file stands for: 1 or 25.4"
 klipper = { start = 1, src = "extras/gcode_move.py:163" }
 marlin = { start = 1, src = "src/gcode/parser.h:309" }
-rrf = { start = 1, src = "GCodes/GCodeMachineState.cpp:21" }
+rrf = { start = 1, src = "GCodes/GCodeMachineState.cpp:21, GCodes/GCodes.cpp:368, GCodes/GCodeMachineState.cpp:269" }
 
 [[field]]
 name = "distance"
 state = "ST-04"
 what = "absolute or relative X, Y, Z"
+job = "config.g or an earlier job may have changed the mode"
 klipper = { start = "absolute", src = "extras/gcode_move.py:29" }
 marlin = { start = "absolute", src = "Configuration_adv.h:1102" }
 rrf = { start = "absolute", src = "GCodes/GCodeMachineState.cpp:21" }
@@ -123,6 +125,7 @@ rrf = { start = "absolute", src = "GCodes/GCodeMachineState.cpp:21" }
 name = "e_mode"
 state = "ST-05"
 what = "the flag for E. The rule `e_relative` says whether `distance` counts too"
+job = "config.g or an earlier job may have changed the mode"
 klipper = { start = "absolute", src = "extras/gcode_move.py:29" }
 marlin = { start = "absolute", src = "Configuration_adv.h:1102" }
 rrf = { start = "absolute", src = "GCodes/GCodeMachineState.cpp:21" }
@@ -143,6 +146,14 @@ job = "never stated"
 klipper = { start = 1500, src = "extras/gcode_move.py:34" }
 marlin = { start = 4000, src = "src/module/motion.cpp:132" }
 rrf = { start = 3000, src = "Config/Configuration.h:207" }
+
+[[field]]
+name = "f_mode"
+state = "ST-07"
+what = "what F is: a rate in mm/min, or after G93 a time. Only RepRapFirmware has G93"
+klipper = { start = "rate", src = "extras/gcode_move.py:156" }
+marlin = { start = "rate", src = "src/gcode/gcode.cpp:209" }
+rrf = { start = "rate", src = "GCodes/GCodeMachineState.cpp:24, GCodes/GCodes.cpp:1811" }
 
 [[field]]
 name = "plane"
@@ -244,6 +255,13 @@ what = "What * does"
 klipper = { is = "a word like any other", src = "gcode.py:201" }
 marlin = { is = "cut the line at it", src = "src/gcode/parser.cpp:139" }
 rrf = { is = "verify after N", src = "GCodes/GCodeBuffer/StringParser.cpp:174, GCodes/GCodeBuffer/StringParser.cpp:318" }
+
+[[rule]]
+id = "line_number"
+what = "What is taken for a line number at the start and not read"
+klipper = { is = "N and all to the next letter", src = "gcode.py:211" }
+marlin = { is = "N and a number", src = "src/gcode/parser.cpp:125" }
+rrf = { is = "N and digits", src = "GCodes/GCodeBuffer/StringParser.cpp:141" }
 
 [[rule]]
 id = "commands"
@@ -410,16 +428,30 @@ src = "GCodes/GCodeBuffer/StringParser.cpp:1051"
 [[row]]
 commands = ["control flow"]
 examples = ["if true"]
-what = "A line that starts with a word of the rule `control_flow`. Which lines run after it is not modelled"
-[row.klipper]
-do = []
-src = "gcode.py:203"
-[row.marlin]
-do = []
-src = "src/gcode/parser.cpp:266"
+forms = ["abort", "while true"]
+not_in_harness = { "abort" = "ABORT is a command of Klipper that is left out" }
+what = "A line that starts with a word of the rule `control_flow`, which is empty for the other two"
+klipper = "unknown"
+marlin = "unknown"
 [row.rrf]
-do = ["forget everything: conditions and variables of RepRapFirmware are not modelled"]
-src = "GCodes/GCodeBuffer/StringParser.cpp:452"
+do = ["when WORD = abort: stop", "when WORD = while: forget everything: a loop comes back here with what its lines have changed"]
+src = "GCodes/GCodeBuffer/StringParser.cpp:452, GCodes/GCodeBuffer/StringParser.cpp:532"
+note = "For the lines indented below `if`, `elif`, `else` and `while` nobody can say whether they run."
+
+[[row]]
+commands = ["left out"]
+examples = ["M675 X R2 F100"]
+not_in_harness = { "M675 X R2 F100" = "what it does is not modelled" }
+what = "A command under [[left_out]] that one of the firmwares has"
+[row.klipper]
+do = ["forget macro_klipper: what a command does that is left out"]
+src = "extras/gcode_macro.py:171"
+[row.marlin]
+do = ["forget everything: what a command does that is left out"]
+src = "src/gcode/gcode.cpp:1101"
+[row.rrf]
+do = ["forget everything: what a command does that is left out"]
+src = "GCodes/GCodes2.cpp:4345, GCodes/GCodes6.cpp:695, GCodes/GCodes6.cpp:794"
 
 # ---------------------------------------------------------------------------------------------------------------
 # Motion
@@ -428,7 +460,7 @@ src = "GCodes/GCodeBuffer/StringParser.cpp:452"
 [[row]]
 commands = ["G0", "G1"]
 examples = ["G1 X11 Y12.5 Z0.4 E1.5 F1800", "G0 X20 F6000", "G1 E-0.8 F2400", "G1 E2", "G1 F900", "G1 X3 X4 E0.5", "G1 X5 F0", "G1 X10E2", "G01 X15", "G1 X", "G1 X7 M83", "N12 G1 X8*99", "g1 y9 e1"]
-forms = ["G1 X5 R1", "G1 X5 H1"]
+forms = ["G1 X5 R1", "G1 X5 H1", "G1 X5 H0", "G1 X5 H0 R1", "G1 X{foo}", "N 5 G1 X5"]
 what = "Move"
 [row.klipper]
 do = ["when F <= 0: stop", "feedrate = F", "move"]
@@ -437,27 +469,28 @@ src = "extras/gcode_move.py:134"
 do = ["when F > 0: feedrate = F * units", "move"]
 src = "src/gcode/motion/G0_G1.cpp:47, src/gcode/gcode.cpp:175"
 [row.rrf]
-do = ["feedrate = F * units", "when R: forget position: R moves to a saved position", "when H: forget position e: H is a move of a homing file", "move"]
-src = "GCodes/GCodes.cpp:2016, GCodes/GCodes.cpp:1804"
+do = ["when f_mode = time and no F: stop", "when f_mode = time and F <= 0: stop", "when f_mode = rate: feedrate = F * units", "when H != 0: lose x y z e: H is a move of a homing file", "when H = 1: lose ox oy oz: an endstop tells the machine where it stands", "when R: lose x y z: R moves to a saved position", "move"]
+src = "GCodes/GCodes.cpp:2016, GCodes/GCodes.cpp:1814, GCodes/GCodes.cpp:1828, GCodes/GCodes.cpp:2038, GCodes/GCodes.cpp:2170, Movement/DDA.cpp:1879"
 
 [[row]]
 commands = ["G2", "G3"]
-examples = ["G2 X20 Y10 I5 J0 E1 F1200", "G3 X12 Y14 Z0.6 I2 J2 E0.4", "G2 I3 J0 E1", "G2 X20 Y10 R8 E1", "G3 X12 Y12 E1 F1500", "G2 X14 Z2 I2 K1 E0.3"]
+examples = ["G2 X10.2 Y10 I0.1 J0 E1 F1200", "G3 X10.2 Y10.2 Z0.6 I0.1 J0.1 E0.4", "G2 I0.1 J0 E1", "G2 X11 Y10 R8 E1", "G3 X12 Y12 E1 F1500", "G2 X10.2 Z0.5 I0.1 K0.1 E0.3"]
+forms = ["G2 X11 R0 E1", "G2 X11 R8 F0 E1"]
 what = "Arc. The end is modelled, not the path"
 [row.klipper]
 do = ["when distance = relative: stop", "when R: stop", "when no centre: stop", "when F <= 0: stop", "feedrate = F", "arc"]
 src = "extras/gcode_arcs.py:60"
 [row.marlin]
-do = ["when F > 0: feedrate = F * units", "when no R and no centre: ignore", "arc"]
+do = ["when F > 0: feedrate = F * units", "when no R and no centre: ignore", "when R = 0: ignore", "arc"]
 src = "src/gcode/motion/G2_G3.cpp:425, src/gcode/motion/G2_G3.cpp:487"
 [row.rrf]
-do = ["when no R and no centre: stop", "feedrate = F * units", "arc"]
-src = "GCodes/GCodes.cpp:2483, GCodes/GCodes.cpp:2780"
+do = ["when no R and no centre: stop", "when R = 0: stop", "when f_mode = time and no F: stop", "when f_mode = time and F <= 0: stop", "when f_mode = rate: feedrate = F * units", "arc"]
+src = "GCodes/GCodes.cpp:2483, GCodes/GCodes.cpp:2589, GCodes/GCodes.cpp:2780"
 
 [[row]]
 commands = ["G10"]
 examples = ["G10"]
-forms = ["G10 P0 S200", "G10 L2 P1 X5", "G10 X1"]
+forms = ["G10 P0 S200", "G10 L2 P1 X5", "G10 L1 P0 S190", "G10 X1"]
 what = "Firmware retraction. On RepRapFirmware G10 with words sets tool temperatures and offsets"
 [row.klipper]
 do = ["firmware retraction"]
@@ -465,11 +498,12 @@ src = "extras/firmware_retraction.py:53"
 note = "Needs [firmware_retraction] in printer.cfg, otherwise it is an unknown command. It saves and restores modes, feedrate and E coordinate."
 [row.marlin]
 do = []
-may = ["retracted: a build with FWRETRACT retracts"]
-src = "src/gcode/gcode.cpp:374, src/feature/fwretract.cpp:95"
+may = ["retracted oz: a build with FWRETRACT retracts, and M207 Z lifts the head"]
+src = "src/gcode/gcode.cpp:374, src/feature/fwretract.cpp:95, src/feature/fwretract.cpp:144"
 [row.rrf]
-do = ["when no L and no P and no R and no S and no axis: firmware retraction", "when L >= 2: forget position hx hy hz: a workplace gets another offset", "when L >= 2: ignore", "nozzle[P | tool] = S", "when axis: forget position: the tool gets another offset"]
-src = "GCodes/GCodes2.cpp:265, GCodes/GCodes.cpp:3540, GCodes/GCodes.cpp:4125"
+do = ["when no L and no P and no R and no S and no axis: firmware retraction", "when L != 1: forget position hx hy hz: a workplace gets another offset", "when L != 1: ignore", "nozzle[int(P) | tool] = S", "when axis: forget position: the tool gets another offset"]
+may = ["when no L and no P and no R and no S: oz: M207 Z lifts the head"]
+src = "GCodes/GCodes2.cpp:265, GCodes/GCodes.cpp:3540, GCodes/GCodes.cpp:4125, GCodes/GCodes.cpp:4135"
 
 [[row]]
 commands = ["G11"]
@@ -481,11 +515,12 @@ src = "extras/firmware_retraction.py:63"
 note = "As G10."
 [row.marlin]
 do = []
-may = ["retracted: a build with FWRETRACT gives the filament back"]
+may = ["retracted oz: a build with FWRETRACT gives the filament back, and lowers the head"]
 src = "src/gcode/gcode.cpp:375"
 [row.rrf]
 do = ["firmware retraction"]
-src = "GCodes/GCodes2.cpp:335, GCodes/GCodes.cpp:4125"
+may = ["oz: M207 Z lifted the head"]
+src = "GCodes/GCodes2.cpp:335, GCodes/GCodes.cpp:4125, GCodes/GCodes.cpp:4135"
 
 [[row]]
 commands = ["M101", "M103"]
@@ -495,20 +530,22 @@ klipper = "unknown"
 marlin = "unknown"
 [row.rrf]
 do = ["firmware retraction"]
-src = "GCodes/GCodes2.cpp:1676, GCodes/GCodes2.cpp:1686"
+may = ["oz: M207 Z lifts the head"]
+src = "GCodes/GCodes2.cpp:1676, GCodes/GCodes2.cpp:1686, GCodes/GCodes.cpp:4135"
 
 [[row]]
 commands = ["G28"]
 examples = ["G28", "G28 X", "G28 X0 Y0"]
+forms = ["G28 O"]
 what = "Home: the axes named, or all"
 [row.klipper]
 do = ["home"]
 may = ["x y z: safe_z_home and homing_override may move other axes"]
 src = "extras/homing.py:338, extras/gcode_move.py:79, extras/safe_z_home.py:30"
 [row.marlin]
-do = ["home"]
+do = ["when letter O: forget position: O homes only if an axis is not homed", "when letter O: ignore", "home"]
 may = ["x y z: Z may be raised, or homed at a place of its own"]
-src = "src/gcode/calibrate/G28.cpp:376, src/module/motion.cpp:2347"
+src = "src/gcode/calibrate/G28.cpp:233, src/gcode/calibrate/G28.cpp:376, src/module/motion.cpp:2347"
 [row.rrf]
 do = ["home"]
 may = ["x y z: the homing files may move other axes"]
@@ -517,7 +554,7 @@ src = "GCodes/GCodes.cpp:3300, GCodes/GCodes4.cpp:272"
 [[row]]
 commands = ["G29"]
 examples = ["G29"]
-forms = ["G29 S1"]
+forms = ["G29 S1", "G29 S3"]
 what = "Probe the bed, or load a mesh"
 klipper = "unknown"
 [row.marlin]
@@ -525,22 +562,32 @@ do = ["forget x y z: probing moves the head"]
 src = "src/gcode/gcode.cpp:406, src/gcode/bedlevel/abl/G29.cpp:233"
 note = "Only in a build with bed levelling, otherwise unknown."
 [row.rrf]
-do = ["when S > 0: ignore", "forget x y z: probing moves the head"]
-src = "GCodes/GCodes2.cpp:375"
+do = ["when S > 2: ignore", "forget z: the height is counted again, also when S loads or drops a map", "when S > 0: ignore", "forget x y: probing moves the head"]
+src = "GCodes/GCodes2.cpp:375, GCodes/GCodes.cpp:5126"
 
 [[row]]
-commands = ["G30", "G32", "G34"]
+commands = ["G30", "G32"]
 examples = ["G30"]
-what = "Probe a point, level the bed, align the Z motors"
+what = "Probe a point, level the bed. The height may get a new zero"
 klipper = "unknown"
 [row.marlin]
 do = ["forget x y z: probing moves the head"]
-src = "src/gcode/gcode.cpp:412, src/gcode/gcode.cpp:415, src/gcode/gcode.cpp:424"
+src = "src/gcode/gcode.cpp:412, src/gcode/gcode.cpp:415"
 note = "Only in a build with a probe, otherwise unknown."
 [row.rrf]
-do = ["forget x y z: probing moves the head"]
-src = "GCodes/GCodes2.cpp:440, GCodes/GCodes2.cpp:463, GCodes/GCodes2.cpp:585"
-note = "G34 is a macro file."
+do = ["forget x y z oz: probing moves the head and sets the height"]
+src = "GCodes/GCodes2.cpp:440, GCodes/GCodes2.cpp:463"
+
+[[row]]
+commands = ["G34"]
+examples = ["G34"]
+what = "Align the Z motors"
+klipper = "unknown"
+rrf = "unknown"
+[row.marlin]
+do = ["forget x y z oz: probing moves the head, and Z is homed after it"]
+src = "src/gcode/gcode.cpp:424"
+note = "Only in a build with Z_STEPPER_AUTO_ALIGN, otherwise unknown."
 
 [[row]]
 commands = ["BED_MESH_CALIBRATE", "QUAD_GANTRY_LEVEL", "Z_TILT_ADJUST", "SCREWS_TILT_CALCULATE", "PROBE", "PROBE_CALIBRATE", "PROBE_ACCURACY", "DELTA_CALIBRATE", "BED_SCREWS_ADJUST"]
@@ -676,11 +723,11 @@ note = "It sets the position without the offset of the workplace, which a move t
 [[row]]
 commands = ["M206"]
 examples = ["M206 X1 Z0.2"]
-what = "Home offset"
+what = "Home offset: the file counts it to the position of the machine, so `G1 X20` after `M206 X1` goes to 19"
 klipper = "unknown"
 [row.marlin]
-do = ["shift x to X * units", "shift y to Y * units", "shift z to Z * units"]
-src = "src/gcode/geometry/M206_M428.cpp:38, src/module/motion.cpp:2372"
+do = ["shift x to X * -1 * units", "shift y to Y * -1 * units", "shift z to Z * -1 * units"]
+src = "src/gcode/geometry/M206_M428.cpp:38, src/module/motion.cpp:2372, src/module/motion.h:488"
 [row.rrf]
 do = ["shift x to X * -1 * units", "shift y to Y * -1 * units", "shift z to Z * -1 * units"]
 src = "GCodes/GCodes2.cpp:2550, GCodes/GCodes3.cpp:176"
@@ -688,13 +735,14 @@ src = "GCodes/GCodes2.cpp:2550, GCodes/GCodes3.cpp:176"
 [[row]]
 commands = ["SET_GCODE_OFFSET"]
 examples = ["SET_GCODE_OFFSET Z=0.2", "SET_GCODE_OFFSET X=1 Y_ADJUST=-0.5"]
-forms = ["SET_GCODE_OFFSET E=1", "SET_GCODE_OFFSET E_ADJUST=1", "SET_GCODE_OFFSET X=1 MOVE=1"]
+forms = ["SET_GCODE_OFFSET X=1 # Y=2", "SET_GCODE_OFFSET X=1e1", "SET_GCODE_OFFSET X=foo", "N5 SET_GCODE_OFFSET X=1*33", "SET_GCODE_OFFSET X=1*33", "SET_GCODE_OFFSET X=1 MOVE=1.5", "SET_GCODE_OFFSET E=1", "SET_GCODE_OFFSET E_ADJUST=1", "SET_GCODE_OFFSET X=1 MOVE=1"]
 what = "Offset that homing keeps"
 marlin = "unknown"
 rrf = "unknown"
 [row.klipper]
 do = ["shift x by X_ADJUST", "shift y by Y_ADJUST", "shift z by Z_ADJUST", "shift x to X", "shift y to Y", "shift z to Z", "when E: forget e: an offset of E is not modelled", "when E_ADJUST: forget e: an offset of E is not modelled", "when MOVE != 0: forget position: the head moves by the offset, which is not modelled"]
-src = "extras/gcode_move.py:208"
+whole = ["MOVE"]
+src = "extras/gcode_move.py:208, gcode.py:271"
 
 [[row]]
 commands = ["SAVE_GCODE_STATE"]
@@ -724,12 +772,12 @@ examples = ["G53 G1 X5"]
 what = "The rest of the line in machine coordinates"
 klipper = "unknown"
 [row.rrf]
-do = ["forget position: machine coordinates are not modelled"]
+do = ["lose x y z: machine coordinates are not modelled"]
 src = "GCodes/GCodes2.cpp:491, GCodes/GCodeBuffer/StringParser.cpp:1174"
 [row.marlin]
 do = []
-may = ["position: a build with CNC_COORDINATE_SYSTEMS has it"]
-src = "src/gcode/gcode.cpp:443"
+may = ["everything: a build with CNC_COORDINATE_SYSTEMS runs the rest of the line as a command"]
+src = "src/gcode/gcode.cpp:443, src/gcode/geometry/G53-G59.cpp:66"
 
 [[row]]
 commands = ["G54", "G55", "G56", "G57", "G58", "G59"]
@@ -764,7 +812,7 @@ what = "G93: F is a time. G94: back to a speed"
 klipper = "unknown"
 marlin = "unknown"
 [row.rrf]
-do = ["when NAME = G93: forget feedrate: F is a time after G93"]
+do = ["when NAME = G93: f_mode = time", "when NAME = G94: f_mode = rate"]
 src = "GCodes/GCodes2.cpp:566"
 
 [[row]]
@@ -777,8 +825,8 @@ do = []
 src = "src/gcode/gcode.cpp:685, src/gcode/gcode.cpp:686"
 note = "Endstops on and off."
 [row.rrf]
-do = ["when NAME = M121: forget modes feedrate: the values that were saved are not modelled"]
-src = "GCodes/GCodes2.cpp:2199"
+do = ["when NAME = M121: forget modes feedrate: the values that were saved are not modelled", "when NAME = M121 and f_mode = time: forget f_mode: M121 brings back that of M120"]
+src = "GCodes/GCodes2.cpp:2199, GCodes/GCodeMachineState.cpp:59"
 
 [[row]]
 commands = ["M501", "M502"]
@@ -786,8 +834,8 @@ examples = ["M501"]
 what = "Load the settings that are kept"
 klipper = "unknown"
 [row.marlin]
-do = ["forget position hx hy hz: the home offset is one of the settings"]
-src = "src/gcode/gcode.cpp:900, src/module/settings.cpp:1833"
+do = ["forget position hx hy hz flow: the home offset, the filament size and E as a volume are settings"]
+src = "src/gcode/gcode.cpp:900, src/module/settings.cpp:1833, src/module/settings.cpp:2274, src/module/settings.cpp:3369"
 [row.rrf]
 do = ["forget macro_file: a file with settings runs"]
 src = "GCodes/GCodes2.cpp:3327"
@@ -815,7 +863,7 @@ what = "Speed factor"
 do = ["when S <= 0: stop", "speed = S / 100 | 1"]
 src = "extras/gcode_move.py:195"
 [row.marlin]
-do = ["when R: forget speed: the value that M220 B saved is not modelled", "speed = int(S) / 100"]
+do = ["when letter R: forget speed: the value that M220 B saved is not modelled", "speed = int(S) / 100"]
 src = "src/gcode/config/M220.cpp:38"
 [row.rrf]
 do = ["when S < 1: ignore", "speed = S / 100"]
@@ -830,8 +878,8 @@ what = "Flow factor"
 do = ["when S <= 0: stop", "flow = S / 100 | 1"]
 src = "extras/gcode_move.py:200"
 [row.marlin]
-do = ["flow[T | tool] = int(S) / 100"]
-src = "src/gcode/config/M221.cpp:31"
+do = ["flow[byte(T) | tool] = int(S) / 100"]
+src = "src/gcode/gcode.cpp:137, src/gcode/parser.h:286, src/gcode/config/M221.cpp:31"
 [row.rrf]
 do = ["when S < 1: ignore", "when D: forget flow: D is an extruder, not a tool", "when no D: flow = S / 100"]
 src = "GCodes/GCodes2.cpp:2664"
@@ -840,12 +888,12 @@ note = "T is not read. Without a tool and without D it is an error."
 [[row]]
 commands = ["M200"]
 examples = ["M200 D0"]
-forms = ["M200 D1.75", "M200 S1 D1.75", "M200 S0"]
+forms = ["M200 D1.75", "M200 S1 D1.75", "M200 S0", "M200 S"]
 what = "E in mm of filament, or as a volume"
 klipper = "unknown"
 [row.marlin]
-do = ["when S = 0: ignore", "when D > 0: forget flow: E is a volume", "when S > 0: forget flow: E is a volume"]
-src = "src/gcode/config/M200-M205.cpp:40"
+do = ["when S = 0: ignore", "when D > 0: forget flow: E is a volume", "when letter S: forget flow: E is a volume, also with S alone"]
+src = "src/gcode/config/M200-M205.cpp:40, src/gcode/config/M200-M205.cpp:61"
 [row.rrf]
 do = ["when S = 0: ignore", "when D > 0: forget flow: E is a volume", "when S > 0: forget flow: E is a volume"]
 src = "GCodes/GCodes2.cpp:2391"
@@ -857,37 +905,42 @@ src = "GCodes/GCodes2.cpp:2391"
 [[row]]
 commands = ["M104"]
 examples = ["M104 S200", "M104 S210 T1", "M104 T1 S0", "M104", "M104 S", "M104 R190", "M104 S205.7", "M104 S20 M106 S255"]
+forms = ["M104 S200 F1", "M104 T-1 S200", "M104 T1.5 S200", "M104 T5 S200"]
+not_in_harness = { "M104 T5 S200" = "a tool that a file names is assumed to exist" }
 what = "Target of a nozzle"
 [row.klipper]
-do = ["nozzle[T | tool] = S | 0"]
+whole = ["T"]
+do = ["when T < 0: stop", "nozzle[T | tool] = S | 0"]
 src = "kinematics/extruder.py:260"
 [row.marlin]
-do = ["when I: forget nozzle: a preset of the firmware", "when I: ignore", "nozzle[T | tool] = int(S)"]
-src = "src/gcode/temp/M104_M109.cpp:72"
+do = ["when I: forget nozzle: a preset of the firmware", "when I: ignore", "nozzle[byte(T) | tool] = int(S)", "when F != 0: forget nozzle: AUTOTEMP changes the target with the speed"]
+src = "src/gcode/temp/M104_M109.cpp:72, src/gcode/gcode.cpp:137, src/gcode/parser.h:286, src/module/planner.cpp:1473, Configuration_adv.h:446"
 [row.rrf]
-do = ["nozzle[T | tool | 0] = R | S"]
-src = "GCodes/GCodes2.cpp:1788"
+do = ["nozzle[int(T) | tool | 0] = R | S"]
+src = "GCodes/GCodes2.cpp:1788, GCodes/GCodes2.cpp:1821, GCodes/GCodeBuffer/StringParser.cpp:1977"
 
 [[row]]
 commands = ["M109"]
 examples = ["M109 S210", "M109 R205", "M109 R180 S200", "M109 T1 S190"]
+forms = ["M109", "M109 S200 F1", "M109 T-1 S200"]
 what = "Target of a nozzle, and wait. The wait is not modelled"
 [row.klipper]
-do = ["nozzle[T | tool] = S | 0"]
+whole = ["T"]
+do = ["when T < 0: stop", "nozzle[T | tool] = S | 0"]
 src = "kinematics/extruder.py:277"
 [row.marlin]
-do = ["when I: forget nozzle: a preset of the firmware", "when I: ignore", "nozzle[T | tool] = int(S) | int(R)"]
-src = "src/gcode/temp/M104_M109.cpp:99"
+do = ["when I: forget nozzle: a preset of the firmware", "when I: ignore", "nozzle[byte(T) | tool] = int(S) | int(R)", "when F != 0: forget nozzle: AUTOTEMP changes the target with the speed"]
+src = "src/gcode/temp/M104_M109.cpp:99, src/gcode/gcode.cpp:137, src/gcode/parser.h:286, src/module/planner.cpp:1473, Configuration_adv.h:446"
 [row.rrf]
-do = ["nozzle[T | tool | 0] = R | S", "when tool = none and R: tool = T | 0", "when tool = none and S: tool = T | 0"]
-src = "GCodes/GCodes2.cpp:1766"
-note = "Without a tool in force it selects one, with its macros."
+do = ["when T < 0: ignore", "nozzle[int(T) | tool | 0] = R | S", "when tool = none and R: tool = int(T) | 0", "when tool = none and S: tool = int(T) | 0"]
+may = ["when tool = none and R: position e nozzle fan retracted: it selects a tool, with the tool change files", "when tool = none and S: position e nozzle fan retracted: it selects a tool, with the tool change files"]
+src = "GCodes/GCodes2.cpp:1766, GCodes/GCodes2.cpp:1851, GCodes/GCodes4.cpp:330"
 
 [[row]]
 commands = ["M140"]
 examples = ["M140 S60", "M140", "M140 S0"]
-forms = ["M140 P1 S60", "M140 S-1"]
-not_in_harness = { "M140 S-1" = "the limits of a heater are not modelled" }
+forms = ["M140 P1 S60", "M140 S-1", "M140 S-274"]
+not_in_harness = { "M140 S-1" = "the limits of a heater are not modelled", "M140 S-274" = "the limits of a heater are not modelled" }
 what = "Target of the bed"
 [row.klipper]
 do = ["bed = S | 0"]
@@ -896,8 +949,9 @@ src = "extras/heater_bed.py:18"
 do = ["when I: forget bed: a preset of the firmware", "when I: ignore", "bed = int(S)"]
 src = "src/gcode/temp/M140_M190.cpp:58"
 [row.rrf]
-do = ["when P > 0: ignore", "when S < 0: bed = 0", "when S >= 0: bed = S"]
-src = "GCodes/GCodes2.cpp:2232"
+do = ["when P > 0: ignore", "when S <= -273: bed = 0", "when S > -273: bed = S"]
+src = "GCodes/GCodes2.cpp:2232, GCodes/GCodes2.cpp:2285"
+unconfirmed = "NEARLY_ABS_ZERO, at or below which S switches off, stands in RRFLibraries; -273 is taken."
 
 [[row]]
 commands = ["M190"]
@@ -917,7 +971,7 @@ src = "GCodes/GCodes2.cpp:2349"
 [[row]]
 commands = ["M106"]
 examples = ["M106 S128", "M106", "M106 S1", "M106 P1 S255", "M106 P0 S51", "M106 S300", "M106 S51 X"]
-forms = ["M106 S-1", "M106 A", "M106 R1"]
+forms = ["M106 S-1", "M106 A", "M106 R1", "M106 S51 R1", "M106 P0 S51 R1", "M106 P{1} S255", "M106 T2 S51"]
 what = "Part fan on. P names another fan"
 [row.klipper]
 do = ["when S < 0: stop", "fan = share_of_255(S) | 1"]
@@ -925,10 +979,11 @@ src = "extras/fan.py:113"
 note = "P is not read, so every fan of the file is the part fan."
 [row.marlin]
 do = ["when P > 0: ignore", "when I: forget fan: a preset of the firmware", "when I: ignore", "when letter A and no S: ignore", "fan = int_share_of_255(S) | 1"]
-src = "src/gcode/temp/M106_M107.cpp:61"
+may = ["when T > 0: fan: a build with EXTRA_FAN_SPEED has a second speed"]
+src = "src/gcode/temp/M106_M107.cpp:61, src/gcode/temp/M106_M107.cpp:70"
 [row.rrf]
-do = ["when P > 0: ignore", "when R: forget fan: a saved value", "fan = share_or_255(S)"]
-src = "GCodes/GCodes2.cpp:1698, GCodes/GCodeBuffer/GCodeBuffer.cpp:865"
+do = ["when P > 0: ignore", "fan = share_or_255(S)", "when R and no P: forget fan: a saved value"]
+src = "GCodes/GCodes2.cpp:1698, GCodes/GCodes2.cpp:1750, GCodes/GCodeBuffer/GCodeBuffer.cpp:865"
 note = "S up to 1 is a share, above it a part of 255."
 
 [[row]]
@@ -947,13 +1002,26 @@ src = "GCodes/GCodes2.cpp:1758"
 note = "P is not read."
 
 [[row]]
+commands = ["M42"]
+examples = ["M42 P4 S51"]
+what = "Output pin"
+klipper = "unknown"
+[row.marlin]
+do = []
+may = ["when S: fan: the pin may be the fan's"]
+src = "src/gcode/control/M42.cpp:91"
+[row.rrf]
+do = []
+src = "GCodes/GCodes2.cpp:1521"
+
+[[row]]
 commands = ["M568"]
 examples = ["M568 S210", "M568 P1 S200 A1"]
 what = "Temperatures of a tool"
 klipper = "unknown"
 marlin = "unknown"
 [row.rrf]
-do = ["nozzle[P | tool] = S", "when A: forget nozzle: A turns the heaters of a tool off or to standby"]
+do = ["nozzle[int(P) | tool] = S", "when A: forget nozzle: A turns the heaters of a tool off or to standby"]
 src = "GCodes/GCodes2.cpp:3783, GCodes/GCodes.cpp:3540"
 
 [[row]]
@@ -979,14 +1047,49 @@ src = "extras/heaters.py:326"
 [[row]]
 commands = ["SET_HEATER_TEMPERATURE"]
 examples = ["SET_HEATER_TEMPERATURE HEATER=extruder TARGET=195", "SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=55", "SET_HEATER_TEMPERATURE HEATER=extruder1"]
-forms = ["SET_HEATER_TEMPERATURE HEATER=extruder2 TARGET=9", "SET_HEATER_TEMPERATURE HEATER=extruder3 TARGET=9"]
-not_in_harness = { "SET_HEATER_TEMPERATURE HEATER=extruder2 TARGET=9" = "not in tools/klipper/printer.cfg", "SET_HEATER_TEMPERATURE HEATER=extruder3 TARGET=9" = "not in tools/klipper/printer.cfg" }
+forms = ["SET_HEATER_TEMPERATURE TARGET=9", "SET_HEATER_TEMPERATURE HEATER=foo TARGET=9", "SET_HEATER_TEMPERATURE HEATER=extruder2 TARGET=9", "SET_HEATER_TEMPERATURE HEATER=extruder3 TARGET=9"]
+not_in_harness = { "SET_HEATER_TEMPERATURE HEATER=foo TARGET=9" = "a heater that a file names is assumed to exist", "SET_HEATER_TEMPERATURE HEATER=extruder2 TARGET=9" = "not in tools/klipper/printer.cfg", "SET_HEATER_TEMPERATURE HEATER=extruder3 TARGET=9" = "not in tools/klipper/printer.cfg" }
 what = "Target of a heater by name"
 marlin = "unknown"
 rrf = "unknown"
 [row.klipper]
-do = ["when HEATER = heater_bed: bed = TARGET | 0", "when HEATER = extruder: nozzle[0] = TARGET | 0", "when HEATER = extruder1: nozzle[1] = TARGET | 0", "when HEATER = extruder2: nozzle[2] = TARGET | 0", "when HEATER = extruder3: nozzle[3] = TARGET | 0"]
-src = "extras/heaters.py:156"
+do = ["when no HEATER: stop", "when HEATER = heater_bed: bed = TARGET | 0", "when HEATER = extruder: nozzle[0] = TARGET | 0", "when HEATER = extruder1: nozzle[1] = TARGET | 0", "when HEATER = extruder2: nozzle[2] = TARGET | 0", "when HEATER = extruder3: nozzle[3] = TARGET | 0"]
+src = "extras/heaters.py:156, gcode.py:318"
+
+[[row]]
+commands = ["M404"]
+examples = ["M404 W1.75"]
+what = "The width of the filament that a sensor compares with"
+klipper = "unknown"
+[row.marlin]
+do = []
+may = ["flow: a build with FILAMENT_WIDTH_SENSOR changes the flow with the width"]
+src = "src/gcode/feature/filwidth/M404-M407.cpp:38, Configuration_adv.h:3541"
+[row.rrf]
+do = []
+src = "GCodes/GCodes2.cpp:3079"
+
+[[row]]
+commands = ["M405", "M406"]
+examples = ["M405"]
+what = "Filament width sensor on and off"
+klipper = "unknown"
+rrf = "unknown"
+[row.marlin]
+do = []
+may = ["flow: a build with FILAMENT_WIDTH_SENSOR changes the flow with the width"]
+src = "src/gcode/feature/filwidth/M404-M407.cpp:47, src/gcode/feature/filwidth/M404-M407.cpp:61, Configuration_adv.h:3541"
+
+[[row]]
+commands = ["ENABLE_FILAMENT_WIDTH_SENSOR", "DISABLE_FILAMENT_WIDTH_SENSOR"]
+examples = ["ENABLE_FILAMENT_WIDTH_SENSOR"]
+not_in_harness = { "ENABLE_FILAMENT_WIDTH_SENSOR" = "not in tools/klipper/printer.cfg" }
+what = "A filament width sensor that sets the flow"
+marlin = "unknown"
+rrf = "unknown"
+[row.klipper]
+do = ["forget flow: the sensor sets the flow with M221"]
+src = "extras/hall_filament_width_sensor.py:198"
 
 # ---------------------------------------------------------------------------------------------------------------
 # Tools and stops
@@ -995,7 +1098,7 @@ src = "extras/heaters.py:156"
 [[row]]
 commands = ["T"]
 examples = ["T0", "T1", "T", "T1 M104 S180"]
-forms = ["T-1"]
+forms = ["T-1", "T{global.t}", "T R1"]
 what = "Select a tool"
 [row.klipper]
 do = []
@@ -1003,22 +1106,23 @@ may = ["macro_klipper: Klipper has no T command, so it is a macro or unknown"]
 src = "extras/gcode_macro.py:171, gcode.py:316"
 [row.marlin]
 do = ["when no #: ignore", "tool = #"]
-may = ["when tool changes: position e feedrate retracted fan: parking, a tool offset and a filament swap are options of the build"]
-src = "src/gcode/control/T.cpp:49, src/module/tool_change.cpp:1106"
+may = ["when tool changes: position e feedrate retracted fan nozzle: parking, a tool offset, a filament swap and a standby temperature are options of the build"]
+src = "src/gcode/control/T.cpp:49, src/module/tool_change.cpp:1106, src/module/tool_change.cpp:1324"
 [row.rrf]
-do = ["when no #: ignore", "when # < 0: tool = none", "when # >= 0: tool = #"]
+do = ["when no # and no R: ignore", "when # < 0: tool = none", "when # >= 0: tool = #", "when no #: forget tool: R selects the tool of a saved position"]
 may = ["when tool changes: position e nozzle fan retracted: the tool change files and a tool offset"]
-src = "GCodes/GCodes2.cpp:4833, GCodes/GCodes4.cpp:329"
+src = "GCodes/GCodes2.cpp:4833, GCodes/GCodeBuffer/StringParser.cpp:975, GCodes/GCodes4.cpp:329"
 
 [[row]]
 commands = ["ACTIVATE_EXTRUDER"]
 examples = ["ACTIVATE_EXTRUDER EXTRUDER=extruder1", "ACTIVATE_EXTRUDER EXTRUDER=extruder"]
+forms = ["ACTIVATE_EXTRUDER", "ACTIVATE_EXTRUDER EXTRUDER=foo"]
 what = "Select an extruder"
 marlin = "unknown"
 rrf = "unknown"
 [row.klipper]
-do = ["when tool changes: flow = 1", "when tool changes: e = 0", "tool = tool_index(EXTRUDER)"]
-src = "kinematics/extruder.py:281, extras/gcode_move.py:75"
+do = ["when no EXTRUDER: stop", "when tool changes: flow = 1", "when tool changes: e = 0", "tool = tool_index(EXTRUDER)"]
+src = "kinematics/extruder.py:281, extras/gcode_move.py:75, gcode.py:318"
 
 [[row]]
 commands = ["M0", "M1"]
@@ -1070,14 +1174,15 @@ src = "GCodes/GCodes2.cpp:1648"
 [[row]]
 commands = ["M600"]
 examples = ["M600"]
+forms = ["M600 R200"]
 what = "Filament change"
 klipper = "unknown"
 [row.marlin]
-do = ["forget position e retracted: a filament change may move the head, the filament and the fan"]
-src = "src/gcode/feature/pause/M600.cpp:73"
+do = ["forget position e retracted: a filament change moves the head and the filament", "when R: forget nozzle: a target for after the change"]
+src = "src/gcode/feature/pause/M600.cpp:73, src/feature/pause.cpp:634"
 note = "Only with ADVANCED_PAUSE_FEATURE. It moves back; E is set again."
 [row.rrf]
-do = ["forget position e retracted fan: a pause runs files that move the head"]
+do = ["forget macro_file: a pause runs pause.g or filament-change.g and then resume.g, which may do anything"]
 src = "GCodes/GCodes2.cpp:1208"
 
 [[row]]
@@ -1089,7 +1194,7 @@ klipper = "unknown"
 do = []
 src = "src/gcode/gcode.cpp:758"
 [row.rrf]
-do = ["forget position e retracted fan: a pause runs files that move the head"]
+do = ["forget macro_file: a pause runs pause.g or filament-change.g and then resume.g, which may do anything"]
 src = "GCodes/GCodes2.cpp:1207"
 
 [[row]]
@@ -1099,7 +1204,7 @@ what = "Pause"
 klipper = "unknown"
 marlin = "unknown"
 [row.rrf]
-do = ["forget position e retracted fan: a pause runs files that move the head"]
+do = ["forget macro_file: a pause runs pause.g or filament-change.g and then resume.g, which may do anything"]
 src = "GCodes/GCodes2.cpp:1209"
 
 [[row]]
@@ -1114,9 +1219,8 @@ src = "extras/virtual_sdcard.py:217"
 do = ["forget position e retracted: a pause may park the head"]
 src = "src/gcode/sd/M24_M25.cpp:95"
 [row.rrf]
-do = ["forget position e retracted fan: a pause runs files that move the head"]
-src = "GCodes/GCodes2.cpp:1239"
-unconfirmed = "Whether M25 from the printed file itself takes effect."
+do = ["forget macro_file: a pause runs pause.g or filament-change.g and then resume.g, which may do anything"]
+src = "GCodes/GCodes2.cpp:1239, GCodes/GCodes2.cpp:1252"
 
 [[row]]
 commands = ["M125"]
@@ -1170,11 +1274,12 @@ what = "Babystep: the head moves, the coordinates stay"
 klipper = "unknown"
 [row.marlin]
 do = []
-may = ["ox oy oz: a build with BABYSTEPPING moves the head"]
+may = ["ox oy oz hz: a build with BABYSTEPPING moves the head, and may keep it for the next homing"]
 src = "src/gcode/gcode.cpp:772, src/gcode/motion/M290.cpp:70"
 [row.rrf]
-do = ["when X: forget ox: a babystep", "when Y: forget oy: a babystep", "when Z: forget oz: a babystep", "when S: forget oz: a babystep"]
-src = "GCodes/GCodes2.cpp:2742"
+do = ["when X: forget ox hx: a babystep", "when Y: forget oy hy: a babystep", "when Z: forget oz hz: a babystep", "when S: forget oz hz: a babystep"]
+src = "GCodes/GCodes2.cpp:2742, GCodes/GCodes.cpp:4550"
+note = "Homing keeps it."
 
 [[row]]
 commands = ["M420"]
@@ -1222,7 +1327,6 @@ M75 = { what = "Card, files and print timer", klipper = "unknown", marlin = "src
 M76 = { what = "Card, files and print timer", klipper = "unknown", marlin = "src/gcode/gcode.cpp:569", rrf = "unknown" }
 M77 = { what = "Card, files and print timer", klipper = "unknown", marlin = "src/gcode/gcode.cpp:570", rrf = "unknown" }
 M78 = { what = "Card, files and print timer", klipper = "unknown", marlin = "src/gcode/gcode.cpp:573", rrf = "unknown" }
-M42 = { what = "Output pins, power supply, servos", klipper = "unknown", marlin = "src/gcode/gcode.cpp:553", rrf = "GCodes/GCodes2.cpp:1521" }
 M80 = { what = "Output pins, power supply, servos", klipper = "unknown", marlin = "src/gcode/gcode.cpp:666", rrf = "GCodes/GCodes2.cpp:1533" }
 M280 = { what = "Output pins, power supply, servos", klipper = "unknown", marlin = "src/gcode/gcode.cpp:762", rrf = "GCodes/GCodes2.cpp:2716" }
 SET_PIN = { what = "Output pins, power supply, servos", klipper = "extras/output_pin.py:253", marlin = "unknown", rrf = "unknown" }
@@ -1313,12 +1417,14 @@ M593 = { what = "Pressure advance and input shaping", klipper = "unknown", marli
 M900 = { what = "Pressure advance and input shaping", klipper = "unknown", marlin = "src/gcode/gcode.cpp:990", rrf = "unknown" }
 SET_PRESSURE_ADVANCE = { what = "Pressure advance and input shaping", klipper = "kinematics/extruder.py:98", marlin = "unknown", rrf = "unknown" }
 SET_INPUT_SHAPER = { what = "Pressure advance and input shaping", klipper = "extras/input_shaper.py:200", marlin = "unknown", rrf = "unknown" }
-M404 = { what = "Filament sensors", klipper = "unknown", marlin = "src/gcode/gcode.cpp:857", rrf = "GCodes/GCodes2.cpp:3079" }
-M405 = { what = "Filament sensors", klipper = "extras/hall_filament_width_sensor.py:245", marlin = "src/gcode/gcode.cpp:858", rrf = "unknown" }
-M406 = { what = "Filament sensors", klipper = "extras/hall_filament_width_sensor.py:269", marlin = "src/gcode/gcode.cpp:859", rrf = "unknown" }
-M407 = { what = "Filament sensors", klipper = "extras/hall_filament_width_sensor.py:213", marlin = "src/gcode/gcode.cpp:860", rrf = "GCodes/GCodes2.cpp:3087" }
+M407 = { what = "Filament sensors", klipper = "unknown", marlin = "src/gcode/gcode.cpp:860", rrf = "GCodes/GCodes2.cpp:3087" }
 M412 = { what = "Filament sensors", klipper = "unknown", marlin = "src/gcode/gcode.cpp:864", rrf = "unknown" }
 M591 = { what = "Filament sensors", klipper = "unknown", marlin = "unknown", rrf = "GCodes/GCodes2.cpp:4040" }
+QUERY_FILAMENT_WIDTH = { what = "Filament sensors", klipper = "extras/hall_filament_width_sensor.py:213", marlin = "unknown", rrf = "unknown" }
+QUERY_RAW_FILAMENT_WIDTH = { what = "Filament sensors", klipper = "extras/hall_filament_width_sensor.py:90", marlin = "unknown", rrf = "unknown" }
+RESET_FILAMENT_WIDTH_SENSOR = { what = "Filament sensors", klipper = "extras/hall_filament_width_sensor.py:81", marlin = "unknown", rrf = "unknown" }
+ENABLE_FILAMENT_WIDTH_LOG = { what = "Filament sensors", klipper = "extras/hall_filament_width_sensor.py:93", marlin = "unknown", rrf = "unknown" }
+DISABLE_FILAMENT_WIDTH_LOG = { what = "Filament sensors", klipper = "extras/hall_filament_width_sensor.py:96", marlin = "unknown", rrf = "unknown" }
 SET_FILAMENT_SENSOR = { what = "Filament sensors", klipper = "extras/filament_switch_sensor.py:105", marlin = "unknown", rrf = "unknown" }
 M413 = { what = "Power loss, stored settings, variables, language", klipper = "unknown", marlin = "src/gcode/gcode.cpp:1077", rrf = "unknown" }
 M414 = { what = "Power loss, stored settings, variables, language", klipper = "unknown", marlin = "src/gcode/gcode.cpp:868", rrf = "unknown" }
@@ -1341,27 +1447,30 @@ M603 = { what = "Endstops, motion mode, filament change settings, pause flag", k
 CLEAR_PAUSE = { what = "Endstops, motion mode, filament change settings, pause flag", klipper = "extras/pause_resume.py:89", marlin = "unknown", rrf = "unknown" }
 
 # ---------------------------------------------------------------------------------------------------------------
-# Commands left out, by reason. For the interpreter they are unknown commands: what a printer may have done is unknown,
-# also where the firmware knows the command.
+# Commands left out, by reason. `row` says which row holds for them: `left out` where one of the firmwares has the command,
+# so that what it did is unknown. Without `row` they are unknown commands, or macros if they have a name.
 # ---------------------------------------------------------------------------------------------------------------
 
 [[left_out]]
 why = "CNC, laser and other machines: spindle, coolant, vacuum, probing a workpiece, circles around a point"
+row = "left out"
 commands = [
-  "G5", "G6", "G9", "G23", "G31", "G33", "G35", "G38", "G42", "G61", "G64", "G68", "G69", "G76", "G161",
-  "G162", "G130", "G425", "M3", "M4", "M5", "M7", "M8", "M9", "M10", "M11", "M12", "M126", "M127", "M128",
-  "M129", "M360", "M361", "M362", "M363", "M364", "M450", "M451", "M452", "M453", "M571", "M585", "M594",
-  "M672", "M673", "M674", "M675", "M951",
+  "G5", "G6", "G23", "G31", "G33", "G35", "G38", "G42", "G61", "G64", "G68", "G69", "G76", "G130", "G161",
+  "G162", "G425", "M3", "M4", "M5", "M7", "M8", "M9", "M10", "M11", "M12", "M126", "M127", "M128", "M129",
+  "M360", "M361", "M362", "M363", "M364", "M450", "M451", "M452", "M453", "M571", "M585", "M594", "M672",
+  "M673", "M674", "M675", "M951",
 ]
 
 [[left_out]]
 why = "Cleaning, parking and test patterns of the firmware, which move the head in their own way"
+row = "left out"
 commands = [
   "G12", "G26", "G27", "G28.14", "M48", "M401", "M402",
 ]
 
 [[left_out]]
 why = "Mixing, tool offsets, two carriages and defining tools: multi-extruder offsets are not covered"
+row = "left out"
 commands = [
   "M163", "M164", "M165", "M166", "M217", "M218", "M563", "M567", "M605", "SET_DUAL_CARRIAGE",
   "SAVE_DUAL_CARRIAGE_STATE", "RESTORE_DUAL_CARRIAGE_STATE", "SYNC_EXTRUDER_MOTION", "SET_STEPPER_CARRIAGES",
@@ -1370,14 +1479,16 @@ commands = [
 
 [[left_out]]
 why = "Scale, geometry and calibration of the machine: they change what a mm is, and belong to its configuration"
+row = "left out"
 commands = [
   "M92", "M202", "M303", "M306", "M374", "M375", "M376", "M421", "M422", "M423", "M425", "M428", "M430",
   "M556", "M559", "M560", "M561", "M579", "M665", "M666", "M667", "M669", "M670", "M671", "M851", "M852",
-  "M871", "SET_EXTRUDER_ROTATION_DISTANCE", "SET_E_ROTATION_DISTANCE",
+  "M871", "SET_EXTRUDER_ROTATION_DISTANCE",
 ]
 
 [[left_out]]
 why = "Starts, stops or skips the program or a part of it"
+row = "left out"
 commands = [
   "M23", "M24", "M26", "M28", "M29", "M30", "M32", "M33", "M34", "M36", "M37", "M38", "M39", "M81", "M99",
   "M111", "M209", "M410", "M505", "M524", "M540", "M577", "M581", "M582", "M808", "M876", "M928", "M997",
@@ -1387,6 +1498,7 @@ commands = [
 
 [[left_out]]
 why = "Drives a motor past the coordinates, or changes the commands that follow"
+row = "left out"
 commands = [
   "FORCE_MOVE", "STEPPER_BUZZ", "TUNING_TOWER",
 ]
@@ -1413,44 +1525,46 @@ commands = [
   "BOX_PRINT_START", "BUFFER_MONITORING", "CANCEL_POWEROFF", "CHANGE_FILAMENT", "CLEAN_N",
   "CLEAN_NOZZLE_POSITION", "CLEAR_FLUSH", "CLEAR_OOZE", "CUT_FILAMENT", "DEFECT_DETECTION_DETECT",
   "DEFECT_DETECTION_DETECT_BED", "DEFECT_DETECTION_START", "DETECT_BED_PLATE", "DISABLE_ALL_SENSOR",
-  "DISABLE_BOX_HEATER", "DRAW_LINE_ONLY", "DSLR_SNAPSHOT", "ENABLE_ALL_SENSOR", "END_PRINT", "EXHAUSTFAN_OFF",
-  "EXHAUSTFAN_ON", "EXTRUSION_AND_FLUSH", "FILAMENT_CHANGE", "FINELY_CLEAN_NOZZLE_STAGE_1",
-  "FINELY_CLEAN_NOZZLE_STAGE_2", "IDEX_COPY", "IDEX_MIRROR", "INIT_SYNC_BUFFER_STATE", "INTRO_LINE", "LOG_Z",
-  "MAX_FAN", "MMU_END", "MMU_START_CHECK", "MMU_START_LOAD_INITIAL_TOOL", "MMU_START_SETUP",
-  "MOVE_TO_DISCARD_FILAMENT_POSITION", "MOVE_TO_TRASH", "MOVE_TO_XY_IDLE_POSITION_EXTRUDER", "MOVE_Z",
-  "NOZZLE_WIPE", "POWER_OFF", "PRINT_END", "PRINT_START", "PRINT_START_LHS", "ROUGHLY_CLEAN_NOZZLE",
-  "ROUGHLY_CLEAN_NOZZLE_WITH_DISCARD", "RSCS_OFF", "SAVE_LAST_FILE", "SET_PRINT_AUTO_BED_LEVELING",
-  "SET_PRINT_MAIN_STATUS", "SET_PRINT_SUB_STATUS", "SET_TIME_LAPSE_CAMERA", "SM_PRINT_AUTO_FEED",
-  "SM_PRINT_CHECK_SWITCH_EXTRUDER", "SM_PRINT_EXTRUDER_PREHEAT", "SM_PRINT_FLOW_CALIBRATE",
-  "SPEED_TOOLCHANGE", "START_GCODE", "START_PRIME_LINES", "START_PRINT", "START_PRINT_COOL_PURGE",
-  "START_PRINT_FINAL_HEAT", "START_PRINT_PREPARE", "START_PRINT_SECONDARY", "START_PURGE_WIPE",
-  "TIMELAPSE_RENDER", "TIMELAPSE_START", "TIMELAPSE_STOP", "TIMELAPSE_TAKE_FRAME", "TOOL_CHANGE_END",
-  "TOOL_CHANGE_START", "UNLOAD_FILAMENT", "UNLOAD_T",
+  "DISABLE_BOX_HEATER", "DRAW_LINE_ONLY", "DSLR_SNAPSHOT", "ENABLE_ALL_SENSOR", "END_PRINT",
+  "EXHAUSTFAN_OFF", "EXHAUSTFAN_ON", "EXTRUSION_AND_FLUSH", "FILAMENT_CHANGE",
+  "FINELY_CLEAN_NOZZLE_STAGE_1", "FINELY_CLEAN_NOZZLE_STAGE_2", "IDEX_COPY", "IDEX_MIRROR",
+  "INIT_SYNC_BUFFER_STATE", "INTRO_LINE", "LOG_Z", "MAX_FAN", "MMU_END", "MMU_START_CHECK",
+  "MMU_START_LOAD_INITIAL_TOOL", "MMU_START_SETUP", "MOVE_TO_DISCARD_FILAMENT_POSITION", "MOVE_TO_TRASH",
+  "MOVE_TO_XY_IDLE_POSITION_EXTRUDER", "MOVE_Z", "NOZZLE_WIPE", "PG28", "POWER_OFF", "PRINT_END",
+  "PRINT_START", "PRINT_START_LHS", "ROUGHLY_CLEAN_NOZZLE", "ROUGHLY_CLEAN_NOZZLE_WITH_DISCARD", "RSCS_OFF",
+  "SAVE_LAST_FILE", "SET_PRINT_AUTO_BED_LEVELING", "SET_PRINT_MAIN_STATUS", "SET_PRINT_SUB_STATUS",
+  "SET_TIME_LAPSE_CAMERA", "SM_PRINT_AUTO_FEED", "SM_PRINT_CHECK_SWITCH_EXTRUDER",
+  "SM_PRINT_EXTRUDER_PREHEAT", "SM_PRINT_FLOW_CALIBRATE", "SPEED_TOOLCHANGE", "START_GCODE",
+  "START_PRIME_LINES", "START_PRINT", "START_PRINT_COOL_PURGE", "START_PRINT_FINAL_HEAT",
+  "START_PRINT_PREPARE", "START_PRINT_SECONDARY", "START_PURGE_WIPE", "SYNC", "TIMELAPSE_RENDER",
+  "TIMELAPSE_START", "TIMELAPSE_STOP", "TIMELAPSE_TAKE_FRAME", "TOOL_CHANGE_END", "TOOL_CHANGE_START",
+  "UNLOAD_FILAMENT", "UNLOAD_T", "_AFTER_LAYER_CHANGE", "_BEFORE_LAYER_CHANGE", "_MMU_UPDATE_HEIGHT",
+  "_ON_LAYER_CHANGE", "_QUAD_GANTRY_LEVEL", "_SP_PRINT_END", "_SP_PRINT_START", "_SP_SET_PURGE",
 ]
 
 [[left_out]]
 why = "Klipper: calibration, measuring and service, done by hand and not by a file"
+row = "left out"
 commands = [
-  "ABORT", "ACCELEROMETER_DEBUG_READ", "ACCELEROMETER_DEBUG_WRITE", "ACCELEROMETER_MEASURE",
-  "ACCELEROMETER_QUERY", "ACCEPT", "ADJUSTED", "ANGLE_CALIBRATE", "ANGLE_CHIP_CALIBRATE", "ANGLE_DEBUG_READ",
-  "ANGLE_DEBUG_WRITE", "AXIS_TWIST_COMPENSATION_CALIBRATE", "BED_MESH_MAP", "BED_MESH_OUTPUT",
-  "BED_TILT_CALIBRATE", "BLTOUCH_DEBUG", "BLTOUCH_STORE", "CALC_MEASURED_SKEW", "CALIBRATE", "DELTA_ANALYZE",
-  "DISABLE_FILAMENT_WIDTH_LOG", "DISABLE_FILAMENT_WIDTH_SENSOR", "EDDY_CALIBRATE",
-  "ENABLE_FILAMENT_WIDTH_LOG", "ENABLE_FILAMENT_WIDTH_SENSOR", "ENDSTOP_PHASE_CALIBRATE", "GET_CURRENT_SKEW",
-  "LDC_CALIBRATE", "LDC_CALIBRATE_DRIVE_CURRENT", "LOAD_CELL_CALIBRATE", "LOAD_CELL_DIAGNOSTIC",
-  "LOAD_CELL_READ", "LOAD_CELL_TARE", "LOAD_CELL_TEST_TAP", "MANUAL_PROBE", "MEASURE_AXES_NOISE", "NEXT",
-  "O1", "O21", "O22", "O23", "O24", "O25", "O26", "O27", "O28", "O29", "O30", "O31", "O32", "O9",
-  "PALETTE_CLEAR", "PALETTE_CONNECT", "PALETTE_CUT", "PALETTE_DISCONNECT", "PALETTE_SMART_LOAD",
-  "PID_CALIBRATE", "PROBE_EDDY_CURRENT_CALIBRATE", "PROBE_EDDY_CURRENT_TAP_CALIBRATE", "QUERY_FILAMENT_WIDTH",
-  "QUERY_RAW_FILAMENT_WIDTH", "RESET_FILAMENT_WIDTH_SENSOR", "RESET_SMART_EFFECTOR", "SAVE_CONFIG",
-  "SET_DIGIPOT", "SET_SMART_EFFECTOR", "SHAPER_CALIBRATE", "TAP_CALIBRATE", "TARE", "TEMPERATURE_PROBE_ABORT",
-  "TEMPERATURE_PROBE_CALIBRATE", "TEMPERATURE_PROBE_COMPLETE", "TEMPERATURE_PROBE_ENABLE",
-  "TEMPERATURE_PROBE_NEXT", "TESTZ", "TEST_RESONANCES", "Z_ENDSTOP_CALIBRATE",
-  "Z_OFFSET_APPLY_DELTA_ENDSTOPS", "Z_OFFSET_APPLY_ENDSTOP", "Z_OFFSET_APPLY_PROBE",
+  "O0", "O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8", "O9", "O10", "O11", "O12", "O13", "O14", "O15",
+  "O16", "O17", "O18", "O19", "O20", "O21", "O22", "O23", "O24", "O25", "O26", "O27", "O28", "O29", "O30",
+  "O31", "O32", "ABORT", "ACCELEROMETER_DEBUG_READ", "ACCELEROMETER_DEBUG_WRITE", "ACCELEROMETER_MEASURE",
+  "ACCELEROMETER_QUERY", "ACCEPT", "ADJUSTED", "ANGLE_CALIBRATE", "ANGLE_CHIP_CALIBRATE",
+  "ANGLE_DEBUG_READ", "ANGLE_DEBUG_WRITE", "AXIS_TWIST_COMPENSATION_CALIBRATE", "BED_MESH_MAP",
+  "BED_MESH_OUTPUT", "BED_TILT_CALIBRATE", "BLTOUCH_DEBUG", "BLTOUCH_STORE", "CALC_MEASURED_SKEW",
+  "CALIBRATE", "DELTA_ANALYZE", "ENDSTOP_PHASE_CALIBRATE", "GET_CURRENT_SKEW",
+  "LDC_CALIBRATE_DRIVE_CURRENT", "LOAD_CELL_CALIBRATE", "LOAD_CELL_DIAGNOSTIC", "LOAD_CELL_READ",
+  "LOAD_CELL_TARE", "LOAD_CELL_TEST_TAP", "MANUAL_PROBE", "MEASURE_AXES_NOISE", "NEXT", "PALETTE_CLEAR",
+  "PALETTE_CONNECT", "PALETTE_CUT", "PALETTE_DISCONNECT", "PALETTE_SMART_LOAD", "PID_CALIBRATE",
+  "PROBE_EDDY_CURRENT_CALIBRATE", "PROBE_EDDY_CURRENT_TAP_CALIBRATE", "RESET_SMART_EFFECTOR", "SAVE_CONFIG",
+  "SET_DIGIPOT", "SET_SMART_EFFECTOR", "SHAPER_CALIBRATE", "TARE", "TEMPERATURE_PROBE_CALIBRATE",
+  "TEMPERATURE_PROBE_COMPLETE", "TEMPERATURE_PROBE_ENABLE", "TEMPERATURE_PROBE_NEXT", "TESTZ",
+  "TEST_RESONANCES", "Z_ENDSTOP_CALIBRATE", "Z_OFFSET_APPLY_ENDSTOP", "Z_OFFSET_APPLY_PROBE",
 ]
 
 [[left_out]]
 why = "Set-up, network and service of the printer, done by hand and not by a file"
+row = "left out"
 commands = [
   "G800", "M16", "M43", "M100", "M149", "M192", "M193", "M260", "M261", "M281", "M282", "M291", "M292",
   "M351", "M380", "M381", "M403", "M470", "M471", "M472", "M510", "M511", "M512", "M550", "M551", "M552",
@@ -1465,3 +1579,7 @@ commands = [
 [[left_out]]
 why = "Numbers that Marlin uses inside itself and Bambu Lab for commands of its own"
 commands = ["M1002", "M1004"]
+
+[[left_out]]
+why = "No commands but the word M of a Bambu Lab command, as in M1006 A0 L100 M40. A firmware that runs every command of a line takes it for one"
+commands = ["M40", "M50", "M90"]
