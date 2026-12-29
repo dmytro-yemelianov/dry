@@ -95,6 +95,12 @@ class Interpreter(unittest.TestCase):
         self.assertEqual([lines[1].moves[0].feedrate, lines[5].moves[0].feedrate], [600, 600])
         self.assertFalse(known(lines[3].moves[0].feedrate))
 
+    def test_no_command_but_g93_makes_the_feedrate_a_time(self):
+        # The second line of each may also end the print, or not.
+        for firmware, lines in {"klipper": "M9999 / G2 X9 I2", "marlin": "M862.3 / M675", "rrf": "while x /   G2 X9 R{r}"}.items():
+            move, = end(f"{lines} / G21 / G90 / M220 S100 / G1 X5 F1200", firmware, bare=False).moves
+            self.assertEqual(move.feedrate, 1200, firmware)
+
     def test_a_move_to_a_place_that_nobody_knows(self):
         for line in ("G1 X5 R1", "G53 G1 X5", "G1 X5 H2"):
             printed = run(f"G1 X1 Y2 E1\nG92 X3\n{line}\nG1 X7", "rrf", bare=True)

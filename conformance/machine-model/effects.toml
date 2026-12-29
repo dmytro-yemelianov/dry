@@ -16,9 +16,8 @@ rrf = { name = "RepRapFirmware 3.5.4, FFF mode, standalone", root = "src/" }
 position = ["x", "y", "z", "ox", "oy", "oz"]
 modes = ["units", "distance", "e_mode", "plane"]
 heaters = ["nozzle", "bed"]
-everything = ["x", "y", "z", "ox", "oy", "oz", "hx", "hy", "hz", "units", "distance", "e_mode", "e", "feedrate", "f_mode", "plane", "nozzle", "bed", "fan", "flow", "speed", "tool", "retracted"]
-# What a command under [[left_out]] can change: all but f_mode, which only G93, G94 and M121 change.
-left_out = ["x", "y", "z", "ox", "oy", "oz", "hx", "hy", "hz", "units", "distance", "e_mode", "e", "feedrate", "plane", "nozzle", "bed", "fan", "flow", "speed", "tool", "retracted"]
+# All but f_mode: only G93, G94 and M121 of RepRapFirmware change it.
+everything = ["x", "y", "z", "ox", "oy", "oz", "hx", "hy", "hz", "units", "distance", "e_mode", "e", "feedrate", "plane", "nozzle", "bed", "fan", "flow", "speed", "tool", "retracted"]
 # What a macro of Klipper can change: everything but the units, because G20 is an error (extras/gcode_move.py:163).
 macro_klipper = ["x", "y", "z", "ox", "oy", "oz", "hx", "hy", "hz", "distance", "e_mode", "e", "feedrate", "plane", "nozzle", "bed", "fan", "flow", "speed", "tool", "retracted"]
 # What a macro file of RepRapFirmware can change. It runs on its own copy of units, modes, plane and feedrate
@@ -451,7 +450,7 @@ src = "extras/gcode_macro.py:171"
 do = ["forget everything: what a command does that is left out"]
 src = "src/gcode/gcode.cpp:1101"
 [row.rrf]
-do = ["forget left_out: what a command does that is left out"]
+do = ["forget everything: what a command does that is left out"]
 src = "GCodes/GCodes2.cpp:4345, GCodes/GCodes6.cpp:695, GCodes/GCodes6.cpp:794"
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -826,7 +825,7 @@ do = []
 src = "src/gcode/gcode.cpp:685, src/gcode/gcode.cpp:686"
 note = "Endstops on and off."
 [row.rrf]
-do = ["when NAME = M121: forget modes feedrate f_mode: the values that were saved are not modelled"]
+do = ["when NAME = M121: forget modes feedrate: the values that were saved are not modelled", "when NAME = M121 and f_mode = time: forget f_mode: M121 brings back that of M120"]
 src = "GCodes/GCodes2.cpp:2199, GCodes/GCodeMachineState.cpp:59"
 
 [[row]]

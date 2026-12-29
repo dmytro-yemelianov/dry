@@ -170,8 +170,8 @@ def errors(table, commands, corpus, unread=()):
         yield from (f"group {group}: no such field: {f}" for f in members if f not in fields)
     for field, values in VALUES.items():  # `f_mode = speed` would take the value of the field `speed`
         yield from (f"a value of {field} is also a field: {value}" for value in sorted(values & {*fields}))
-    if set(table["groups"]["everything"]) != set(fields):
-        yield "group everything does not have every field"
+    if set(table["groups"]["everything"]) != set(fields) - {"f_mode"}:
+        yield "group everything does not have every field but f_mode"
     stated = {f["state"] for f in table["field"]} | set(re.findall(r"ST-\d\d", " ".join(r["what"] for r in table["rule"])))
     yield from (f"{s} of docs/system.md is in no field and no rule" for s in sorted(STATES - stated))
     yield from (f"no such state: {s}" for s in sorted(stated - STATES))

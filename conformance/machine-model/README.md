@@ -111,6 +111,7 @@ met and not met.
   drops a cold extrusion by default, and Klipper ends the print; here it is pushed.
 - Bed levelling, skew, babystepping, workplaces, the path of an arc between its ends, cancelled objects.
 - Words of neutral commands that end the print on Klipper, as in `G4 P`; `nan` and `inf`; temperatures in other units (`M149`).
+- `G93` in force when `M120` keeps the state and `G94` before `M121`, and `G93` inside a `while`: the model goes on with a rate.
 - An arc with `R` that no circle fits. Fractions where a firmware reads a whole number, but for the number of a tool.
 - CRC checksums and line numbers sent by a host, lines above 255 characters on RepRapFirmware, negative values of `M106` on
   Marlin.

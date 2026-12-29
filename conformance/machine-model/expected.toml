@@ -43,8 +43,7 @@ job = "x y z distance e_mode feedrate nozzle bed fan tool"
 
 [groups]
 place = "x y z ox oy oz"
-all = "x y z ox oy oz hx hy hz units distance e_mode e feedrate f_mode plane nozzle bed fan flow speed tool retracted"
-all_but_f_mode = "x y z ox oy oz hx hy hz units distance e_mode e feedrate plane nozzle bed fan flow speed tool retracted"
+all = "x y z ox oy oz hx hy hz units distance e_mode e feedrate plane nozzle bed fan flow speed tool retracted"  # but f_mode, which only G93, G94 and M121 of RepRapFirmware change
 klipper_macro = "x y z ox oy oz hx hy hz distance e_mode e feedrate plane nozzle bed fan flow speed tool retracted"
 rrf_file = "x y z ox oy oz hx hy hz e nozzle bed fan flow speed tool retracted"
 
@@ -54,7 +53,7 @@ rrf_file = "x y z ox oy oz hx hy hz e nozzle bed fan flow speed tool retracted"
 "G29.2 S0" = { marlin = "x y z", rrf = "| rrf_file" }
 "START_PRINT BED=60 HOTEND=210" = { klipper = "| klipper_macro", marlin = "", rrf = "" }
 "MY_MACRO" = { klipper = "| klipper_macro", marlin = "", rrf = "" }
-"M675 X R2 F100" = { klipper = "klipper_macro", marlin = "all", rrf = "all_but_f_mode" }
+"M675 X R2 F100" = { klipper = "klipper_macro", marlin = "all", rrf = "all" }
 "if true" = { marlin = "", rrf = "" }
 "abort" = { marlin = "", rrf = "stop" }
 "while true" = { marlin = "", rrf = "all" }
@@ -164,7 +163,13 @@ rrf_file = "x y z ox oy oz hx hy hz e nozzle bed fan flow speed tool retracted"
 "G93" = { marlin = "| all", rrf = "f_mode=time" }
 "G93 / G94" = { marlin = "| all", rrf = "" }
 "M120" = { marlin = "", rrf = "" }
-"M121" = { marlin = "", rrf = "units distance e_mode plane feedrate f_mode" }
+"M121" = { marlin = "", rrf = "units distance e_mode plane feedrate" }
+"G93 / M121" = { rrf = "units distance e_mode plane feedrate f_mode" }
+"G93 / M120" = { rrf = "f_mode=time" }
+"M120 / M121 / G21 / G90 / G1 X5 F1200 / G1 X6" = { rrf = "e_mode plane units=1 distance=absolute feedrate=1200 x=6" }
+# Marlin reads M862 (gcode.cpp:1043), a command of position encoders that is left out.
+"M862.3 / G21 / G90 / M220 S100 / G1 X5 F1200" = { marlin = "all units=1 distance=absolute e_mode=absolute speed=1 x=5 feedrate=1200" }
+"M572 / G21 / G90 / M220 S100 / G1 X5 F1200" = { marlin = "units=1 distance=absolute e_mode=absolute speed=1 x=5 feedrate=1200 | all units=1 distance=absolute e_mode=absolute speed=1 x=5 feedrate=1200" }
 "M501" = { marlin = "place hx hy hz flow", rrf = "rrf_file" }
 
 # Factors

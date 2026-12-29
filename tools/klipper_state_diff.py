@@ -48,7 +48,7 @@ KNOWN = {
     "bare": dict.fromkeys(("y", "z", "ox", "oy", "oz", "hx", "hy", "hz", "units", "distance", "e_mode", "e", "feedrate", "f_mode",
                            "plane", "bed", "fan", "flow", "speed", "tool", "nozzle 0", "nozzle 1"), 98) | {"x": 97, "retracted": 97},
     "normal": {"x": 29, "y": 29, "z": 29, "ox": 51, "oy": 51, "oz": 51, "hx": 51, "hy": 51, "hz": 51, "units": 97, "distance": 49,
-               "e_mode": 40, "e": 51, "feedrate": 67, "f_mode": 69, "plane": 51, "bed": 5, "fan": 8, "flow": 51, "speed": 51,
+               "e_mode": 40, "e": 51, "feedrate": 67, "f_mode": 98, "plane": 51, "bed": 5, "fan": 8, "flow": 51, "speed": 51,
                "tool": 51, "retracted": 51, "nozzle 0": 6, "nozzle 1": 1},
 }
 MACRO = "macro: "
