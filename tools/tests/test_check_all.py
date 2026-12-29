@@ -137,12 +137,12 @@ class Run(unittest.TestCase):
         return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
                                "-C", str(self.repo), *args], capture_output=True, text=True, check=True).stdout.strip()
 
-    def check(self, core, docs=()):
+    def check(self, core, docs=(), argv=()):
         jobs = {job: [{"name": n, "cmd": c, "dir": ".", "env": {}} for n, c in steps] for job, steps in (("core", core), ("docs", docs))}
         check_all.plan = lambda workflow: (jobs, [("lean", "needs Lean")])
         text = io.StringIO()
         with redirect_stdout(text), redirect_stderr(text):
-            code = check_all.main([])
+            code = check_all.main(list(argv))
         return code, text.getvalue()
 
     def stamp(self):
@@ -186,6 +186,31 @@ class Run(unittest.TestCase):
             self.assertIn("another run", text)
             self.assertNotIn("core: a", text)
         self.assertEqual(self.check([("a", "true")])[0], 0)
+
+    def test_a_run_of_some_jobs_writes_no_stamp(self):
+        code, text = self.check([("a", "true")], [("b", "true")], argv=("--job", "core"))
+        self.assertEqual(code, 0, text)
+        self.assertFalse(self.stamp())
+
+    def test_no_stamp_for_a_tree_that_was_dirty_at_the_start_only(self):
+        (self.repo / "new").write_text("x")
+        code, text = self.check([("a", "rm new")])
+        self.assertEqual(code, 0, text)
+        self.assertFalse(self.stamp())
+
+    def test_the_lock_excludes_also_a_run_that_only_shares_it(self):
+        with open(self.repo / ".git/dry-check.lock", "a") as held:
+            check_all.fcntl.flock(held, check_all.fcntl.LOCK_SH)
+            self.assertEqual(self.check([("a", "true")])[0], 2)
+
+    def test_the_lock_is_one_a_worktree(self):
+        tree = self.repo.parent / "tree"
+        self.git("worktree", "add", "-q", "-b", "other", str(tree))
+        with open(self.repo / ".git/dry-check.lock", "a") as held:
+            check_all.fcntl.flock(held, check_all.fcntl.LOCK_EX)
+            check_all.ROOT = tree
+            code, text = self.check([("a", "true")])
+            self.assertEqual(code, 0, text)
 
     def test_no_stamp_when_head_or_files_change(self):
         git = "git -c user.name=t -c user.email=t@t -c commit.gpgsign=false -c core.hooksPath=/dev/null"

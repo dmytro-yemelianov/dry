@@ -13,8 +13,9 @@ steps of a job run in CI's order and stop at a failure unless CI continues there
 CI's; Node and Python are the local ones. Pinned tools that CI installs with `cargo install` or `pip`
 go to a private folder, never to ~/.cargo or the system.
 
-A full run in which every step passed on a clean tree writes the stamp
-<git common dir>/dry-checked/<commit>. tools/hooks/pre-push asks for it. What only CI can run (Lean,
+A full run in which every step passed writes the stamp
+<git common dir>/dry-checked/<commit>, if the tree was clean at the start and at the end and HEAD did not move.
+A file changed and put back during the run is not seen. tools/hooks/pre-push asks for it. What only CI can run (Lean,
 the LinuxCNC and KRL interpreters) is listed at the end and is not covered by the stamp.
 
 Needs ruby (its standard YAML reader; tools/check_dependabot_policy.rb needs it too), cargo and node.

@@ -30,18 +30,21 @@ BUILD_OUTPUT = {"target", "node_modules", "dist", "dist-ci", "dist-gallery", "bu
 BUILD_PATHS = {"sdk/ts/wasm", "docs/site/book", "docs/site/.public-docs"}
 PASSED = ("SUCCESS", "SKIPPED", "NEUTRAL")
 CHECKS = "card-checks.jsonl"   # in the git directory of a worktree: one line a run of `check`
-# What gh says when it did not get an answer. Anything else it says is an answer, and is not asked again.
-NETWORK = re.compile(r"error connecting to|dial tcp|connection (refused|reset|timed out)|no such host|i/o timeout|"
-                     r"TLS handshake timeout|network is unreachable|no route to host|\bEOF\b|Client\.Timeout|"
-                     r"context deadline exceeded|HTTP 50[0234]\b")
+# A definite answer of GitHub. Every other failure of gh may pass, so `wait` asks again until its time is up.
+DEFINITE = re.compile(r"HTTP 4\d\d|Could not resolve to a|no pull requests found|gh auth login|not logged in")
+GH_TIMEOUT, GH_LAST = 60, 5   # seconds for one gh call; what the last call of `wait` still gets
 
 
 class Refused(Exception):
     pass
 
 
-def out(*cmd, cwd=ROOT):
-    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+def out(*cmd, cwd=ROOT, timeout=None):
+    try:
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
+                           timeout=timeout or (GH_TIMEOUT if cmd[0] == "gh" else None))
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(f"{' '.join(cmd[:4])}: no answer in {e.timeout:.0f} s")
     if r.returncode:
         raise RuntimeError(f"{' '.join(cmd[:4])}: {(r.stderr or r.stdout).strip()}")
     return r.stdout.rstrip("\n")
@@ -55,19 +58,18 @@ def may_start(cards, issue):
         if not ready:
             return "no card without an issue is on the board" if not rows else \
                 f"the card without an issue is '{rows[0]['state']}' on the board, not next"
-        if len(ready) > 1:
-            return f"{len(ready)} rows without an issue are next"
-        busy = [c for c in cards if c["state"] in ("next", "running") and c["issue"] is not None]
-        return f"#{busy[0]['issue']} is {busy[0]['state']}; one card at a time" if busy else None
-    row = next((c for c in cards if c["issue"] == issue), None)
-    if row is None:
-        return f"#{issue} is not on the board"
-    if row["state"] not in ("next", "running"):
-        return f"#{issue} is '{row['state']}' on the board, not next or running"
-    other = [c["issue"] for c in cards if c["state"] == "running" and c["issue"] != issue]
-    if not other:
-        return None
-    return f"{f'#{other[0]}' if other[0] else 'a card without an issue'} is running; one card at a time"
+        row = ready[0]
+    else:
+        row = next((c for c in cards if c["issue"] == issue), None)
+        if row is None:
+            return f"#{issue} is not on the board"
+        if row["state"] not in ("next", "running"):
+            return f"#{issue} is '{row['state']}' on the board, not next or running"
+    for c in cards:
+        if c is not row and c["state"] in ("next", "running"):
+            name = f"#{c['issue']}" if c["issue"] else "a card without an issue"
+            return f"{name} is {c['state']}; one card at a time"
+    return None
 
 
 def body_problems(body):
@@ -122,9 +124,9 @@ def may_merge(pr, accepted, recorded):
     return why
 
 
-def pull_request(n):
+def pull_request(n, timeout=None):
     return json.loads(out("gh", "pr", "view", str(n), "--json",
-                          "state,headRefOid,headRefName,baseRefName,mergeStateStatus,statusCheckRollup,body"))
+                          "state,headRefOid,headRefName,baseRefName,mergeStateStatus,statusCheckRollup,body", timeout=timeout))
 
 
 def start(a):
@@ -141,6 +143,8 @@ def start(a):
     branch = f"card/{a.slug}" if a.issue is None else f"card/{a.issue}-{a.slug}"
     if out("git", "branch", "--list", branch):
         raise Refused(f"branch {branch} exists")
+    if out("git", "ls-remote", "origin", f"refs/heads/{branch}"):
+        raise Refused(f"branch {branch} exists on origin")
     out("git", "worktree", "add", "-q", "-b", branch, str(tree), "origin/main")
     print(tree)
 
@@ -167,8 +171,13 @@ def check(_):
         else:
             result = "passed" if any(x.startswith("check_all: stamp written") for x in lines) else "no-stamp"
         first = next((re.sub(r"^FAIL\s+(\d+s\s+)?", "", x) for x in lines if x.startswith("FAIL")), None)
-        with open(gitdir / CHECKS, "a", encoding="utf-8") as f:
-            f.write(json.dumps(line | {"seconds": int(time.monotonic() - clock), "result": result, "first_failed": first}) + "\n")
+        with open(gitdir / CHECKS, "a+b") as f:
+            if f.seek(0, os.SEEK_END):
+                f.seek(-1, os.SEEK_END)
+                if f.read(1) != b"\n":   # a half-written line stays alone
+                    f.write(b"\n")
+            line |= {"seconds": int(time.monotonic() - clock), "result": result, "first_failed": first}
+            f.write(json.dumps(line).encode() + b"\n")
         os.replace(part, log)
     print("\n".join([x for x in lines if x.startswith("FAIL")] + lines[-2:] + [f"log: {log}"]))
     return code
@@ -196,19 +205,20 @@ def wait(a):
     end = time.monotonic() + a.minutes * 60
     while True:
         try:
-            pr = pull_request(a.pr)
-        except RuntimeError as e:
-            if not NETWORK.search(str(e)):
+            pr = pull_request(a.pr, timeout=min(GH_TIMEOUT, max(GH_LAST, end - time.monotonic())))
+        except (RuntimeError, ValueError) as e:
+            if DEFINITE.search(str(e)):
                 raise
             if time.monotonic() > end:
                 raise RuntimeError(f"#{a.pr}: GitHub could not be reached in {a.minutes} min: {e}")
-            time.sleep(20)
+            time.sleep(max(1, min(20, end - time.monotonic())))
             continue
         if cannot_pass(pr):
             raise Refused(f"#{a.pr}: {cannot_pass(pr)}")
         state, names = check_state(pr["statusCheckRollup"])
         if state == "passed":
-            print(f"#{a.pr}: every check passed")
+            blocked = ", but GitHub still blocks the merge (BLOCKED)" if pr["mergeStateStatus"] == "BLOCKED" else ""
+            print(f"#{a.pr}: every check passed{blocked}")
             return 0
         if state == "failed" or time.monotonic() > end:
             raise Refused(f"#{a.pr} checks {state}: {', '.join(names) or 'none started'}")
@@ -231,8 +241,16 @@ def full_checks(branch):
     log = git_dir(tree) / CHECKS if tree and Path(tree).is_dir() else None
     if not log or not log.is_file():
         return None
-    runs = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
-    runs = [r["result"] for r in runs if r["branch"] == branch and r["result"] != "error"]
+    runs = []
+    for n, text in enumerate(log.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        try:
+            run = json.loads(text)
+            mine, result = run["branch"] == branch, run["result"]
+        except (ValueError, KeyError, TypeError):   # half written: whose it was is not known, so it is counted
+            print(f"card: {log} line {n} cannot be read; counted as a run without a pass", file=sys.stderr)
+            mine, result = True, "unreadable"
+        if mine and result != "error":
+            runs.append(result)
     return f"Full-checks: {len(runs)}, {runs.count('passed')} passed"
 
 
@@ -272,6 +290,30 @@ def merge(a):
     clean_up(pr)
 
 
+def env_files(tree, ignored):
+    """The `.env` files inside ignored folders, which `git status` names only as a whole."""
+    found = []
+    for folder in (p for p in ignored if p.endswith("/")):
+        for at, folders, files in os.walk(Path(tree) / folder):
+            found += [str((Path(at) / n).relative_to(tree)) for n in folders + files
+                      if (n == ".env" or n.startswith(".env.")) and not n.endswith((".example", ".sample", ".template"))]
+    return sorted(found)
+
+
+def hidden_edits(tree):
+    """Edited files that `git status` does not show: marked skip-worktree or assume-unchanged."""
+    found = []
+    for entry in out("git", "ls-files", "-v", "-s", "-z", cwd=tree).split("\0"):
+        if not entry:
+            continue
+        info, path = entry.split("\t", 1)
+        tag, mode, sha, _ = info.split()
+        if (tag == "S" or tag.islower()) and os.path.lexists(Path(tree) / path):
+            if not mode.startswith("100") or out("git", "hash-object", "--", path, cwd=tree) != sha:
+                found.append(path)
+    return found
+
+
 def clean_up(pr):
     """Remove the card's worktree and branch, unless something in them exists nowhere else."""
     main = Path(out("git", "rev-parse", "--path-format=absolute", "--git-common-dir")).parent
@@ -282,7 +324,8 @@ def clean_up(pr):
         print(f"kept {tree}: it is the main checkout or has other commits")
         return
     status = out("git", "status", "--porcelain", "-z", "--ignored", "--untracked-files=normal", cwd=tree).split("\0")
-    left = [s[3:] for s in status if s and not s.startswith("!!")] + to_keep([s[3:] for s in status if s.startswith("!!")])
+    ignored = [s[3:] for s in status if s.startswith("!!")]
+    left = [s[3:] for s in status if s and not s.startswith("!!")] + to_keep(ignored) + env_files(tree, ignored) + hidden_edits(tree)
     if left:
         print(f"kept {tree}: it holds {', '.join(left[:5])}")
         return

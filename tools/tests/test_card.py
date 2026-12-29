@@ -3,8 +3,10 @@
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -37,10 +39,16 @@ class Start(unittest.TestCase):
         for board, why in ((self.BOARD, "no card without an issue"),
                            (self.BOARD[1:] + [row | {"state": "waits"}], "'waits'"),
                            (self.BOARD[1:] + [row | {"state": "frozen"}], "'frozen'"),
-                           (self.BOARD[1:] + [row, row], "2 rows"),
+                           (self.BOARD[1:] + [row, dict(row)], "without an issue is next"),
+                           (self.BOARD[1:] + [row, row | {"state": "running"}], "without an issue is running"),
                            (self.BOARD + [row], "#1 is next"),
                            (self.BOARD[1:] + [row, {"issue": 5, "state": "running"}], "#5 is running")):
             self.assertIn(why, card.may_start(board, None) or "", board)
+
+    def test_not_beside_another_card_that_is_next(self):
+        for other in ({"issue": None, "state": "next"}, {"issue": 7, "state": "next"}, {"issue": None, "state": "running"}):
+            self.assertIn("one card at a time", card.may_start(self.BOARD + [other], 1) or "", other)
+        self.assertIsNone(card.may_start([{"issue": 1, "state": "running"}], 1))
 
     def test_not_beside_a_running_card(self):
         self.assertIn("#5 is running", card.may_start(self.BOARD + [{"issue": 5, "state": "running"}], 1))
@@ -87,15 +95,37 @@ class Merge(unittest.TestCase):
             self.assertIn(why, found[0])
 
 
-class Network(unittest.TestCase):
-    def test_only_a_network_error_is_one(self):
-        for text in ("error connecting to api.github.com", 'Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: no such host',
-                     "read: connection reset by peer", "net/http: TLS handshake timeout", "HTTP 502: Bad Gateway (https://api.github.com/graphql)",
-                     'Post "https://api.github.com/graphql": EOF', "dial tcp 140.82.121.6:443: i/o timeout"):
-            self.assertTrue(card.NETWORK.search(text), text)
-        for text in ("HTTP 401: Bad credentials", "GraphQL: Could not resolve to a PullRequest with the number of 5.",
-                     "To get started with GitHub CLI, please run:  gh auth login", "HTTP 403: API rate limit exceeded", "no pull requests found"):
-            self.assertFalse(card.NETWORK.search(text), text)
+class Answers(unittest.TestCase):
+    def test_only_a_definite_answer_of_github_is_one(self):
+        for text in ("gh pr view 5: HTTP 401: Bad credentials", "HTTP 403: API rate limit exceeded", "HTTP 404: Not Found",
+                     "GraphQL: Could not resolve to a PullRequest with the number of 5. (repository.pullRequest)",
+                     'no pull requests found for branch "x"', "To get started with GitHub CLI, please run:  gh auth login",
+                     "You are not logged into any GitHub hosts."):
+            self.assertTrue(card.DEFINITE.search(text), text)
+        for text in ("read tcp 10.0.0.1:5->1.2.3.4:443: read: operation timed out", "http2: client connection lost",
+                     "error connecting to api.github.com", "HTTP 502: Bad Gateway", "gh pr view 404: no answer in 60 s", "something new"):
+            self.assertFalse(card.DEFINITE.search(text), text)
+
+    def test_a_gh_that_hangs_is_given_up(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "gh").write_text("#!/bin/sh\nexec sleep 30\n")
+            (Path(tmp) / "gh").chmod(0o755)
+            saved = os.environ["PATH"], card.GH_TIMEOUT, card.GH_LAST
+            os.environ["PATH"], card.GH_TIMEOUT, card.GH_LAST = f"{tmp}:{saved[0]}", 1, 0.2
+            try:
+                for timeout, most in ((None, 5), (0.2, 0.9)):   # a gh call has a limit of its own, a caller may give less
+                    start = time.monotonic()
+                    with self.assertRaisesRegex(RuntimeError, "no answer"):
+                        card.out("gh", "pr", "view", "5", cwd=tmp, timeout=timeout)
+                    self.assertLess(time.monotonic() - start, most)
+                text = io.StringIO()
+                card.GH_TIMEOUT, start = 30, time.monotonic()
+                with redirect_stderr(text):
+                    self.assertEqual(card.main(["wait", "5", "--minutes", "0"]), 2)   # the time limit of wait holds
+                self.assertLess(time.monotonic() - start, 5)
+                self.assertIn("could not be reached", text.getvalue())
+            finally:
+                os.environ["PATH"], card.GH_TIMEOUT, card.GH_LAST = saved
 
 
 class Description(unittest.TestCase):
@@ -132,7 +162,7 @@ class Commands(unittest.TestCase):
 
         self.fail = {}   # gh subcommand -> the errors its next calls raise
 
-        def out(*cmd, cwd=None):
+        def out(*cmd, cwd=None, timeout=None):
             if cmd[0] != "gh":
                 return real_out(*cmd, cwd=cwd or card.ROOT)
             self.calls.append(cmd)
@@ -173,6 +203,71 @@ class Commands(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertEqual(self.git("branch", "--show-current", cwd=self.repo.parent / "repo-wt-new-card"), "card/new-card")
 
+    def test_start_refuses_a_branch_that_is_on_origin(self):
+        self.git("push", "-q", "origin", "HEAD:refs/heads/card/1-gone", "HEAD:refs/heads/x/card/1-y")
+        code, text = self.run_card("start", "1", "gone")
+        self.assertEqual(code, 1, text)
+        self.assertIn("on origin", text)
+        self.assertEqual(self.run_card("start", "1", "y")[0], 0)
+
+    def test_wait_says_when_github_still_blocks_the_merge(self):
+        self.pr = pr(mergeStateStatus="BLOCKED")
+        code, text = self.run_card("wait", "5")
+        self.assertEqual(code, 0)
+        self.assertIn("still blocks the merge", text)
+        self.pr = pr()
+        self.assertNotIn("blocks", self.run_card("wait", "5")[1])
+
+    def test_a_line_that_cannot_be_read_counts_as_a_run_without_a_pass(self):
+        tree = self.started()
+        log = Path(self.git("rev-parse", "--path-format=absolute", "--git-dir", cwd=tree)) / "card-checks.jsonl"
+        good = json.dumps({"branch": "card/1-x", "result": "passed"})
+        log.write_text(f'{good}\n{{"commit": "ab')
+        (tree / "tools").mkdir()
+        (tree / "tools/check_all.py").write_text("print('check_all: stamp written for abc')")
+        card.ROOT = tree
+        self.run_card("check")   # its line must not run into the half one
+        (tree / "tools/check_all.py").unlink(); (tree / "tools").rmdir()
+        with open(log, "ab") as f:
+            f.write(b'"text"\n{}\n{"x": "\xff')
+        card.ROOT = self.repo
+        code, text = self.merge()
+        self.assertEqual(code, 0, text)
+        self.assertIn("Full-checks: 6, 2 passed", next(c for c in self.calls if c[2] == "edit")[-1])
+        for n in (2, 4, 5, 6):
+            self.assertIn(f"line {n} cannot be read", text)
+
+    def test_what_git_status_does_not_show_is_kept_too(self):
+        def hidden(tree, flag, name):
+            self.git("update-index", flag, name, cwd=tree)
+            (tree / name).write_text("mine")
+
+        def env(tree, name):
+            (tree / name).parent.mkdir(parents=True)
+            (tree / name).write_text("mine")
+
+        for name, make in ((".gitignore", lambda t: hidden(t, "--skip-worktree", ".gitignore")),
+                           ("new", lambda t: hidden(t, "--assume-unchanged", "new")),
+                           ("target/.env", lambda t: env(t, "target/.env")),
+                           ("target/a/.env.local", lambda t: env(t, "target/a/.env.local"))):
+            with self.subTest(name):
+                self.setUp()
+                tree = self.started()
+                make(tree)
+                code, text = self.merge()
+                self.assertEqual(code, 0, text)
+                self.assertIn(f"it holds {name}", text)
+                self.assertEqual((tree / name).read_text(), "mine")
+
+    def test_a_flag_without_an_edit_and_an_example_file_keep_nothing(self):
+        tree = self.started()
+        self.git("update-index", "--skip-worktree", "new", cwd=tree)
+        self.git("update-index", "--assume-unchanged", ".gitignore", cwd=tree)
+        (tree / "target").mkdir(); (tree / "target/.env.example").write_text("x")
+        code, text = self.merge()
+        self.assertEqual(code, 0, text)
+        self.assertFalse(tree.exists(), text)
+
     def test_wait_tries_again_after_a_network_error_until_the_time_is_up(self):
         real = card.time.sleep
         self.addCleanup(setattr, card.time, "sleep", real)
@@ -210,7 +305,7 @@ class Commands(unittest.TestCase):
         tree = self.started()
         real = card.out
 
-        def out(*cmd, cwd=None):
+        def out(*cmd, cwd=None, timeout=None):
             got = real(*cmd, cwd=cwd)
             if cmd[1:3] == ("pr", "merge"):
                 raise RuntimeError("error connecting to api.github.com")
@@ -225,7 +320,7 @@ class Commands(unittest.TestCase):
         tree = self.started()
         real, accepted = card.out, self.pr["headRefOid"]
 
-        def out(*cmd, cwd=None):
+        def out(*cmd, cwd=None, timeout=None):
             got = real(*cmd, cwd=cwd)
             if cmd[1:3] == ("pr", "merge"):
                 self.pr["headRefOid"] = HEAD

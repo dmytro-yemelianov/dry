@@ -51,12 +51,13 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
   Each has a test or a reason. In #386 and #402 later rounds found routes nobody had listed.
 - A defect that escapes a second round: stop and report. The next attempt is one rule for all routes.
 - The reviewer gives a reproduction for each finding, and someone else repeats it before the fix; what cannot be
-  reproduced is marked so. The author never accepts their own change.
+  reproduced is marked so, not fixed. The author never accepts their own change.
 
 ## Guards
 
 - `tools/check_all.py` runs the steps of CI and stamps the commit, and a push needs the stamp. Run it once, on the
-  commit the reviewer accepted, and again only if that commit changes. Nobody commits to a tree while it runs.
+  commit the reviewer accepted, the last one, records included, and again only if that commit changes. Nobody
+  commits to a tree while it runs.
 - A changed or removed test expectation needs a `Test-change: <test>: <reason>` trailer in its own commit.
 - `tools/setup_hooks.sh` makes git enforce both, once per clone.
 

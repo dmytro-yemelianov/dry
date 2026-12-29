@@ -145,6 +145,12 @@ class Figures(unittest.TestCase):
             self.assertEqual(figure(d, name)[0], "not known")
         self.assertIn("| 2 | not known | not known | 0 | not known |", metrics.render(d))
 
+    def test_the_page_says_what_is_counted(self):
+        page = metrics.render(data())
+        for said in ("A gap that becomes a defect counts as found", "found and fixed in one card counts in both",
+                     "runs of `card.py check`, those that stopped at a cheap step"):
+            self.assertIn(said, page)
+
     def test_a_card_row(self):
         self.assertIn("| #10 | #11 | 15 | 2 | 40 min | 25 min | 2 |", metrics.render(data()))
 
@@ -301,6 +307,17 @@ class Changes(unittest.TestCase):
                            ("Full-checks: 0, 0 passed\r\n", {"run": 0, "passed": 0}), ("no line", None),
                            ("Full-checks: 3, 1 passed or so\n", None), ("see Full-checks: 3, 1 passed\n", None)):
             self.assertEqual(metrics.full_checks(body), want, body)
+
+
+class Gh(unittest.TestCase):
+    def test_a_gh_that_hangs_is_given_up(self):
+        def run(cmd, **kw):
+            self.assertEqual(kw["timeout"], metrics.GH_TIMEOUT)
+            raise metrics.subprocess.TimeoutExpired(cmd, kw["timeout"])
+        real, metrics.subprocess.run = metrics.subprocess.run, run
+        self.addCleanup(setattr, metrics.subprocess, "run", real)
+        with self.assertRaisesRegex(RuntimeError, "no answer"):
+            metrics.gh("api", "x")
 
 
 class Problems(unittest.TestCase):

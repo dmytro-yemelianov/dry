@@ -5,6 +5,8 @@ GitHub data as of 2026-12-29T18:20Z.
 
 Found and fixed: `defect` rows a card's merge added to [findings.md](findings.md), or turned to fixed.
 Brought in: the card's `escaped` in `metrics/records.json`, also when a later card found it.
+A gap that becomes a defect counts as found; a defect found and fixed in one card counts in both.
+Full checks: runs of `card.py check`, those that stopped at a cheap step or were stopped included; a run passed if it stamped its commit.
 
 ## Quality
 
