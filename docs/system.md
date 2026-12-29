@@ -76,7 +76,7 @@ Acceleration, jerk and pressure advance (`M204`, `M205`, `M900`) are tracked by 
 Until 2026-12-29 this page had the first four otherwise or not at all; the effects table is right.
 
 - A macro file of RepRapFirmware runs on its own copy of units, modes, plane and feedrate, so it cannot change those of
-  the print. Position, `E`, heaters, fan, factors and tool it can. On Klipper a macro can change all but the units.
+  the print. `config.g` is the exception: its modes, units and feedrate are in force when a job starts. Position, `E`, heaters, fan, factors and tool it can. On Klipper a macro can change all but the units.
 - Homing does not end every offset: Klipper keeps `SET_GCODE_OFFSET` and Marlin `M206`; only that of `G92` goes.
 - A relative `E` does not move the `E` coordinate on RepRapFirmware: `M83`, `G1 X10 E5`, `M82`, `G1 X20 E6` pushes 6 mm in the
   last move there, and 1 mm on Klipper and Marlin (F80).
