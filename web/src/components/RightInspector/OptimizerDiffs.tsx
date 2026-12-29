@@ -32,7 +32,7 @@ export const OptimizerDiffs: React.FC = () => {
     if (!sample) return;
     const ops = sample.generateOps();
     const gcode = compileGcode(ops, RESOLVE_PARAMS);
-    importCustomGcode(gcode.join('\n'), `${sample.id}.gcode`);
+    importCustomGcode(gcode.join('\n'), `${sample.id}.gcode`, true);
   };
 
   return (

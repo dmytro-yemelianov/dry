@@ -167,6 +167,47 @@ test('studio refuses the outputs it knows are wrong (#402)', async ({ page }) =>
   await expect(page.locator('.optimizer-refusal')).toContainText('#402');
 });
 
+test('studio exports every built-in sample and refuses the wrong macros (#402)', async ({ page }) => {
+  await page.goto('/gallery/');
+  await page.waitForFunction(() => (window as typeof window & { __dryReady?: boolean }).__dryReady === true, null, {
+    timeout: 30_000,
+  });
+  const tab = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  const download = page.getByRole('button', { name: 'Download', exact: true });
+  const exportWithMacros = async () => {
+    await tab('Export');
+    await page.locator('#exportFormat').selectOption('gcode-macros');
+    await page.locator('#macro-relativeE').check();
+  };
+
+  for (const sample of ['3D Benchy Hull', 'Voron Calibration Cube', 'TPU High-Sealing Gasket', 'High-Speed Voronoi']) {
+    await tab('Optimizer');
+    await page.locator('.sample-select-btn', { hasText: sample }).click();
+    await exportWithMacros();
+    await expect(page.locator('.export-refusal')).toHaveCount(0);
+    await expect(download).toBeEnabled();
+  }
+
+  await tab('Macros');
+  for (const name of ['Coasting Seam Wipe', 'Laser Tangent Arc Lead-In']) {
+    await page.locator('.sample-select-btn', { hasText: name }).click();
+    await expect(page.locator('.macro-refusal')).toContainText('#402');
+    await expect(page.getByRole('button', { name: /Inject as Start/ })).toBeDisabled();
+    await expect(page.getByRole('button', { name: /Inject as End/ })).toBeDisabled();
+  }
+
+  // The purge line's E values are absolute; the sample's are relative. No export may hold both.
+  await page.locator('.sample-select-btn', { hasText: 'Adaptive Purge Line' }).click();
+  await page.locator('.opt-mode-btn', { hasText: 'marlin' }).click();
+  await page.getByRole('button', { name: /Inject as Start/ }).click();
+  await tab('Export');
+  for (const format of ['gcode', 'gcode-macros']) {
+    await page.locator('#exportFormat').selectOption(format);
+    await expect(page.locator('.export-refusal')).toContainText('purge line');
+    await expect(download).toBeDisabled();
+  }
+});
+
 test('TPMS designs expose the full generator parameter set', async ({ page }) => {
   await page.goto('/gallery/');
   await page.waitForFunction(() => (window as typeof window & { __dryReady?: boolean }).__dryReady === true, null, {

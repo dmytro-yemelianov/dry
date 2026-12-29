@@ -86,7 +86,7 @@ irreversible product decision, never an automatic continuation of the GitHub rel
   against `SHA256SUMS`, extract, and run `./dry --help`.
 - **Python** — download the matching wheel from the release and run `pip install <wheel>`.
 - **TypeScript** — download the npm tarball from the release and run `npm install <tarball>`.
-- **AI MCP Server** — install `@dry/mcp` for Claude Desktop, Cursor, or Goose.
+- **AI MCP Server** — `@dry/mcp` is not published; build it from a checkout ([`sdk/mcp/README.md`](../sdk/mcp/README.md)).
 - **Verification runner image** — pull the multi-arch image
   `ghcr.io/dmytro-yemelianov/dry-verify-runner:latest`. Image publication is not evidence that the
   hosted service is deployed; the public async control plane is `services/cloud`.

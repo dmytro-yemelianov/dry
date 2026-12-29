@@ -222,7 +222,7 @@ enum GenerateCmd {
     /// accepted as STEP (issue #402).
     ///
     /// Analytic plane/cylinder/cone/sphere/torus intersection — no mesh tessellation, so no
-    /// tessellation error. Reachable from every SDK since P7.1; this is its first CLI surface.
+    /// tessellation error.
     Brep {
         /// STEP (`.step` / `.stp`) file to slice.
         #[arg(long)]

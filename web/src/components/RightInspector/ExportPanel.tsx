@@ -32,6 +32,7 @@ export const ExportPanel: React.FC = () => {
   const activeMachine = useStudioStore((state) => state.activeMachine);
   const activeDesignKey = useStudioStore((state) => state.activeDesignKey);
   const activeParams = useStudioStore((state) => state.activeParams);
+  const bodyCompiled = useStudioStore((state) => state.bodyCompiled);
   const [status, setStatus] = React.useState('');
 
   const allDefs: Record<string, DesignDef> = { ...DESIGN_DEFS, ...FULLCONTROL_GALLERY };
@@ -51,7 +52,7 @@ export const ExportPanel: React.FC = () => {
     machine: activeMachine,
     params: RESOLVE_PARAMS,
     designLabel,
-    imported: !def,
+    imported: !bodyCompiled,
   };
   const refusal = exportRefusal(context);
   const text = refusal ? '' : buildExportText(context);

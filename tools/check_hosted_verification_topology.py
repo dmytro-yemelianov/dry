@@ -10,6 +10,7 @@ explicit owner-side launch blocker checked by ``check_pages_exposure.sh``.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 
@@ -85,8 +86,18 @@ def main() -> None:
     ):
         forbid_text(surface, "@drymachina/mcp")
 
-    require("web/api.html", '"@dry/mcp"')
-    require("web/src/components/RightInspector/ApiPortal.tsx", '"@dry/mcp"')
+    require("web/api.html", "sdk/mcp/dist/index.js")
+    require("web/src/components/RightInspector/ApiPortal.tsx", "sdk/mcp/dist/index.js")
+
+    # The @dry/ packages are not published to npm, so no page may offer to fetch one from there.
+    fetch = re.compile(r"""(npx|npm (install|i|add))[^\n]*@dry/|"npx"[^}]*@dry/""")
+    for page in [*ROOT.glob("*.md"), *ROOT.glob("docs/**/*.md"), *ROOT.glob("sdk/*/*.md"), *ROOT.glob("py/*.md"),
+                 *ROOT.glob("web/*.html"), *ROOT.glob("web/src/**/*.tsx")]:
+        parts = page.relative_to(ROOT).parts
+        if "node_modules" in parts or "superpowers" in parts or page.name == "CHANGELOG.md":
+            continue
+        found = fetch.search(page.read_text(encoding="utf-8"))
+        assert not found, f"{page.relative_to(ROOT)} offers an unpublished package: {found.group(0)!r}"
 
     archived = (ROOT / "crates/cloud/src/lib.rs").read_text(encoding="utf-8")
     assert '"/spike/verify"' in archived, "archived Worker spike route is missing"

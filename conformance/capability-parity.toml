@@ -82,7 +82,7 @@ ts = { path = "sdk/ts/src/design.ts", symbol = "cncFrame?: CncFrame", status = "
 id = "brep-slicing"
 title = "STEP B-Rep MULTI-solid assembly + CSG void subtraction (P7.1)"
 core = { path = "crates/core/src/generate/brep.rs", symbol = "pub struct BrepAssembly", status = "reachable" }
-cli = { path = "crates/cli/src/main.rs", symbol = "BrepAssembly", status = "absent", note = "`dry generate brep` slices a SINGLE solid (see brep-single-solid-slicing). Multi-solid assemblies with CSG void subtraction have no CLI surface — they need a way to name several STEP files and their additive/subtractive roles, which no flag set here expresses yet." }
+cli = { path = "crates/cli/src/main.rs", symbol = "BrepAssembly", status = "absent", note = "STEP slicing is disabled (#402). `dry generate brep` names a SINGLE solid (see brep-single-solid-slicing). Multi-solid assemblies with CSG void subtraction have no CLI surface — they need a way to name several STEP files and their additive/subtractive roles, which no flag set here expresses yet." }
 python = { path = "py/src/lib.rs", symbol = "slice_brep_assembly_json", status = "reachable" }
 wasm = { path = "crates/wasm/src/lib.rs", symbol = "slice_brep_assembly_wasm", status = "reachable" }
 ts = { path = "sdk/ts/src/engine.ts", symbol = "export function sliceBrepAssembly", status = "reachable" }

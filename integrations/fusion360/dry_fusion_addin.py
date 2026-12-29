@@ -85,16 +85,9 @@ def slice_step_solid_file(
     feedrate: float = 1800.0,
 ) -> List[Dict[str, Any]]:
     """Disabled: raises `ValueError`, because STEP slicing is wrong (#402)."""
-    if dry is None:
-        return []
-
-    step_content = Path(step_file_path).read_text(encoding="utf-8", errors="ignore")
-    return dry.slice_step_solid(
-        step_content,
-        z_start=z_start,
-        z_end=z_end,
-        layer_height=layer_height,
-        feedrate=feedrate,
+    raise ValueError(
+        "STEP slicing is disabled: part placement is ignored and files that are not STEP are accepted "
+        "(issue #402). Slice the part with a slicer."
     )
 
 

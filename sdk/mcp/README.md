@@ -9,9 +9,11 @@ Model Context Protocol (MCP) server that connects LLM coding assistants (Claude 
 ## 1. Quickstart
 
 ### Installation & Build
+The package is not published. Build it from a checkout of this repository.
+
 ```bash
 cd sdk/mcp
-npm install
+npm ci
 npm run build
 ```
 
@@ -38,7 +40,7 @@ Add to your `claude_desktop_config.json`:
   safe (`null`). It does not read `G91`, `G92`, `G20`, `M83`, unspaced words or arc paths (#402). Use
   `dry review-gcode`.
 - `dry_generate_toolpath`: Generates a vase-like test path. The output is not verified.
-- `dry_generate_macro`: `adaptive_purge_line` only. The others produced no motion and are disabled (#402).
+- `dry_generate_macro`: Disabled. The purge line had wrong E values and the others produced no motion (#402).
 - `dry_generate_pocket`: Disabled, because it cut outside the pocket (#402). Use `dry generate pocket`.
 - `dry_generate_lathe`: CNC lathe facing and OD turning G-code. Not verified.
 

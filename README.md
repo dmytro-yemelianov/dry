@@ -126,7 +126,8 @@ curl -X POST http://localhost:8080/verify \
 ```
 
 ### E. AI Model Context Protocol (MCP) Server (`sdk/mcp/`)
-Connect Claude Desktop, Cursor, or autonomous AI agents directly to Dry. Its safety check never reports a file as
+Build the server first (`cd sdk/mcp && npm ci && npm run build`; the package is not published). Connect Claude
+Desktop, Cursor, or autonomous AI agents to it. Its safety check never reports a file as
 safe and its pocket tool is [disabled](docs/14-known-limitations.md#disabled-outputs):
 ```json
 {

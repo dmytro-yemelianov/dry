@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
+import dry_freecad_cam
 from dry_freecad_cam import convert_dry_ops_to_path_commands, generate_freecad_pocket
 
 
@@ -28,6 +29,18 @@ def test_arcs_are_refused():
     ]
     with pytest.raises(ValueError, match="#402.*dry emit"):
         convert_dry_ops_to_path_commands(ops)
+
+
+@pytest.mark.parametrize("kind", ["spline", "clothoid", "bezier", "polyline"])
+def test_curves_are_refused_rather_than_dropped(kind):
+    with pytest.raises(ValueError, match=f"{kind}.*#402"):
+        convert_dry_ops_to_path_commands([{"op": "move", "x": 1.0}, {"op": kind}])
+
+
+def test_step_slicing_is_refused_without_the_dry_package(monkeypatch):
+    monkeypatch.setattr(dry_freecad_cam, "dry", None)
+    with pytest.raises(ValueError, match="STEP slicing is disabled.*#402"):
+        dry_freecad_cam.slice_freecad_shape_with_dry("ISO-10303-21;")
 
 
 def test_generate_freecad_pocket():

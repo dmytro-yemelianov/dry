@@ -45,9 +45,11 @@ test('the pocket tool is refused', () => {
   assert.match(result.error, /outside the pocket.*#402.*dry generate pocket/);
 });
 
-test('a macro with no body is refused, and the purge line still compiles', () => {
-  for (const macro_name of ['nozzle_prime_blob', 'coasting_seam_wipe', 'chamber_heatsoak']) {
-    assert.match(call('dry_generate_macro', { macro_name }).error, /no motion.*#402/);
+test('every macro is refused, and no refusal recommends the purge line', () => {
+  for (const macro_name of ['adaptive_purge_line', 'nozzle_prime_blob', 'coasting_seam_wipe', 'chamber_heatsoak']) {
+    const { error } = call('dry_generate_macro', { macro_name });
+    assert.match(error, /#402/, macro_name);
+    assert.doesNotMatch(error, /still works/);
   }
-  assert.match(call('dry_generate_macro', { macro_name: 'adaptive_purge_line' }).compiled_macro, /G1 X55/);
+  assert.match(call('dry_generate_macro', { macro_name: 'adaptive_purge_line' }).error, /28\.8 mm/);
 });

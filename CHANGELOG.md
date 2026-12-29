@@ -34,9 +34,12 @@ and in every SDK. Do not run programs that earlier versions made with them (#386
   (#402). The Rust API is unchanged.
 - **Studio:** "Download Optimized G-Code" (it held the original lines), and the "G-code + macros" export when its
   `M82` or `M83` would not match the E values. That includes the default settings on a design: tick "Relative E".
+- **Purge line macro:** refused by `/api/macros` and MCP (it retracted 28.8 mm in absolute mode), and no Studio
+  export holds it next to relative E values. **Studio Macros panel:** the coasting wipe and laser lead-in (#402).
+- **FreeCAD module:** `spline`, `clothoid`, `bezier` and `polyline` ops, which were dropped (#402).
 - **`/api/macros`:** `coasting_seam_wipe`, `chamber_heatsoak`, `timelapse_park_shutter` and `laser_ramp_leadin` answer
   501, and unknown macros 404. They used to report success with only a comment (#402).
-- **MCP server:** `dry_generate_pocket` (cut outside the pocket), the macros with no body, and unknown machine ids.
+- **MCP server:** `dry_generate_pocket` (cut outside the pocket), `dry_generate_macro`, and unknown machine ids.
   `dry_verify_safety` no longer answers `is_machine_safe: true`; it is `false` or `null` (#402).
 - **Fusion 360 post:** helical arcs and arcs outside the XY plane (written without Z). **FreeCAD module:** arc
   conversion (absolute `I`/`J`) (#402).

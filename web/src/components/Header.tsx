@@ -17,6 +17,7 @@ export const Header: React.FC = () => {
   const metrics = useStudioStore((state) => state.metrics);
   const activeDesignKey = useStudioStore((state) => state.activeDesignKey);
   const activeParams = useStudioStore((state) => state.activeParams);
+  const bodyCompiled = useStudioStore((state) => state.bodyCompiled);
 
   // The button follows the format chosen in the Export panel. Emitting G-code regardless would
   // quietly ignore that choice and hand back the wrong file type.
@@ -35,7 +36,7 @@ export const Header: React.FC = () => {
       machine: activeMachine,
       params: RESOLVE_PARAMS,
       designLabel,
-      imported: !def,
+      imported: !bodyCompiled,
     };
     const refusal = exportRefusal(context);
     if (refusal) {

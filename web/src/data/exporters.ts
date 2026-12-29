@@ -201,26 +201,58 @@ export interface ExportContext {
   machine: MachineProfile;
   params: ResolveParams;
   designLabel: string;
-  /** `gcodeLines` are a loaded file, not the compiled design, so their E mode is the file's own. */
+  /** `gcodeLines` come from a loaded file, not from the engine, so their E mode is the file's own. */
   imported: boolean;
 }
 
+/** A line's G-code words in upper case, without comments, line number or checksum. */
+function gcodeWords(line: string): string {
+  return line
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/;.*/, '')
+    .replace(/\*\d+\s*$/, '')
+    .toUpperCase()
+    .replace(/^\s*N\d+/, '')
+    .trim();
+}
+
+/** `'2'` or `'3'` for the M82 or M83 among a line's words. The text of M117 and M118 is not read. */
+function declaredMode(words: string): string | undefined {
+  if (/^M11[78]/.test(words)) return undefined;
+  return [...words.matchAll(/M0*8([23])(?![\d.])/g)].pop()?.[1];
+}
+
+function isExtrudingMove(words: string): boolean {
+  return /^[GXYZEFT][-+.\d]/.test(words) && !/^G92(?!\d)/.test(words) && /(?<![A-Z_])E[-+]?\.?\d/.test(words);
+}
+
+/** First line of the Studio's purge macro, whose E values are absolute (#402). */
+const PURGE_MARKER = '; --- Dry Macro: Adaptive Purge Line';
+
 /**
- * Why this export would pair an M82 or M83 preamble with E values of the other mode, or `null` if it
- * would not (#402). Compiled designs have relative E values and do not say so. An imported file says
- * what it has only if it declares M82 or M83 before its first extruding move.
+ * Why this export would hold E values of one mode under another, or `null` if it would not (#402).
+ * Compiled designs have relative E values and do not say so. A loaded file says what it has only if
+ * it declares M82 or M83 before its first extruding move.
  */
 export function exportRefusal(ctx: ExportContext): string | null {
-  if (ctx.format !== 'gcode-macros') return null;
-  const declared = macroPrefixLines(ctx.macros, ctx.machine, ctx.params, ctx.designLabel)
-    .map((line) => /^M8([23])\b/.exec(line)?.[1])
-    .filter(Boolean)
-    .pop();
+  if (ctx.format !== 'gcode' && ctx.format !== 'gcode-macros') return null;
+  const prefix =
+    ctx.format === 'gcode-macros'
+      ? macroPrefixLines(ctx.macros, ctx.machine, ctx.params, ctx.designLabel)
+      : [];
+  const modeOf = (lines: string[]) => lines.map((l) => declaredMode(gcodeWords(l))).filter(Boolean).pop();
+
+  const purge = ctx.gcodeLines.findIndex((line) => line.startsWith(PURGE_MARKER));
+  if (purge >= 0 && (!ctx.imported || modeOf([...prefix, ...ctx.gcodeLines.slice(0, purge)]) !== '2')) {
+    return 'Export disabled: this program holds the purge line macro, whose E values are absolute, where M82 is not known to be in force (issue #402). Nothing was written. Load the design again without the macro.';
+  }
+
+  const declared = modeOf(prefix);
   if (!declared) return null;
   for (const line of ctx.gcodeLines) {
-    const code = line.replace(/;.*/, '').replace(/^\s*N\d+/i, '').trim();
-    if (/^M0*8[23](?!\d)/i.test(code)) return null;
-    if (/^G0*[0-3](?![\d.]).*E/i.test(code)) {
+    const words = gcodeWords(line);
+    if (declaredMode(words)) return null;
+    if (isExtrudingMove(words)) {
       if (ctx.imported) {
         return 'Export disabled: this G-code declares neither M82 nor M83, so the macros could set the wrong extrusion mode for it (issue #402). Nothing was written. Use the plain "G-code" format.';
       }

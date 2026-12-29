@@ -20,7 +20,9 @@ export const MacroStudio: React.FC = () => {
     currentParamValues[p.id] = getParamVal(p.id, p.defaultValue);
   });
 
-  const generatedGcode = activeMacro.generateGcode(currentParamValues, targetFirmware);
+  const refusal = activeMacro.disabled;
+  const generatedGcode = refusal ? '' : activeMacro.generateGcode(currentParamValues, targetFirmware);
+  const bodyCompiled = useStudioStore((state) => state.bodyCompiled);
 
   const handleInjectMacro = (position: 'start' | 'end') => {
     const injectedLines = generatedGcode.split('\n');
@@ -30,7 +32,7 @@ export const MacroStudio: React.FC = () => {
     } else {
       combined = [...gcodeLines, '', ...injectedLines];
     }
-    importCustomGcode(combined.join('\n'), `injected_${activeMacro.id}.gcode`);
+    importCustomGcode(combined.join('\n'), `injected_${activeMacro.id}.gcode`, bodyCompiled);
   };
 
   return (
@@ -138,12 +140,19 @@ export const MacroStudio: React.FC = () => {
         </pre>
       </div>
 
+      {refusal && (
+        <div className="macro-refusal" style={{ color: 'var(--warning)', fontSize: '11px' }}>
+          {refusal}
+        </div>
+      )}
+
       {/* Injection Actions */}
       <div style={{ display: 'flex', gap: '8px' }}>
         <button
           className="btn-action primary-cta"
           style={{ flex: 1 }}
           onClick={() => handleInjectMacro('start')}
+          disabled={Boolean(refusal)}
         >
           ➕ Inject as Start G-Code
         </button>
@@ -151,6 +160,7 @@ export const MacroStudio: React.FC = () => {
           className="btn-action"
           style={{ flex: 1 }}
           onClick={() => handleInjectMacro('end')}
+          disabled={Boolean(refusal)}
         >
           ➕ Inject as End G-Code
         </button>

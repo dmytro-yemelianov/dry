@@ -31,7 +31,7 @@ interface JsonRpcResponse {
 const MCP_TOOLS = [
   {
     name: 'dry_list_machines',
-    description: 'List all verified physical 3D printer & CNC machine envelopes and their kinematic/thermal safety thresholds.',
+    description: 'List the machine envelopes and limits dry_verify_safety checks against. They are not verified against the machines.',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -66,7 +66,7 @@ const MCP_TOOLS = [
   },
   {
     name: 'dry_generate_macro',
-    description: 'Generate the Adaptive Purge Line macro. The other macro names are disabled (issue #402).',
+    description: 'DISABLED: no macro this tool offered was right (issue #402).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -177,20 +177,15 @@ function handleToolCall(name: string, args: any): any {
       };
     }
 
-    case 'dry_generate_macro': {
-      const macro = args.macro_name;
-      const tgt = args.target_firmware || 'klipper';
-      if (macro === 'adaptive_purge_line') {
-        const gcode = tgt === 'klipper'
-          ? `[gcode_macro ADAPTIVE_PURGE]\ngcode:\n  G90\n  G0 X10 Y10 Z0.28 F6000\n  G1 X55 E15 F1200\n  G1 Y10.6 E16 F1200\n  G1 X20 E28 F1200\n  G1 E-0.8 F2400\n  G0 Z1.0 F3000`
-          : `G90\nG0 X10 Y10 Z0.28 F6000\nG1 X55 E15 F1200\nG1 Y10.6 E16 F1200\nG1 X20 E28 F1200\nG1 E-0.8 F2400\nG0 Z1.0 F3000`;
-        return { macro_name: macro, target: tgt, compiled_macro: gcode };
-      }
+    case 'dry_generate_macro':
       throw new Error(
-        `Macro ${macro} is disabled: it produced no motion, only a comment (issue #402). ` +
-          'Write the macro by hand; adaptive_purge_line still works.',
+        args.macro_name === 'adaptive_purge_line'
+          ? 'The adaptive_purge_line macro is disabled: without a reset between its E values it retracts 28.8 mm ' +
+              'in absolute mode and pushes 16 mm over a 0.6 mm move in relative mode (issue #402). Use the purge ' +
+              'line of your slicer.'
+          : `Macro ${args.macro_name} is disabled: it produced no motion, only a comment (issue #402). ` +
+              'Write the macro by hand.',
       );
-    }
 
     case 'dry_generate_pocket':
       throw new Error(

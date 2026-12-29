@@ -68,10 +68,6 @@ raise `ValueError`, because their output was wrong. So do `slice_step_solid`, `s
 `slice_brep_assembly_csg` (STEP placements were ignored)
 ([details](../docs/14-known-limitations.md#disabled-outputs)).
 
-### 5-Axis Multi-Axis Toolframe Drape
-```python
-```
-
 ---
 
 ## 3. Testing

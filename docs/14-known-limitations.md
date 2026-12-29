@@ -100,13 +100,16 @@ Also off since #402. Each refuses with an error or says what it did not check.
   (`dry_core::BrepSolid`) still has the defect.
 - **Studio:** "Download Optimized G-Code" held the original lines. The "G-code + macros" export refuses to put
   `M82` before relative E values; tick "Relative E". It also refuses a loaded file that declares neither `M82`
-  nor `M83`.
-- **`/api/macros` and the MCP macro tool:** macros that produced only a comment now fail.
+  nor `M83`. No G-code export holds the purge line macro unless a loaded file is in `M82` there. The coasting
+  seam wipe and the laser lead-in of the Macros panel wrote relative moves in absolute mode and are off.
+- **`/api/macros` and the MCP macro tool:** the purge line retracted 28.8 mm in absolute mode or pushed 16 mm
+  over a 0.6 mm move in relative mode; it and the macros that produced only a comment now fail.
 - **MCP server:** `dry_generate_pocket` cut outside the pocket. `dry_verify_safety` reads only part of G-code,
   so it answers `is_machine_safe: false` or `null`, never `true`.
 - **Fusion 360 post:** helical arcs, and arcs outside the XY plane, lost their Z motion. Use Autodesk's
   LinuxCNC post for them.
-- **FreeCAD module:** arcs carried the absolute centre as `I` and `J`. Use `dry emit`.
+- **FreeCAD module:** arcs carried the absolute centre as `I` and `J`, and splines and clothoids were
+  dropped. Use `dry emit`.
 
 ## Rewriting an existing program
 

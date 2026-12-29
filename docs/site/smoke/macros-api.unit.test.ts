@@ -9,13 +9,20 @@ const post = async (body: object) => {
 };
 
 describe('/api/macros does not report success without motion (#402)', () => {
-  it.each(['coasting_seam_wipe', 'chamber_heatsoak', 'timelapse_park_shutter', 'laser_ramp_leadin'])(
+  it.each([
+    'adaptive_purge_line',
+    'coasting_seam_wipe',
+    'chamber_heatsoak',
+    'timelapse_park_shutter',
+    'laser_ramp_leadin',
+  ])(
     'refuses %s',
     async (id) => {
       const { status, body } = await post({ macro_id: id });
       expect(status).toBe(501);
       expect(body.success).toBe(false);
       expect(body.error).toMatch(/#402/);
+      expect(body.error).not.toMatch(/adaptive_purge_line and/);
       expect(body).not.toHaveProperty('compiled_macro');
     },
   );
@@ -26,16 +33,20 @@ describe('/api/macros does not report success without motion (#402)', () => {
     expect(body.success).toBe(false);
   });
 
-  it.each(['adaptive_purge_line', 'nozzle_prime_blob'])('still compiles %s', async (id) => {
-    const { status, body } = await post({ macro_id: id });
+  it('still compiles nozzle_prime_blob', async () => {
+    const { status, body } = await post({ macro_id: 'nozzle_prime_blob' });
     expect(status).toBe(200);
     expect(body.compiled_macro).toMatch(/G1 /);
   });
 
-  it('marks the four as unavailable in the catalog', async () => {
+  it('has no macro to compile when none is named', async () => {
+    expect((await post({})).status).toBe(501);
+  });
+
+  it('marks the five as unavailable in the catalog', async () => {
     const catalog = await (await (onRequestGet as any)({})).json();
     const available = catalog.macros.filter((m: any) => m.available !== false).map((m: any) => m.id);
-    expect(available).toEqual(['adaptive_purge_line', 'nozzle_prime_blob']);
+    expect(available).toEqual(['nozzle_prime_blob']);
     expect(catalog.count).toBe(6);
   });
 });
