@@ -189,10 +189,10 @@ fn what_a_command_with_a_tool_number_does_is_reported_if_import_leaves_it_out() 
         assert_eq!(reported(&source), [(4, name.to_string())], "{command}");
         assert_eq!(import(&source).toolpath.segments[0].flow, None, "{command}");
     }
-    // A line that begins with `T` is a tool change, and the rest is its parameters.
+    // A line that begins with `T` is a tool change. RepRapFirmware heats as well, the others do not.
     let source = "M83\nT0\nM104 S210\nT1 M104 S150\nG1 X1 E1 F600\n";
-    assert_eq!(moves(source), [(Some(1), Some(210.0))]);
-    assert_eq!(reported(source), [(4, "M104".to_string())]);
+    assert_eq!(moves(source), [(Some(1), None)]);
+    assert_eq!(reported(source), [(4, "T1 M104".to_string())]);
 }
 
 /// On a mill `T` selects a tool on any line, before or after the other words.

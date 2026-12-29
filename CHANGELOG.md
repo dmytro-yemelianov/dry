@@ -91,6 +91,17 @@ and in every SDK. Do not run programs that earlier versions made with them (#386
   can no longer be checked because of the rewrite, and names `not-checked` as the reason. It also refuses a slowed span
   below `speed_range` that it used to accept when another move of the span had no feedrate (#411).
 
+- **Import no longer loses a command when a line of a printer file holds several.** After `M104 S200`, both `G90 M104 S20`
+  and `M104 S20 M106 S255` left 200 °C, so cold extrusion passed `--min-temp`, and `G90 T1` lost the tool. RepRapFirmware
+  runs every command of a line, Marlin and Klipper only the first. Where that makes a difference, the line is now
+  reported as `unmodeled-gcode` with the names of all its commands, and a temperature, tool or fan it may have changed
+  counts as not set until the file states it again. This can also fail a file that is hot (`G90 M104 S210`); put each
+  command on its own line. A line that begins with a move is read as that one move with all words of the line, as Marlin
+  and Klipper make it; a line that begins with another command gives every move on it. `upload --print` stops on such a
+  line, as on any warning. Files with one command a line are read as before, and so are CNC programs and all others
+  that a mill may run (#413).
+
+
 ## [0.13.0] - 2026-12-28
 
 This release changes what several commands output. Earlier versions could turn imported cuts into rapids

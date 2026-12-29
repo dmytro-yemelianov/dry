@@ -446,6 +446,14 @@ fn cnc_evidence(lines: &[ParsedGcodeLine]) -> Option<(usize, String)> {
 /// `M83`, `M104` and `M109` are other things on a Haas (a tool clamp, an air jet, a probe arm, operator
 /// input), so in a program that starts a spindle only `E` counts.
 fn printer_evidence(lines: &[ParsedGcodeLine]) -> bool {
+    uses_an_extruder_or_heater(lines, |_| true)
+}
+
+/// The same, where only the `E` of lines for which `counts` holds is an extruder's.
+fn uses_an_extruder_or_heater(
+    lines: &[ParsedGcodeLine],
+    counts: fn(&ParsedGcodeLine) -> bool,
+) -> bool {
     let mut threading = false;
     let extrudes = lines.iter().any(|line| {
         for word in line.words.iter().filter(|word| word.letter == 'G') {
@@ -457,7 +465,7 @@ fn printer_evidence(lines: &[ParsedGcodeLine]) -> bool {
                 _ => {}
             }
         }
-        !threading && word(line, 'E').is_some()
+        !threading && word(line, 'E').is_some() && counts(line)
     });
     let spindle = lines
         .iter()
@@ -474,9 +482,23 @@ const PRINTER_M_CODES: [i32; 6] = [820, 830, 1040, 1090, 1400, 1900];
 pub(super) struct SourceContext {
     cnc: Option<(usize, String)>,
     prints: bool,
+    a_printers: bool,
     flow: ControlFlow,
     states: Vec<SourceState>,
     lines: Vec<LineTraits>,
+}
+
+/// Which running values every firmware agrees on after a line with several commands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Agreed {
+    pub units: bool,
+    pub distance: bool,
+    pub extrusion: bool,
+    pub motion: bool,
+    pub pos: bool,
+    pub e: bool,
+    pub feed: bool,
+    pub flow: bool,
 }
 
 /// What a line that is not plain motion may change.
@@ -546,7 +568,7 @@ fn owns_its_parameters(line: &ParsedGcodeLine) -> bool {
 }
 
 /// The parser kept the command and gave up on the rest of the line.
-fn is_degraded(line: &ParsedGcodeLine) -> bool {
+pub(super) fn is_degraded(line: &ParsedGcodeLine) -> bool {
     let code = line.raw.split([';', '*']).next().unwrap_or("");
     code.chars().filter(char::is_ascii_alphabetic).count() > line.words.len()
 }
@@ -720,8 +742,11 @@ fn beside_tool_change(line: &ParsedGcodeLine) -> Option<super::GcodeWord> {
 impl SourceContext {
     pub(super) fn new(modes: GcodeModalState, lines: &[ParsedGcodeLine]) -> Self {
         let flow = ControlFlow::scan(lines);
+        let cnc = cnc_evidence(lines);
+        let extrudes = |line: &ParsedGcodeLine| matches!(line.record, GcodeRecord::Motion(_));
         SourceContext {
-            cnc: cnc_evidence(lines),
+            a_printers: cnc.is_none() && uses_an_extruder_or_heater(lines, extrudes),
+            cnc,
             prints: printer_evidence(lines),
             flow,
             states: vec![SourceState {
@@ -750,19 +775,42 @@ impl SourceContext {
     /// Whether `line` is an arc that the importer's in-plane, incremental-centre geometry would misread.
     /// Call before [`SourceContext::push`].
     pub(super) fn is_foreign_arc(&self, line: &ParsedGcodeLine) -> bool {
+        self.is_foreign_arc_of(line, line)
+    }
+
+    /// The same for `command`, one of several on `line`.
+    pub(super) fn is_foreign_arc_of(
+        &self,
+        command: &ParsedGcodeLine,
+        line: &ParsedGcodeLine,
+    ) -> bool {
         let mut assumed = self.states[self.states.len() - 1].assumed;
         assumed.apply(line, self.flow.comments);
-        matches!(&line.record, GcodeRecord::Motion(motion) if is_arc(motion.mode))
+        matches!(&command.record, GcodeRecord::Motion(motion) if is_arc(motion.mode))
             && !(assumed.plane && assumed.centres)
     }
 
-    /// Record one line, with the importer's running values after it.
+    /// The modes in force after the lines recorded so far.
+    pub(super) fn modes(&self) -> GcodeModalState {
+        self.states[self.states.len() - 1].modes
+    }
+
+    /// Whether the program is a printer's beyond doubt, so that several commands on a line are a question. A
+    /// mill obeys them all, and its programs may have an `E` too (`G187 P2 E0.025` on a Haas), so here only
+    /// the `E` of a move speaks for a printer.
+    pub(super) fn is_a_printers(&self) -> bool {
+        self.a_printers
+    }
+
+    /// Record one line, with the importer's running values after it. `agreed` is given for a line with
+    /// several commands.
     pub(super) fn push(
         &mut self,
         line: &ParsedGcodeLine,
         e: f64,
         feedrate: Option<f64>,
         flow: f64,
+        agreed: Option<Agreed>,
     ) {
         let mut before = self.states[self.states.len() - 1];
         let target = self.flow.is_target(line);
@@ -888,6 +936,22 @@ impl SourceContext {
             known = Known::NOTHING;
             traits.moves = true;
             traits.resets_feed = true;
+        }
+        if let Some(agreed) = agreed {
+            // Such a line can take knowledge away, but adds none: Marlin does not run the `G91` of
+            // `M104 S200 G91`, and a second such line changes nothing about that. It cannot jump either, so
+            // in a program that does, every command runs.
+            let stated = |mode: bool| mode || self.flow.jumps;
+            assumed.units &= agreed.units && stated(before.assumed.units);
+            assumed.distance &= agreed.distance && stated(before.assumed.distance);
+            assumed.extrusion &= agreed.extrusion && stated(before.assumed.extrusion);
+            assumed.motion &= agreed.motion && stated(before.assumed.motion);
+            known.pos = known.pos.map(|known| known && agreed.pos);
+            known.e &= agreed.e;
+            known.feed &= agreed.feed && before.known.feed;
+            known.flow &= agreed.flow && before.known.flow;
+            traits.moves |= !agreed.pos;
+            traits.resets_feed |= !agreed.feed;
         }
         // Wherever control goes, bare axis words there continue the motion command.
         traits.continues_motion |= transfers_control(line);
