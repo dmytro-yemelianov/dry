@@ -32,6 +32,11 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
   CNC lines such as `M6 T1`. Beside another command, as in `M5 T1`, the selection is now reported, and beside
   one that has its own `T` on printers (such as `G12`, `G29`, `G31`, `G34`, `M21`, `M24`) it no longer
   selects (#385).
+- **`verify --monotonic-z` now checks a spline along its whole curve.** It compared only the two ends, so a
+  spline that dipped and came back passed. A spline can also dip between points that never go down, for
+  example from Z 0.2 through 0.2 to 0.4, so a design that passed before can now fail. A fall of 0.000001 mm or
+  less inside a spline is taken for rounding and passes; because output is rounded, it can still appear as one
+  0.000001 mm step in the G-code. The start and end of every move are compared exactly, as before (#384).
 
 ## [0.13.0] - 2026-12-28
 

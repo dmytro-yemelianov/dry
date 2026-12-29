@@ -143,7 +143,16 @@ hash_mode = "file"
 #      and a path (known or not) without a feedrate. The `max-flow` predicate itself is unchanged.
 # Neither is tolerance-bearing: both are exact comparisons (`volume > 0`, `length > 0`) and a presence
 # test on the endpoints. No epsilon, constant or boundary `operation` text moved.
-sha256 = "a082ab215be765e3983886102d759d5cdf01bff60c0ea9cd70d44ba24ffeca67"
+#
+# Re-pinned 2026-12-29 for #384. **This does change rule behaviour**: `monotonic-z` also follows a spline
+# between its ends, by solving for the at most two turning points of each cubic span.
+# The new part **is tolerance-bearing**. A fall inside a spline, at a control point or a turning point,
+# counts only above CONTINUITY_TOLERANCE_MM, measured from the highest Z so far in the move. It is absolute
+# and not hybrid: the constant is reused for its meaning, the smallest step the emitter can write. This
+# use has no boundary entry of its own yet (docs/findings.md, F36). The start and end of every move,
+# splines included, are still compared exactly. No existing predicate, constant or boundary `operation`
+# text changed.
+sha256 = "ad68a49973484cc1fb9539aab5d751c0d0388110d487eb2d9c8f8f7c75dae07c"
 
 [[source]]
 # The collision rule lives in its own file and is not wired into `Report`; pinning it keeps its
