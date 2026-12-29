@@ -139,6 +139,34 @@ test('studio gallery restores the export, generator and layout controls', async 
   expect(await page.locator('.panel-resizer').count()).toBe(2);
 });
 
+test('studio refuses the outputs it knows are wrong (#402)', async ({ page }) => {
+  await page.goto('/gallery/');
+  await page.waitForFunction(() => (window as typeof window & { __dryReady?: boolean }).__dryReady === true, null, {
+    timeout: 30_000,
+  });
+  const download = page.getByRole('button', { name: 'Download', exact: true });
+
+  // The design's E values are relative, so the default M82 preamble is refused until Relative E.
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.locator('#exportFormat').selectOption('gcode-macros');
+  await expect(page.locator('.export-refusal')).toContainText('#402');
+  await expect(download).toBeDisabled();
+  const alert = page.waitForEvent('dialog').then(async (dialog) => {
+    await dialog.dismiss();
+    return dialog.message();
+  });
+  await page.getByRole('button', { name: 'Export G-Code' }).click();
+  expect(await alert).toContain('#402');
+  await page.locator('#macro-relativeE').check();
+  await expect(page.locator('.export-preview')).toContainText('M83 ; relative extrusion');
+  await expect(download).toBeEnabled();
+
+  // "Optimized" G-code was the original lines under another header.
+  await page.getByRole('button', { name: 'Optimizer', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Download Optimized/ })).toBeDisabled();
+  await expect(page.locator('.optimizer-refusal')).toContainText('#402');
+});
+
 test('TPMS designs expose the full generator parameter set', async ({ page }) => {
   await page.goto('/gallery/');
   await page.waitForFunction(() => (window as typeof window & { __dryReady?: boolean }).__dryReady === true, null, {

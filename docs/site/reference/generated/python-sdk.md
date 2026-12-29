@@ -42,7 +42,7 @@ Generated from `py/python/dry/__init__.py` using Python AST extraction.
 | `PocketOptions` | type alias | [Module API](/reference/generated/python-sdk/module) |  | `Mapping[str, Any]` |
 | `drape_ops` | function | [Module API](/reference/generated/python-sdk/module) |  | Generate 5-axis conformal mesh draping L1 ops over a 3D triangle mesh. |
 | `parse_obj_mesh` | function | [Module API](/reference/generated/python-sdk/module) |  | Parse Wavefront OBJ format string into a serialized TriangleMesh dict. |
-| `slice_step_solid` | function | [Module API](/reference/generated/python-sdk/module) |  | Slice an ISO 10303-21 STEP CAD solid directly into L1 ops with analytical surface normals. |
+| `slice_step_solid` | function | [Module API](/reference/generated/python-sdk/module) |  | Disabled: raises `ValueError`, because STEP placements are ignored and other files accepted (#402). |
 | `lathe_facing_ops` | function | [Module API](/reference/generated/python-sdk/module) |  | Disabled: raises `ValueError`, because every cut came out as a G0 rapid (#386). |
 | `lathe_turning_ops` | function | [Module API](/reference/generated/python-sdk/module) |  | Disabled: raises `ValueError`, because every cut came out as a G0 rapid (#386). |
 | `check_tool_holder_collision` | function | [Module API](/reference/generated/python-sdk/module) |  | Check toolpath for tool holder collisions against stock volume bounds. |

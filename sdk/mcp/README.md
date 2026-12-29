@@ -2,7 +2,7 @@
 
 [![License: BUSL-1.1](https://img.shields.io/badge/License-BUSL--1.1-blue.svg)](../../LICENSE)
 
-Model Context Protocol (MCP) server that connects LLM coding assistants (Claude Desktop, Cursor, Goose, Copilot) directly to DryMachina's deterministic CAM compiler and verification engine.
+Model Context Protocol (MCP) server that connects LLM coding assistants (Claude Desktop, Cursor, Goose, Copilot) to a few DryMachina helpers. The server does not run the Dry engine.
 
 ---
 
@@ -33,11 +33,14 @@ Add to your `claude_desktop_config.json`:
 
 ## 2. Available MCP Tools
 
-- `dry_simulate`: Simulates cycle time, material deposition, and kinematic motion metrics.
-- `dry_verify_gcode`: Checks raw G-code against safety contracts (bounds, speed, collisions).
-- `dry_generate_tpms`: Generates TPMS cellular infill lattices (Gyroid, Schwarz P/D).
-- `dry_generate_pocket`: Generates high-speed CNC pocket milling toolpaths with helical ramps.
-- `dry_generate_lathe`: Generates 2-axis CNC lathe facing and OD turning toolpaths.
+- `dry_list_machines`: Lists the machine envelopes the check knows.
+- `dry_verify_safety`: A partial check. It can reject a file (`is_machine_safe: false`), but never reports one as
+  safe (`null`). It does not read `G91`, `G92`, `G20`, `M83`, unspaced words or arc paths (#402). Use
+  `dry review-gcode`.
+- `dry_generate_toolpath`: Generates a vase-like test path. The output is not verified.
+- `dry_generate_macro`: `adaptive_purge_line` only. The others produced no motion and are disabled (#402).
+- `dry_generate_pocket`: Disabled, because it cut outside the pocket (#402). Use `dry generate pocket`.
+- `dry_generate_lathe`: CNC lathe facing and OD turning G-code. Not verified.
 
 ---
 

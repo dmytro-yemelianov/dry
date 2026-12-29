@@ -201,9 +201,39 @@ export interface ExportContext {
   machine: MachineProfile;
   params: ResolveParams;
   designLabel: string;
+  /** `gcodeLines` are a loaded file, not the compiled design, so their E mode is the file's own. */
+  imported: boolean;
+}
+
+/**
+ * Why this export would pair an M82 or M83 preamble with E values of the other mode, or `null` if it
+ * would not (#402). Compiled designs have relative E values and do not say so. An imported file says
+ * what it has only if it declares M82 or M83 before its first extruding move.
+ */
+export function exportRefusal(ctx: ExportContext): string | null {
+  if (ctx.format !== 'gcode-macros') return null;
+  const declared = macroPrefixLines(ctx.macros, ctx.machine, ctx.params, ctx.designLabel)
+    .map((line) => /^M8([23])\b/.exec(line)?.[1])
+    .filter(Boolean)
+    .pop();
+  if (!declared) return null;
+  for (const line of ctx.gcodeLines) {
+    const code = line.replace(/;.*/, '').replace(/^\s*N\d+/i, '').trim();
+    if (/^M0*8[23](?!\d)/i.test(code)) return null;
+    if (/^G0*[0-3](?![\d.]).*E/i.test(code)) {
+      if (ctx.imported) {
+        return 'Export disabled: this G-code declares neither M82 nor M83, so the macros could set the wrong extrusion mode for it (issue #402). Nothing was written. Use the plain "G-code" format.';
+      }
+      if (declared === '3') return null;
+      return 'Export disabled: the start macros would declare absolute extrusion (M82) before E values that are relative (issue #402). Nothing was written. Tick "Relative E" in the Export panel.';
+    }
+  }
+  return null;
 }
 
 export function buildExportText(ctx: ExportContext): string {
+  const refusal = exportRefusal(ctx);
+  if (refusal) throw new Error(refusal);
   switch (ctx.format) {
     case 'gcode':
       return `${ctx.gcodeLines.join('\n')}\n`;

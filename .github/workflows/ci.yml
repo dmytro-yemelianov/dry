@@ -357,6 +357,12 @@ jobs:
       - name: test (the SDK reproduces the oracle, clean-room)
         working-directory: sdk/ts
         run: npm test
+      - name: test (the MCP server refuses what is known to be wrong)
+        working-directory: sdk/mcp
+        run: |
+          npm ci
+          node ../../tools/npm-audit.mjs
+          npm test
 
   docs-site:
     name: docs site (typecheck + unit + smoke)

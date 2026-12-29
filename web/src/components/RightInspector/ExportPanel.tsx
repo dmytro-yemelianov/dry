@@ -5,6 +5,7 @@ import {
   EXPORT_FORMATS,
   buildExportText,
   exportFilename,
+  exportRefusal,
   type MacroOptions,
 } from '../../data/exporters';
 import type { DesignDef } from '../../types/domain';
@@ -41,20 +42,19 @@ export const ExportPanel: React.FC = () => {
     return def.ops ?? (def.build ? def.build(activeParams) : []);
   }, [def, activeParams]);
 
-  const text = React.useMemo(
-    () =>
-      buildExportText({
-        format: exportFormat,
-        gcodeLines,
-        ops,
-        metrics,
-        macros: macroOptions,
-        machine: activeMachine,
-        params: RESOLVE_PARAMS,
-        designLabel,
-      }),
-    [exportFormat, gcodeLines, ops, metrics, macroOptions, activeMachine, designLabel],
-  );
+  const context = {
+    format: exportFormat,
+    gcodeLines,
+    ops,
+    metrics,
+    macros: macroOptions,
+    machine: activeMachine,
+    params: RESOLVE_PARAMS,
+    designLabel,
+    imported: !def,
+  };
+  const refusal = exportRefusal(context);
+  const text = refusal ? '' : buildExportText(context);
 
   const lineCount = text ? text.trimEnd().split('\n').length : 0;
   const showMacros = exportFormat === 'gcode-macros';
@@ -137,6 +137,12 @@ export const ExportPanel: React.FC = () => {
               />
             </label>
           </div>
+        </div>
+      )}
+
+      {refusal && (
+        <div className="export-refusal" style={{ color: 'var(--warning)', fontSize: '11px' }}>
+          {refusal}
         </div>
       )}
 

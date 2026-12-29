@@ -29,6 +29,17 @@ and in every SDK. Do not run programs that earlier versions made with them (#386
   either is rewritten with a warning, and `optimize --reorder-travel` warns when the feed moves of its input
   deposit nothing. `explain --llm` no longer runs `max` on such files, and lists the reason under
   `advisories` in its JSON (#382).
+- **STEP slicing** (`dry generate brep`, `slice_step_solid` / `sliceStepSolid`, `slice_brep_assembly`,
+  `slice_brep_assembly_csg` and their TS forms). Part placement was ignored and other files were sliced as a cylinder
+  (#402). The Rust API is unchanged.
+- **Studio:** "Download Optimized G-Code" (it held the original lines), and the "G-code + macros" export when its
+  `M82` or `M83` would not match the E values. That includes the default settings on a design: tick "Relative E".
+- **`/api/macros`:** `coasting_seam_wipe`, `chamber_heatsoak`, `timelapse_park_shutter` and `laser_ramp_leadin` answer
+  501, and unknown macros 404. They used to report success with only a comment (#402).
+- **MCP server:** `dry_generate_pocket` (cut outside the pocket), the macros with no body, and unknown machine ids.
+  `dry_verify_safety` no longer answers `is_machine_safe: true`; it is `false` or `null` (#402).
+- **Fusion 360 post:** helical arcs and arcs outside the XY plane (written without Z). **FreeCAD module:** arc
+  conversion (absolute `I`/`J`) (#402).
 
 ### Changed
 - In Rust, `dry_llm::generate_offline_cam_from_prompt` returns a `Result`, because lathe prompts are refused (#386).

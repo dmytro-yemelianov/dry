@@ -138,7 +138,7 @@
         <span class="method-badge method-post">POST</span>
         <span class="endpoint-uri">/api/macros</span>
       </div>
-      <p style="font-size: 13px; color: #8b949e;">Compile a parameterized macro into native Klipper (.cfg), Marlin, Bambu, or Dry IR.</p>
+      <p style="font-size: 13px; color: #8b949e;">Compile <code>adaptive_purge_line</code> or <code>nozzle_prime_blob</code> into Klipper (.cfg) or plain G-code. The other four catalog macros are disabled and answer 501, because nothing was generated for them.</p>
       <pre><code>curl -X POST https://drymachina.com/api/macros \
   -H "Content-Type: application/json" \
   -d '{

@@ -64,18 +64,12 @@ pocket_ops = dry.pocket_ops(
 
 ### Disabled features
 `lathe_facing_ops`, `lathe_turning_ops`, the pocket option `helicalEntry` and 5-axis G-code (`five_axis=True`)
-raise `ValueError`, because their output was wrong
+raise `ValueError`, because their output was wrong. So do `slice_step_solid`, `slice_brep_assembly` and
+`slice_brep_assembly_csg` (STEP placements were ignored)
 ([details](../docs/14-known-limitations.md#disabled-outputs)).
 
 ### 5-Axis Multi-Axis Toolframe Drape
 ```python
-# Direct STEP B-Rep solid slicing with exact surface normals
-ops = dry.slice_step_solid(
-    step_data=open("model.step", "rb").read(),
-    layer_height=0.4,
-    z_min=0.0,
-    z_max=25.0,
-)
 ```
 
 ---

@@ -65,8 +65,24 @@ Prusa start g-code imports (`docs/14-known-limitations.md` states what still fai
 | npm package (`@dry/sdk`) | any Node 18+ (wasm engine) | Supported |
 | Browser / wasm demo | modern browsers | Experimental |
 | Studio (web app) | modern browsers | Experimental, frozen |
+| Local MCP server (`@dry/mcp`) | Node | Experimental; its safety check and pocket tool are limited or disabled, see below |
 
 See [`12-releasing.md`](12-releasing.md) for install-without-source instructions.
+
+## Outside the CLI and core
+
+| Feature | Level |
+|---|---|
+| Studio "Download Optimized G-Code" | Disabled, frozen (it held the original lines, #402) |
+| Studio export "G-code + macros" | Refused when it would mix M82 with relative E values, or when a loaded file declares neither M82 nor M83 (#402) |
+| `/api/macros` `adaptive_purge_line`, `nozzle_prime_blob` | Experimental |
+| `/api/macros` `coasting_seam_wipe`, `chamber_heatsoak`, `timelapse_park_shutter`, `laser_ramp_leadin` | Disabled (nothing was generated; answers 501, #402) |
+| STEP slicing (`dry generate brep`, `slice_step_solid` / `sliceStepSolid`, assemblies and CSG) | Disabled (part placement ignored; other files accepted, #402). Rust callers of `dry_core::BrepSolid` are not covered |
+| MCP `dry_verify_safety` | Rejects what it sees; never reports a file as safe (#402) |
+| MCP `dry_generate_pocket` | Disabled (cut outside the pocket, #402) |
+| MCP `dry_generate_macro` other than `adaptive_purge_line` | Disabled (no motion, #402) |
+| Fusion 360 post: helical arcs and arcs outside the XY plane | Disabled, frozen (written without Z, #402) |
+| FreeCAD module: arc conversion | Disabled, frozen (absolute centres as I and J, #402) |
 
 ## Commercial licensing
 

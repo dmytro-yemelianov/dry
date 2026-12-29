@@ -567,7 +567,13 @@ pub fn reverse_toolpath_wasm(toolpath_json: &str) -> Result<String, JsError> {
     serde_json::to_string(&design.ops).map_err(|e| JsError::new(&e.to_string()))
 }
 
-/// Slice an ISO 10303-21 STEP CAD solid directly into L1 ops JSON.
+const STEP_SLICING_DISABLED: &str =
+    "STEP slicing is disabled and nothing was written: it ignores the placement of every \
+    surface, so a part is sliced at the origin at a made-up size, and a file that is not \
+    STEP is sliced as a default cylinder (issue #402). Slice the part with a slicer, then \
+    check its G-code with `dry review-gcode`.";
+
+/// Disabled: always throws, because part placement is ignored and other files are accepted as STEP (#402).
 #[wasm_bindgen]
 pub fn slice_step_solid_wasm(
     step_content: &str,
@@ -577,15 +583,18 @@ pub fn slice_step_solid_wasm(
     samples_per_slice: usize,
     feedrate: f64,
 ) -> Result<String, JsError> {
-    let solid = dry_core::BrepSolid::parse_step_iso10303(step_content)
-        .map_err(|e| JsError::new(&e.to_string()))?;
-    let ops = solid
-        .slice_to_l1_ops(z_start, z_end, layer_height, samples_per_slice, feedrate)
-        .map_err(|e| JsError::new(&e.to_string()))?;
-    serde_json::to_string(&ops).map_err(|e| JsError::new(&e.to_string()))
+    let _ = (
+        step_content,
+        z_start,
+        z_end,
+        layer_height,
+        samples_per_slice,
+        feedrate,
+    );
+    Err(JsError::new(STEP_SLICING_DISABLED))
 }
 
-/// Slice a multi-solid B-Rep assembly into L1 ops JSON.
+/// Disabled: always throws, because part placement is ignored and other files are accepted as STEP (#402).
 #[wasm_bindgen]
 pub fn slice_brep_assembly_wasm(
     assembly_json: &str,
@@ -595,21 +604,18 @@ pub fn slice_brep_assembly_wasm(
     samples_per_slice: usize,
     feedrate: f64,
 ) -> Result<String, JsError> {
-    let step_solids: Vec<String> = serde_json::from_str(assembly_json)
-        .map_err(|e| JsError::new(&format!("invalid assembly json: {e}")))?;
-    let mut asm = dry_core::generate::BrepAssembly::new("wasm_brep_assembly");
-    for step in step_solids {
-        let solid = dry_core::BrepSolid::parse_step_iso10303(&step)
-            .map_err(|e| JsError::new(&e.to_string()))?;
-        asm.add_solid(solid, dry_core::generate::BrepBodyRole::AdditiveBody);
-    }
-    let ops = asm
-        .slice_to_l1_ops(z_start, z_end, layer_height, samples_per_slice, feedrate)
-        .map_err(|e| JsError::new(&e.to_string()))?;
-    serde_json::to_string(&ops).map_err(|e| JsError::new(&e.to_string()))
+    let _ = (
+        assembly_json,
+        z_start,
+        z_end,
+        layer_height,
+        samples_per_slice,
+        feedrate,
+    );
+    Err(JsError::new(STEP_SLICING_DISABLED))
 }
 
-/// Slice a multi-solid B-Rep assembly with CSG boolean void subtraction in Wasm.
+/// Disabled: always throws, because part placement is ignored and other files are accepted as STEP (#402).
 #[wasm_bindgen]
 pub fn slice_brep_assembly_csg_wasm(
     step_additives: Vec<String>,
@@ -620,21 +626,16 @@ pub fn slice_brep_assembly_csg_wasm(
     samples_per_slice: usize,
     feedrate: f64,
 ) -> Result<String, JsError> {
-    let mut asm = dry_core::generate::BrepAssembly::new("wasm_csg_assembly");
-    for step in step_additives {
-        let solid = dry_core::BrepSolid::parse_step_iso10303(&step)
-            .map_err(|e| JsError::new(&e.to_string()))?;
-        asm.add_solid(solid, dry_core::generate::BrepBodyRole::AdditiveBody);
-    }
-    for step in step_voids {
-        let solid = dry_core::BrepSolid::parse_step_iso10303(&step)
-            .map_err(|e| JsError::new(&e.to_string()))?;
-        asm.add_solid(solid, dry_core::generate::BrepBodyRole::SubtractiveVoid);
-    }
-    let ops = asm
-        .slice_with_csg(z_start, z_end, layer_height, samples_per_slice, feedrate)
-        .map_err(|e| JsError::new(&e.to_string()))?;
-    serde_json::to_string(&ops).map_err(|e| JsError::new(&e.to_string()))
+    let _ = (
+        step_additives,
+        step_voids,
+        z_start,
+        z_end,
+        layer_height,
+        samples_per_slice,
+        feedrate,
+    );
+    Err(JsError::new(STEP_SLICING_DISABLED))
 }
 
 /// Optimize toolpath for Constant Material Removal Rate (MRR) in Wasm.

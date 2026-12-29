@@ -2,44 +2,10 @@
 
 from dry import (
     Design,
-    slice_brep_assembly_csg,
     optimize_constant_mrr,
     simulate_dexel_stock,
     segment_to_segment_distance_3d,
 )
-
-OUTER_STEP = """
-ISO-10303-21;
-HEADER;
-FILE_DESCRIPTION(('STEP AP242'),'2;1');
-ENDSEC;
-DATA;
-#10 = CARTESIAN_POINT('', (0.0, 0.0, 0.0));
-#20 = DIRECTION('', (0.0, 0.0, 1.0));
-#100 = CYLINDRICAL_SURFACE('', #10, 25.0);
-ENDSEC;
-END-ISO-10303-21;
-"""
-
-VOID_STEP = """
-ISO-10303-21;
-HEADER;
-FILE_DESCRIPTION(('STEP AP242'),'2;1');
-ENDSEC;
-DATA;
-#10 = CARTESIAN_POINT('', (0.0, 0.0, 0.0));
-#20 = DIRECTION('', (0.0, 0.0, 1.0));
-#100 = CYLINDRICAL_SURFACE('', #10, 10.0);
-ENDSEC;
-END-ISO-10303-21;
-"""
-
-
-def test_slice_brep_assembly_csg():
-    ops = slice_brep_assembly_csg([OUTER_STEP], [VOID_STEP], z_start=2.0, z_end=6.0, layer_height=2.0)
-    assert len(ops) > 0
-    assert any(op.get("op") == "orient" for op in ops)
-
 
 def test_optimize_constant_mrr():
     d = (

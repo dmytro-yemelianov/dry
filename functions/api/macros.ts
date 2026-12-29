@@ -5,6 +5,12 @@
 
 interface Env {}
 
+/** The macros this API can compile. The rest of the catalog has no body and is refused (#402). */
+const COMPILED = ['adaptive_purge_line', 'nozzle_prime_blob'];
+const NOT_COMPILED =
+  'no motion or command was ever generated for it, only a comment that reported success (issue #402). ' +
+  'Write the macro by hand; adaptive_purge_line and nozzle_prime_blob still compile.';
+
 const MACRO_CATALOG = [
   {
     id: 'adaptive_purge_line',
@@ -75,7 +81,11 @@ export const onRequestGet: PagesFunction<Env> = async () => {
   return new Response(JSON.stringify({
     success: true,
     count: MACRO_CATALOG.length,
-    macros: MACRO_CATALOG,
+    macros: MACRO_CATALOG.map((macro) =>
+      COMPILED.includes(macro.id)
+        ? macro
+        : { ...macro, available: false, unavailable_reason: `Disabled: ${NOT_COMPILED}` },
+    ),
   }, null, 2), {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
@@ -92,6 +102,17 @@ export const onRequestPost: PagesFunction<Env> = async ({ request }) => {
     const target = body.target || 'klipper';
     const params = body.params || {};
 
+    if (!COMPILED.includes(macroId)) {
+      const known = MACRO_CATALOG.some((macro) => macro.id === macroId);
+      return new Response(JSON.stringify({
+        success: false,
+        error: known ? `${macroId} is disabled: ${NOT_COMPILED}` : `unknown macro: ${macroId}`,
+      }), {
+        status: known ? 501 : 404,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' },
+      });
+    }
+
     let compiled = '';
     if (macroId === 'adaptive_purge_line') {
       const startX = params.startX ?? 10;
@@ -102,15 +123,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request }) => {
       } else {
         compiled = `; --- Dry Macro: Adaptive Purge Line ---\nG90\nG0 X${startX} Y${startY} Z0.28 F6000\nG1 X${startX + length} E15 F1200\nG1 Y${startY + 0.6} E16 F1200\nG1 X${startX + 10} E28 F1200\nG1 E-0.8 F2400\nG0 Z1.0 F3000`;
       }
-    } else if (macroId === 'nozzle_prime_blob') {
+    } else {
       const cornerX = params.cornerX ?? 5;
       const cornerY = params.cornerY ?? 5;
       const dwellSec = params.dwellSec ?? 2;
       compiled = target === 'klipper'
         ? `[gcode_macro NOZZLE_PRIME_BLOB]\ngcode:\n  G90\n  G0 X${cornerX} Y${cornerY} Z0.4 F3000\n  G92 E0\n  G1 E3.0 F600\n  G4 P${dwellSec * 1000}\n  G0 X${cornerX + 15} Y${cornerY + 15} Z0.4 F6000\n  G0 Z2.0 F3000`
         : `; --- Dry Macro: Corner Prime Blob ---\nG90\nG0 X${cornerX} Y${cornerY} Z0.4 F3000\nG92 E0\nG1 E3.0 F600\nG4 P${dwellSec * 1000}\nG0 X${cornerX + 15} Y${cornerY + 15} Z0.4 F6000\nG0 Z2.0 F3000`;
-    } else {
-      compiled = `; --- Dry Macro: ${macroId} (${target}) ---\n; Parameterized sequence compiled successfully.`;
     }
 
     return new Response(JSON.stringify({

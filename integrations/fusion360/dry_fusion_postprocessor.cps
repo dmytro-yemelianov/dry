@@ -65,6 +65,11 @@ function onRapid(x, y, z) {
 }
 
 function onCircular(clockwise, cx, cy, cz, x, y, z, feed) {
+  // Only I, J and the end X/Y are written below, so the Z motion of any other arc would be lost.
+  if (getCircularPlane() != PLANE_XY || isHelical()) {
+    error("Dry post: helical arcs and arcs outside the XY plane are disabled, because this post writes them without Z (issue #402). Use Autodesk's LinuxCNC post for this toolpath.");
+    return;
+  }
   var arcCode = clockwise ? "G2" : "G3";
   var i = cx - getCurrentPosition().x;
   var j = cy - getCurrentPosition().y;

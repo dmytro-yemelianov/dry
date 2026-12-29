@@ -1872,7 +1872,7 @@ Source: `sdk/ts/src/engine.ts`
 export function sliceBrepAssembly(stepSolids: string[], zStart: number = 0.0, zEnd: number = 10.0, layerHeight: number = 0.2, samplesPerSlice: number = 36, feedrate: number = 1800.0): Op[]
 ```
 
-Slice a multi-solid B-Rep assembly directly into L1 ops with 5-axis surface normals.
+Disabled: throws, because STEP placements are ignored and other files are accepted (#402).
 
 ### Parameters
 
@@ -1896,7 +1896,7 @@ Source: `sdk/ts/src/engine.ts`
 export function sliceBrepAssemblyCsg(stepAdditives: string[], stepVoids: string[], zStart: number = 0.0, zEnd: number = 10.0, layerHeight: number = 0.2, samplesPerSlice: number = 36, feedrate: number = 1800.0): Op[]
 ```
 
-Slice a multi-solid B-Rep assembly with CSG boolean subtraction of voids from additive solids.
+Disabled: throws, because STEP placements are ignored and other files are accepted (#402).
 
 ### Parameters
 
@@ -1921,7 +1921,7 @@ Source: `sdk/ts/src/engine.ts`
 export function sliceStepSolid(stepContent: string, zStart: number = 0.0, zEnd: number = 10.0, layerHeight: number = 0.2, samplesPerSlice: number = 36, feedrate: number = 1800.0): Op[]
 ```
 
-Slice an ISO 10303-21 STEP CAD solid directly into L1 ops with analytical surface normals.
+Disabled: throws, because STEP placements are ignored and other files are accepted (#402).
 
 ### Parameters
 

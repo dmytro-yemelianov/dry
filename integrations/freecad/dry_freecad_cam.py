@@ -1,8 +1,8 @@
 """FreeCAD Path & CAM Workbench Module for Dry.
 
 Connects FreeCAD solid shapes and STEP models to Dry for:
-1. Multi-Solid CSG boolean slicing with 5-axis surface normals.
-2. Conversion of Dry L1/L2 toolpaths into native FreeCAD Path commands.
+1. STEP slicing (disabled, #402).
+2. Conversion of Dry L1/L2 toolpaths into native FreeCAD Path commands (arcs are refused, #402).
 3. Parametric 3D stepped pocket and lathe OD turning toolpath generation.
 """
 
@@ -47,18 +47,11 @@ def convert_dry_ops_to_path_commands(ops: List[Dict[str, Any]]) -> List[Dict[str
                 "parameters": {"X": x, "Y": y, "Z": z, "F": feed}
             })
         elif op_type == "arc":
-            clockwise = op.get("clockwise", False)
-            cmd_name = "G2" if clockwise else "G3"
-            commands.append({
-                "name": cmd_name,
-                "parameters": {
-                    "X": op.get("x"),
-                    "Y": op.get("y"),
-                    "Z": op.get("z"),
-                    "I": op.get("cx"),
-                    "J": op.get("cy"),
-                }
-            })
+            raise ValueError(
+                "FreeCAD arc conversion is disabled: it wrote the absolute centre as I and J, which a "
+                "Path command reads from the start of the arc (issue #402). Write G-code for this "
+                "toolpath with `dry emit` instead."
+            )
         elif op_type == "dwell":
             commands.append({
                 "name": "G4",

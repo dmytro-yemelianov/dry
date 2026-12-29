@@ -2,7 +2,7 @@
 
 Adds a Dry CAM panel into Autodesk Fusion 360 (Design & Manufacture Workspaces)
 for:
-1. Direct STEP/B-Rep extraction and multi-solid CSG slicing with 5-axis normals.
+1. STEP export of a body. Slicing the STEP file is disabled (#402).
 2. Parametric TPMS minimal surface lattice generation inside solid CAD bodies.
 
 The add-in does not verify toolpaths or check collisions.
@@ -84,7 +84,7 @@ def slice_step_solid_file(
     layer_height: float = 0.2,
     feedrate: float = 1800.0,
 ) -> List[Dict[str, Any]]:
-    """Slice an exported Fusion 360 STEP file into 5-axis L1 toolpaths."""
+    """Disabled: raises `ValueError`, because STEP slicing is wrong (#402)."""
     if dry is None:
         return []
 

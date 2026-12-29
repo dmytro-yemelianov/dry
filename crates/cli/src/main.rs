@@ -218,7 +218,8 @@ enum CloudCmd {
 enum GenerateCmd {
     /// Contour-parallel CNC pocket/profile (rect or circle). Writes resolved Dry IR JSON.
     Pocket(Box<PocketArgs>),
-    /// Slice a STEP ISO 10303-21 B-Rep solid. Writes resolved Dry IR JSON.
+    /// DISABLED: refused with an error, because part placement is ignored and other files are
+    /// accepted as STEP (issue #402).
     ///
     /// Analytic plane/cylinder/cone/sphere/torus intersection — no mesh tessellation, so no
     /// tessellation error. Reachable from every SDK since P7.1; this is its first CLI surface.
@@ -1080,6 +1081,12 @@ fn write_generated_ir(
     }
     ExitCode::SUCCESS
 }
+
+const STEP_SLICING_DISABLED: &str =
+    "STEP slicing is disabled and nothing was written: it ignores the placement of every \
+    surface, so a part is sliced at the origin at a made-up size, and a file that is not \
+    STEP is sliced as a default cylinder (issue #402). Slice the part with a slicer, then \
+    check its G-code with `dry review-gcode`.";
 
 fn die(msg: String) -> ! {
     eprintln!("error: {msg}");
@@ -2178,27 +2185,8 @@ fn run(cli: Cli) -> ExitCode {
             ExitCode::SUCCESS
         }
         Cmd::Generate {
-            what:
-                GenerateCmd::Brep {
-                    step,
-                    z_start,
-                    z_end,
-                    layer_height,
-                    samples_per_slice,
-                    feedrate,
-                    profile,
-                    out,
-                },
-        } => {
-            let text = fs::read_to_string(&step)
-                .unwrap_or_else(|e| die(format!("cannot read {step}: {e}")));
-            let solid = dry_core::BrepSolid::parse_step_iso10303(&text)
-                .unwrap_or_else(|e| die(format!("cannot parse {step}: {}", e.message)));
-            let ops = solid
-                .slice_to_l1_ops(z_start, z_end, layer_height, samples_per_slice, feedrate)
-                .unwrap_or_else(|e| die(format!("cannot slice {step}: {}", e.message)));
-            write_generated_ir(ops, profile.as_deref(), out.as_deref(), "brep")
-        }
+            what: GenerateCmd::Brep { .. },
+        } => die(STEP_SLICING_DISABLED.to_string()),
         Cmd::Generate {
             what:
                 GenerateCmd::Drape {

@@ -28,12 +28,12 @@ Paths without a folder are in `crates/core/src`.
 | F14 | defect | Lathe cuts are emitted as `G0` | `generate/lathe.rs` | reproduced | disabled in #405 |
 | F15 | defect | 5-axis coordinates are wrong for B/C and A/C; A/C also tilts the wrong way | `emit/kinematics.rs` | reproduced | disabled in #405 |
 | F16 | defect | ABB RAPID: wrong speed unit, lost splines, tool direction | `emit/rapid.rs` | speed reproduced | disabled in #367 |
-| F17 | defect | Studio downloads the original lines as "optimized" | `OptimizerDiffs.tsx:40` | read in code | frozen, #402 |
-| F18 | defect | Studio export mixes absolute mode with relative extrusion | `web/src/data/exporters.ts` | reported | frozen, #402 |
-| F19 | defect | Four of six `/api/macros` succeed without any motion | `functions/api/macros.ts` | reproduced | frozen, #402 |
-| F20 | defect | STEP slicing ignores part placement and accepts other files |  | reported | frozen, #402 |
-| F21 | defect | MCP server: safety check passes unsafe code, pocket tool leaves the pocket | `sdk/mcp` | reported | frozen, #402 |
-| F22 | defect | Fusion post drops Z on helical arcs; FreeCAD arc centres are wrong | `integrations/` | reported | frozen, #402 |
+| F17 | defect | Studio downloads the original lines as "optimized" | `OptimizerDiffs.tsx` | reproduced: in the built Studio the download for the default vase had the same 121 lines as the plain export under an "Optimized" header | disabled in #406 |
+| F18 | defect | Studio export mixes absolute mode with relative extrusion | `web/src/data/exporters.ts` | reproduced: the default "G-code + macros" export wrote `M82`, then `G1 F1000 X30 E0.748353`, `G1 Y30 E0.748353` | disabled in #406 |
+| F19 | defect | Four of six `/api/macros` succeed without any motion; the MCP macro tool did the same, for `nozzle_prime_blob` too | `functions/api/macros.ts`, `sdk/mcp` | reproduced: 200, `success: true`, a comment only, also for an unknown id | disabled in #406 |
+| F20 | defect | STEP slicing ignores part placement and accepts other files | `generate/brep.rs` | reproduced: a cylinder of radius 5 placed at X150 Y120 was sliced around X0 Y0; a text file "shopping list: eggs" was sliced as a circle of radius 20 at X50 Y50 | disabled in #406 outside the Rust API |
+| F21 | defect | MCP server: safety check passes unsafe code, pocket tool leaves the pocket | `sdk/mcp` | reproduced: `G1X300 Y10`, `G01 X300`, `N1 G1 X300`, `G91` with two `X200`, `M104S999` and empty input were "100% Machine Safe"; a 20 mm pocket with a 6 mm tool went to X0.25, cutting 2.75 mm outside | disabled in #406 |
+| F22 | defect | Fusion post drops Z on helical arcs; FreeCAD arc centres are wrong | `integrations/` | reproduced with stubbed Fusion calls: a helix to Z-3 came out as `G3 X-10 Y0 I-10 J0`, a ZX arc as `G2 ... I J`; FreeCAD wrote `I20 J20` for a centre 10 mm from the start, which `dry import-gcode` rejects | disabled in #406 |
 | F23 | defect | Licence renewals and failed emails | `tools/license-issuer` | reported | frozen, #387 |
 | F24 | defect | Feed moves became rapids; moves after homing were lost | `gcode/`, `emit/` | LinuxCNC | fixed, #392 |
 | F25 | defect | Coasting, reordering and merging lost retractions or changed the bead | `optimize/` | reproduced | fixed, #392 |
@@ -52,3 +52,11 @@ Paths without a folder are in `crates/core/src`.
 | F38 | defect | 5-axis A/B output has the wrong sign of `A` under the right-hand rule (ISO 841): a tilt towards +Y comes out towards -Y. The `five_axis` vectors fix it as it is | `emit/kinematics.rs` | reproduced | disabled in #405 |
 | F39 | defect | The rotary envelope and travel rules of `verify` use the wrong B/C and A/C coordinates and the wrong sign of `A` for A/B: for the tool (0.6, 0, 0.8) at X10 Y0 Z5, B/C is judged at machine Z-2 instead of Z10, so an envelope of Z 0 to 50 fails and one of -5 to 0 passes; for A/B, (0, 0.6, 0.8) is judged at `A` +36.87 instead of -36.87, so a travel of -90 to 0 fails and one of 0 to 90 passes | `verify.rs`, `emit/kinematics.rs` | reproduced | frozen; the rules still run, [limitations](14-known-limitations.md) |
 | F40 | test | `a_clothoid_is_bit_identical_on_wasm` failed once: the two tests of the file build the same wasm output at the same time | `crates/core/tests/wasm_native_math.rs` | seen once | open |
+| F41 | defect | The Studio Macros panel writes relative moves in absolute mode: the coasting wipe `G1 X+2` drives to X2, the laser lead-in `G3 X+3 Y+3` goes to X3 Y3. Both can be injected into a program | `web/src/data/macros.ts` | reproduced (output) | frozen |
+| F42 | defect | The Studio optimizer panel shows figures it did not compute (print time times 0.88) and lists passes as "Verified", an S-curve shaper among them | `OptimizerDiffs.tsx` | read in code | frozen |
+| F43 | defect | Studio "G-code" export and `dry emit` write relative E values without `M83` | `emit/gcode.rs`, `web/src/data/exporters.ts` | reproduced | open |
+| F44 | defect | MCP `dry_generate_toolpath` ignores `pattern` (`tpms_gyroid` gives a cylinder); `dry_generate_macro` ignores `params` | `sdk/mcp` | reproduced | frozen |
+| F45 | unknown | MCP `dry_generate_lathe` still writes lathe G-code, while Dry refuses its own lathe output; not checked against a controller | `sdk/mcp` | output seen, not judged | frozen |
+| F46 | defect | The Fusion post ends with `G0 Z25.0` whatever the height of the part, and its 5-axis setting does nothing | `integrations/fusion360` | read in code | frozen |
+| F47 | defect | The FreeCAD module turns every move into `G1 F1200`, travels and the requested feed included | `integrations/freecad` | reproduced | frozen |
+| F48 | defect | The `/api/macros` purge line writes `E15`, `E16`, `E28` with no `M82` or `G92 E0` | `functions/api/macros.ts` | read in code | open |

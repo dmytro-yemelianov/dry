@@ -13,7 +13,7 @@ Usage: dry generate <COMMAND>
 
 Commands:
   pocket         Contour-parallel CNC pocket/profile (rect or circle). Writes resolved Dry IR JSON
-  brep           Slice a STEP ISO 10303-21 B-Rep solid. Writes resolved Dry IR JSON
+  brep           DISABLED: refused with an error, because part placement is ignored and other files are accepted as STEP (issue #402)
   drape          Conformal 5-axis drape over an STL/OBJ triangle mesh. Writes resolved Dry IR JSON
   lathe-facing   DISABLED: refused with an error, because every cut came out as a G0 rapid (issue #386)
   lathe-turning  DISABLED: refused with an error, because every cut came out as a G0 rapid (issue #386)

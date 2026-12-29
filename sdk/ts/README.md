@@ -8,6 +8,7 @@ same settings*.
 Some options throw, because their output is wrong (#386): `fiveAxis` for G-code, with any `rotaryAxes`, the
 pocket option `helicalEntry`, `latheFacingOps` and `latheTurningOps`. `dry emit --five-axis` and the Python SDK
 refuse the same.
+`sliceStepSolid`, `sliceBrepAssembly` and `sliceBrepAssemblyCsg` throw too: STEP part placement was ignored (#402).
 
 ```ts
 import { Design } from '@dry/sdk';
