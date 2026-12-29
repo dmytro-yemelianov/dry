@@ -14,7 +14,7 @@ Paths without a folder are in `crates/core/src`.
 |---|---|---|---|---|---|
 | F1 | defect | `G0` with extrusion below the minimum temperature gives only a warning | `verify.rs:1320` | reproduced | fixed, #399 |
 | F2 | defect | Flow limit not checked when the start position or feedrate is unknown, and the report does not say so | `verify.rs:1285` | reproduced | fixed, #399; not after homing, see F32 |
-| F3 | defect | `--monotonic-z` compares only the ends of a move, so a spline can dip | `verify.rs:1308` | read in code | open, #384 |
+| F3 | defect | `--monotonic-z` compares only the ends of a move, so a spline can dip | `verify.rs:1308` | reproduced | fixed, #401 |
 | F4 | defect | `M104 S200 T1` changes the active tool; it also hides cold extrusion after `M104 T1 S20` / `T1` | `gcode.rs:699` | reproduced | fixed, #400 |
 | F5 | gap | No independent program checked rewritten printer G-code | `tools/klipper_motion_diff.py` | Klipper | fixed for `--mode safe`, #398 |
 | F6 | unknown | Whether `M221` flow applies to retractions; needs a real printer | [limitations](14-known-limitations.md) | not decided | open, #391 |
@@ -47,3 +47,5 @@ Paths without a folder are in `crates/core/src`.
 | F33 | defect | An authored unretract has volume 0, so `--min-temp` does not see that it is cold, while its emitted G-code fails | `verify.rs`, cold-extrusion | reproduced | open |
 | F34 | defect | `emit` writes no nozzle temperature, fan or tool change, and does not say so | `emit/gcode.rs` | reproduced | open |
 | F35 | defect | One of two commands on one line can be lost without notice, a heater or tool change included: after `M104 S200`, both `G90 M104 S20` and `M104 S20 M106 S255` leave 200 °C, so cold extrusion passes `--min-temp`; `G90 T1` and `M6 T1 M104 S20` lose the tool | `gcode.rs`, `classify_record` | reproduced | open |
+| F36 | gap | The new use of the 1e-6 mm tolerance, in `monotonic-z` for splines, has no entry of its own in `proofs/verify-numeric-boundaries-v0.toml`, whose header still counts four predicates | `verify.rs` | read in code | open |
+| F37 | defect | In hand-edited IR, a spline whose last control point differs from its end (0.5 against 0.4) emits `Z0.5` and then `Z0.4` on the next line, and `verify` reports nothing; `resolve` cannot produce this | `verify.rs`, `emit/spline.rs` | reproduced | open |

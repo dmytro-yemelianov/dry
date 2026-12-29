@@ -168,7 +168,7 @@ are warnings.
 | `bounds` | error | a move leaves the build volume | `machine.build_volume` |
 | `max-flow` | error | volumetric flow exceeds the ceiling, on a move that deposits along a path | `material.max_volumetric_flow_mm3_s` |
 | `speed` | error | an extruding feedrate is outside the allowed range | `machine.feedrate_range` |
-| `monotonic-z` | error | Z decreases where it must be non-decreasing | `process.monotonic_z` |
+| `monotonic-z` | error | Z decreases where it must be non-decreasing, at the end of a move or anywhere along a spline | `process.monotonic_z` |
 | `cold-extrusion` | error | extruding below the minimum nozzle temperature, in a `G0` as well | `material.min_nozzle_temperature_c` |
 | `retraction-distance` | error | a **pure** (stationary) retraction distance exceeds the limit | `process.max_retraction_distance` |
 | `retraction-speed` | error | a **pure** (stationary) retraction/unretraction speed exceeds the limit | `process.max_retraction_speed` |
@@ -219,6 +219,15 @@ time — a zero-length reorientation states no duration to divide by, which is a
 machine-limit violation. `rotary-feed` is a **warning** because a controller does not refuse a rotary axis
 it cannot drive fast enough: it slows the whole synchronised move down, so what is wrong is the plan, not
 the geometry.
+
+**`monotonic-z`** compares the two ends of every move exactly. Z is linear in a straight move or an arc, so
+nothing more is needed there; a spline is also followed along its whole curve. A spline can dip or overshoot between control points that never go down:
+starting at Z 0.2, the points 0.2 and 0.4 dip by 0.015 mm before the climb. The turning points of the curve
+are calculated, not sampled, so a dip shorter than the emitter's steps is reported too, even when the
+emitted lines do not show it. A fall inside a spline that does not end below its start is measured from the
+highest Z reached so far in the move, and one of 0.000001 mm or less, the last digit the emitter writes, is
+not reported. Because output is rounded, such a fall can still appear as one 0.000001 mm step in the G-code.
+A move whose start or end Z is unknown is not checked, and the report does not say so.
 
 **`laser-power-during-travel`** is contract-gated by the same test, and it is worth stating why, because
 it shipped always-on first and that was wrong in both directions. `Op::Power` is a single channel with two

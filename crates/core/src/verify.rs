@@ -878,6 +878,51 @@ fn push_spline_bounds_points(s: &Segment, points: &mut Vec<[Option<Length>; 3]>)
     }
 }
 
+/// The largest fall in Z along a spline that starts at `start_z`, as `(from, to)`; `None` if Z falls by no
+/// more than `CONTINUITY_TOLERANCE_MM`.
+///
+/// Each span is a cubic, so its Z can turn only where the derivative is zero, at most twice. Those
+/// heights are solved for rather than sampled: a dip between two samples is found too, and it counts
+/// although a program that writes the samples may not show it.
+///
+/// A fall is measured from the highest Z so far, so many small steps add up. The tolerance is the smallest
+/// step the emitter can write: rounding puts control points that are meant to be level about 1e-17 mm apart.
+fn spline_z_fall(s: &Segment, start_z: f64) -> Option<(f64, f64)> {
+    let mut through = vec![start_z];
+    through.extend(s.control_points.iter().flatten().map(|p| p[2].value()));
+
+    let mut high = start_z;
+    let mut worst: Option<(f64, f64)> = None;
+    let mut visit = |z: f64| {
+        let fall = high - z;
+        if fall > CONTINUITY_TOLERANCE_MM && worst.is_none_or(|(from, to)| fall > from - to) {
+            worst = Some((high, z));
+        }
+        high = high.max(z);
+    };
+    for i in 0..through.len() - 1 {
+        let p0 = through[i.saturating_sub(1)];
+        let p1 = through[i];
+        let p2 = through[i + 1];
+        let p3 = through[(i + 2).min(through.len() - 1)];
+        // `catmull_rom` is half of 2·p1 + c1·t + c2·t² + c3·t³. Taken as differences, the coefficients
+        // of a level span are exactly zero.
+        let (u, v, w) = (p1 - p0, p2 - p1, p3 - p2);
+        let (c1, c2, c3) = (u + v, 3.0 * v - 2.0 * u - w, u - 2.0 * v + w);
+        // Roots of 3·c3·t² + 2·c2·t + c1, in the form that does not cancel. No real root gives NaN and
+        // a missing one gives NaN or an infinity, so neither is inside the span.
+        let q = -(c2 + libm::sqrt(c2 * c2 - 3.0 * c3 * c1).copysign(c2));
+        let (a, b) = (q / (3.0 * c3), c1 / q);
+        for t in [a.min(b), a.max(b)] {
+            if t > 0.0 && t < 1.0 {
+                visit(catmull_rom([p0; 3], [p1; 3], [p2; 3], [p3; 3], t)[2]);
+            }
+        }
+        visit(p2);
+    }
+    worst
+}
+
 fn bounds_points(s: &Segment) -> Vec<[Option<Length>; 3]> {
     let mut points = vec![s.start, s.end];
     if s.kind == SegmentKind::Arc {
@@ -1349,6 +1394,8 @@ where
             }
         }
         if c.monotonic_z {
+            // The two ends are compared exactly. They decide for a straight move, and for an arc, whose Z is
+            // linear in its angle; a spline is also followed between them.
             if let (Some(z0), Some(z1)) = (s.start[2], s.end[2]) {
                 if z1 < z0 {
                     push_finding(
@@ -1357,6 +1404,15 @@ where
                         Some(i),
                         format!("Z decreases from {} to {}", z0.value(), z1.value()),
                     );
+                } else if s.kind == SegmentKind::Spline {
+                    if let Some((from, to)) = spline_z_fall(&s, z0.value()) {
+                        push_finding(
+                            &mut r,
+                            RuleId::MonotonicZ,
+                            Some(i),
+                            format!("Z decreases from {from} to {to} within the spline"),
+                        );
+                    }
                 }
             }
         }

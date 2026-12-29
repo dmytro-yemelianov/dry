@@ -155,6 +155,206 @@ fn z_decrease_is_flagged_when_monotonic_required() {
     assert_eq!(z[0].segment, Some(1));
 }
 
+/// The `monotonic-z` findings of a design, with the segment index of each.
+fn monotonic_z_findings(ops: &str) -> (Toolpath, Vec<(Option<usize>, String)>) {
+    let tp = resolve(&design_json(ops), &ResolveParams::default());
+    let c = Contracts {
+        monotonic_z: true,
+        ..Contracts::default()
+    };
+    let findings = verify(&tp, &c)
+        .findings
+        .into_iter()
+        .filter(|f| f.rule == "monotonic-z")
+        .map(|f| (f.segment, f.message))
+        .collect();
+    (tp, findings)
+}
+
+// #384: a spline is one segment, so its two ends say nothing about the path between them.
+#[test]
+fn a_spline_that_dips_and_returns_is_not_monotonic() {
+    let (tp, z) = monotonic_z_findings(
+        r#"[{"op":"geometry","width":0.6,"height":0.2},{"op":"extruder","on":true},
+            {"op":"move","x":0,"y":0,"z":0.4},
+            {"op":"spline","points":[[10,0,0.2],[20,0,0.4]]}]"#,
+    );
+    let spline = &tp.segments[1];
+    assert_eq!(spline.kind, SegmentKind::Spline);
+    assert_eq!(spline.start[2], spline.end[2], "the ends must hide the dip");
+    assert_eq!(z.len(), 1, "one finding for the move: {z:?}");
+    assert_eq!(z[0].0, Some(1));
+    assert!(z[0].1.starts_with("Z decreases from 0.4 to 0.2"), "{z:?}");
+}
+
+// Points that never go down are not enough: the curve through them can still dip before a climb, or
+// rise above a level and come back.
+#[test]
+fn a_spline_can_dip_between_points_that_never_go_down() {
+    for points in [
+        "[[10,0,0.2],[20,0,0.4]]", // dips below 0.2 before the climb
+        "[[10,0,0.4],[20,0,0.4]]", // rises above 0.4 after it
+    ] {
+        let (_, z) = monotonic_z_findings(&format!(
+            r#"[{{"op":"geometry","width":0.6,"height":0.2}},{{"op":"extruder","on":true}},
+                {{"op":"move","x":0,"y":0,"z":0.2}},{{"op":"spline","points":{points}}}]"#
+        ));
+        assert_eq!(z.len(), 1, "{points}: {z:?}");
+        assert!(z[0].1.ends_with("within the spline"), "{z:?}");
+    }
+}
+
+// The turning points are solved for, not sampled: this dip of 0.0002 mm lies between two of the
+// samples the emitter takes, whose heights only rise.
+#[test]
+fn a_dip_between_two_samples_of_a_spline_is_found() {
+    let (tp, z) = monotonic_z_findings(
+        r#"[{"op":"geometry","width":0.6,"height":0.2},{"op":"extruder","on":true},
+            {"op":"move","x":0,"y":0,"z":0},
+            {"op":"spline","points":[[10,0,5],[20,0,5.995],[30,0,10.995]]}]"#,
+    );
+    let flat = dry_core::emit::SplineFlatteningIterator::new(tp.segments.into_iter().map(Ok));
+    for s in flat.map(Result::unwrap) {
+        assert!(s.start[2] <= s.end[2], "a sample shows the dip: {s:?}");
+    }
+    assert_eq!(z.len(), 1, "{z:?}");
+}
+
+// Heights that are level or rise steadily, with the rounding ordinary arithmetic leaves in them.
+#[test]
+fn level_and_rising_splines_are_monotonic() {
+    let climb: Vec<String> = (1..=200)
+        .map(|i| {
+            let a = f64::from(i) * 0.3;
+            format!(
+                "[{},{},{}]",
+                20.0 * a.cos(),
+                20.0 * a.sin(),
+                0.1 + f64::from(i) * 0.1
+            )
+        })
+        .collect();
+    for (start, points) in [
+        ("0.3", "[[10,3,0.3],[20,-4,0.3],[21,0,0.3]]".to_string()),
+        // 0.1 + 0.2 = 0.30000000000000004: the curve dips by about 1e-17 mm
+        (
+            "0.3",
+            "[[10,3,0.3],[20,-4,0.30000000000000004],[21,0,0.30000000000000004]]".to_string(),
+        ),
+        ("0.1", format!("[{}]", climb.join(","))),
+        ("0.2", "[[10,0,0.3],[20,0,0.5],[30,0,0.6]]".to_string()),
+    ] {
+        let (_, z) = monotonic_z_findings(&format!(
+            r#"[{{"op":"geometry","width":0.6,"height":0.2}},{{"op":"extruder","on":true}},
+                {{"op":"move","x":20,"y":0,"z":{start}}},{{"op":"spline","points":{points}}}]"#
+        ));
+        assert!(z.is_empty(), "{points}: {z:?}");
+    }
+}
+
+/// Whether a spline from Z `start` through the given heights falls, by `monotonic-z`.
+fn spline_falls(start: f64, heights: &[f64]) -> bool {
+    let points: Vec<String> = heights
+        .iter()
+        .enumerate()
+        .map(|(i, z)| format!("[{},0,{z:?}]", 10 * (i + 1)))
+        .collect();
+    let (_, z) = monotonic_z_findings(&format!(
+        r#"[{{"op":"geometry","width":0.6,"height":0.2}},{{"op":"extruder","on":true}},
+            {{"op":"move","x":0,"y":0,"z":{start:?}}},{{"op":"spline","points":[{}]}}]"#,
+        points.join(",")
+    ));
+    !z.is_empty()
+}
+
+// Rounding can put a control point below the start: every line of these splines is written as Z0.3.
+#[test]
+fn a_control_point_lower_by_rounding_is_not_a_fall() {
+    let above = 0.1 + 0.2; // 0.30000000000000004
+    assert!(above > 0.3);
+    assert!(!spline_falls(above, &[0.3, above]));
+}
+
+// The end of a spline has no tolerance, as for any other move: falls too small to see in one move add up
+// over a program, here to 0.0009 mm.
+#[test]
+fn a_spline_that_ends_lower_by_any_amount_is_reported() {
+    assert!(spline_falls(0.4, &[0.4, 0.4 - 9e-7]));
+
+    let chain: Vec<String> = (1..=1000)
+        .map(|i| {
+            let z = 0.4 - f64::from(i) * 9e-7;
+            format!(r#"{{"op":"spline","points":[[{i},0,{z:?}]]}}"#)
+        })
+        .collect();
+    let (_, z) = monotonic_z_findings(&format!(
+        r#"[{{"op":"geometry","width":0.6,"height":0.2}},{{"op":"extruder","on":true}},
+            {{"op":"move","x":0,"y":0,"z":0.4}},{}]"#,
+        chain.join(",")
+    ));
+    assert_eq!(z.len(), 1000);
+}
+
+// The last control point counts too: these splines do not end below their start, only below their highest
+// point. In the second the curve peaks exactly at 0.5, so nothing but the last point shows the fall.
+#[test]
+fn a_spline_that_ends_below_its_highest_point_is_not_monotonic() {
+    assert!(spline_falls(0.2, &[0.5, 0.4]));
+    assert!(spline_falls(0.2, &[0.5, 0.2]));
+}
+
+// The tolerance inside a spline is 1e-6 mm, from both sides.
+#[test]
+fn a_fall_in_a_spline_counts_above_a_millionth_of_a_millimetre() {
+    // The lowest place is the control point itself. The heights are exact in binary, so the turning
+    // point there lies exactly on the end of the span and only the control point can show the fall.
+    let step = 2f64.powi(-24);
+    assert!(!spline_falls(0.25, &[0.25 - 16.0 * step, 0.25])); // 0.95e-6 mm
+    assert!(spline_falls(0.25, &[0.25 - 17.0 * step, 0.25])); // 1.01e-6 mm
+
+    // The lowest place is a turning point, 2/27 of the climb below control points that never fall.
+    assert!(!spline_falls(0.25, &[0.25, 0.25 + 1.28e-5])); // 0.95e-6 mm
+    assert!(spline_falls(0.25, &[0.25, 0.25 + 1.42e-5])); // 1.05e-6 mm
+}
+
+// A fall is measured from the highest place so far, so steps too small to count one by one add up.
+#[test]
+fn a_slow_fall_of_many_small_steps_in_a_spline_counts() {
+    let mut heights: Vec<f64> = (1..=30).map(|i| 0.25 - f64::from(i) * 1e-7).collect();
+    heights.push(0.25);
+    assert!(spline_falls(0.25, &heights));
+}
+
+// A spline that ends lower is reported once, in the words used for a straight move. An arc needs no
+// look inside: its Z is linear in the angle, so its two ends decide.
+#[test]
+fn a_move_that_ends_lower_is_reported_as_before() {
+    let head = r#"{"op":"geometry","width":0.6,"height":0.2},{"op":"extruder","on":true}"#;
+    for (z0, op, expected) in [
+        (
+            "0.4",
+            r#"{"op":"spline","points":[[10,0,0.1],[20,0,0.2]]}"#,
+            true,
+        ),
+        (
+            "0.4",
+            r#"{"op":"arc","cx":5,"cy":0,"x":10,"y":0,"z":0.2,"clockwise":false}"#,
+            true,
+        ),
+        (
+            "0.2",
+            r#"{"op":"arc","cx":5,"cy":0,"x":10,"y":0,"z":0.4,"clockwise":false}"#,
+            false,
+        ),
+    ] {
+        let (_, z) = monotonic_z_findings(&format!(
+            r#"[{head},{{"op":"move","x":0,"y":0,"z":{z0}}},{op}]"#
+        ));
+        let want = vec![(Some(1), "Z decreases from 0.4 to 0.2".to_string())];
+        assert_eq!(z, if expected { want } else { vec![] }, "{op}");
+    }
+}
+
 // Structural invariant (always on): a travel must not deposit material. Advisory, not fatal — the
 // flag disagreeing with the volume is a modelling inconsistency, and on the firmware these programs
 // run a `G0` carrying an `E` word extrudes exactly as commanded (see `RuleId::default_severity`).
