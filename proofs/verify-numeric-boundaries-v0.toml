@@ -162,7 +162,7 @@ hash_mode = "file"
 # `segment-length`, `filament-consistency` and `arc-radius` are untouched. Everything else is exact: presence
 # tests on optional values, `speed == 0` for a feedrate that is not stated, and `length > 0` as before. The
 # lower bound for `travel-without-retraction` is the distance over the known axes and carries no tolerance.
-sha256 = "e9b1b55ab62fbfd9c6b6a949fc0fe611e8a94a539ec7e92d2f7511a9d57b1daa"
+sha256 = "ac99b9d0e231bd2e10aeca5fc82e44766990366a21e41a415f850a2856fa1137"
 
 [[source]]
 # The collision rule lives in its own file and is not wired into `Report`; pinning it keeps its

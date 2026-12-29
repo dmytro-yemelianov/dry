@@ -41,6 +41,27 @@
       "segment": 5,
       "source_line": 15,
       "message": "extruding at nozzle temperature 210 (< 230 °C)"
+    },
+    {
+      "rule": "not-checked",
+      "severity": "warning",
+      "segment": 0,
+      "source_line": 10,
+      "message": "bounds was not checked on 1 move: its X position is unknown"
+    },
+    {
+      "rule": "not-checked",
+      "severity": "warning",
+      "segment": 0,
+      "source_line": 10,
+      "message": "bounds was not checked on 1 move: its Y position is unknown"
+    },
+    {
+      "rule": "not-checked",
+      "severity": "warning",
+      "segment": 0,
+      "source_line": 10,
+      "message": "monotonic-z was not checked on 1 move: its start Z is unknown"
     }
   ],
   "error_count": 4,
@@ -63,6 +84,7 @@
     "negative-quantity",
     "segment-length",
     "arc-length",
-    "filament-consistency"
+    "filament-consistency",
+    "not-checked"
   ]
 }

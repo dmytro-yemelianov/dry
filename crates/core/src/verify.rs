@@ -2348,6 +2348,7 @@ mod tests {
                 // Staged: promoted to Error one minor release after landing (design §8).
                 "filament-consistency",
                 "rotary-feed",
+                "not-checked",
             ]
         );
     }
@@ -2377,6 +2378,7 @@ mod tests {
                 "segment-length",
                 "arc-length",
                 "filament-consistency",
+                "not-checked",
             ],
             "the always-on structural set changed"
         );
@@ -2395,7 +2397,7 @@ mod tests {
             8,
             "error-severity always-on rules: {can_fail:?}"
         );
-        assert_eq!(RuleId::ALL.len(), 28);
+        assert_eq!(RuleId::ALL.len(), 29);
     }
 
     #[test]
@@ -2422,14 +2424,14 @@ mod tests {
         assert!(RuleId::ALL.into_iter().all(|r| r.is_evaluated(&c)));
 
         // The point of `rules_evaluated`: "clean" under 12 rules is a different claim from "clean"
-        // under 28, and until H1.3 the two reports were byte-identical.
+        // under 29, and until H1.3 the two reports were byte-identical.
         let tp = Toolpath {
             version: 0,
             meta: None,
             segments: Vec::new(),
         };
-        assert_eq!(verify(&tp, &Contracts::default()).rules_evaluated.len(), 11);
-        assert_eq!(verify(&tp, &c).rules_evaluated.len(), 28);
+        assert_eq!(verify(&tp, &Contracts::default()).rules_evaluated.len(), 12);
+        assert_eq!(verify(&tp, &c).rules_evaluated.len(), 29);
     }
 
     /// A rotary contract that states a limit but not the one a rule needs must leave that rule

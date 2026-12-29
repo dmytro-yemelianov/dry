@@ -36,6 +36,7 @@
     "segment-length",
     "arc-length",
     "filament-consistency",
-    "laser-power-during-travel"
+    "laser-power-during-travel",
+    "not-checked"
   ]
 }

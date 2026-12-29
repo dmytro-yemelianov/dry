@@ -402,10 +402,15 @@ fn an_unknown_start_is_reported_as_flow_not_checked() {
     for word in ["G0", "G1"] {
         let gcode = format!("M83\n{word} X10 Y0 Z0.2 E50 F6000\n");
         let r = review(&gcode, &max_flow(10.0));
-        let found = messages(&r, RuleId::UnmodeledGcode);
-        assert_eq!(found.len(), 1, "{word}: {:?}", r.findings);
-        assert!(found[0].contains("flow was not checked"), "{}", found[0]);
-        assert!(found[0].contains("X, Y, Z"), "{}", found[0]);
+        let found = messages(&r, RuleId::NotChecked);
+        assert_eq!(found.len(), 3, "{word}: {:?}", r.findings);
+        for (message, axis) in found.iter().zip(["X", "Y", "Z"]) {
+            assert!(message.starts_with("max-flow was not checked"), "{message}");
+            assert!(
+                message.contains(&format!("start {axis} is unknown")),
+                "{message}"
+            );
+        }
         assert_eq!(count(&r, RuleId::MaxFlow), 0, "no rate was computed");
         assert!(r.ok(), "not checked is a warning, not a violation");
     }
@@ -416,14 +421,14 @@ fn an_unknown_start_is_reported_as_flow_not_checked() {
         &max_flow(10.0),
     );
     assert_eq!(count(&r, RuleId::MaxFlow), 1);
-    assert_eq!(count(&r, RuleId::UnmodeledGcode), 0);
+    assert_eq!(count(&r, RuleId::NotChecked), 0);
 }
 
 /// Only the axis that moves from an unknown position is named.
 #[test]
 fn flow_not_checked_names_the_unknown_axis() {
     let r = review("M83\nG0 Z0.2 F6000\nG1 X10 E50\n", &max_flow(10.0));
-    let found = messages(&r, RuleId::UnmodeledGcode);
+    let found = messages(&r, RuleId::NotChecked);
     assert_eq!(found.len(), 1, "{:?}", r.findings);
     assert!(found[0].contains("start X is unknown"), "{}", found[0]);
 }
@@ -435,20 +440,23 @@ fn a_missing_feedrate_is_reported_as_flow_not_checked() {
     for word in ["G0", "G1"] {
         let gcode = format!("M83\nG1 X0 Y0 Z0.2\n{word} X10 E50\n");
         let r = review(&gcode, &max_flow(10.0));
-        let found = messages(&r, RuleId::UnmodeledGcode);
+        let found = messages(&r, RuleId::NotChecked);
         assert_eq!(found.len(), 1, "{word}: {:?}", r.findings);
-        assert!(found[0].contains("flow was not checked"), "{}", found[0]);
-        assert!(found[0].contains("no feedrate"), "{}", found[0]);
-        assert!(!found[0].contains("unknown"), "{}", found[0]);
+        assert!(
+            found[0].starts_with("max-flow was not checked"),
+            "{}",
+            found[0]
+        );
+        assert!(found[0].contains("feedrate is unknown"), "{}", found[0]);
         assert!(r.ok());
     }
 
-    // Both reasons at once are one finding that names both.
+    // Both reasons at once are two findings, one for each value.
     let r = review("M83\nG1 X10 E50\n", &max_flow(10.0));
-    let found = messages(&r, RuleId::UnmodeledGcode);
-    assert_eq!(found.len(), 1, "{:?}", r.findings);
+    let found = messages(&r, RuleId::NotChecked);
+    assert_eq!(found.len(), 2, "{:?}", r.findings);
     assert!(found[0].contains("start X is unknown"), "{}", found[0]);
-    assert!(found[0].contains("no feedrate"), "{}", found[0]);
+    assert!(found[1].contains("feedrate is unknown"), "{}", found[1]);
 }
 
 /// The negative controls, from an unknown start and then without a feedrate: a prime and a retraction have no path to measure,
@@ -473,10 +481,7 @@ fn flow_not_checked_ignores_primes_retractions_travels_and_no_ceiling() {
         assert!(r.evaluated(RuleId::MaxFlow));
         // An extruding `G0` keeps its own `travel-extrudes` warning.
         assert_eq!(
-            (
-                count(&r, RuleId::UnmodeledGcode),
-                count(&r, RuleId::MaxFlow)
-            ),
+            (count(&r, RuleId::NotChecked), count(&r, RuleId::MaxFlow)),
             (0, 0),
             "{gcode}: {:?}",
             r.findings
