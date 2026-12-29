@@ -85,6 +85,14 @@ jobs:
         id: test
         continue-on-error: true
         run: cargo test --workspace --all-features --locked
+      # The same flags as above, so nothing is built again.
+      - name: cargo knows every test that docs/system.md names
+        id: system_tests
+        continue-on-error: true
+        run: |
+          list=$(mktemp)
+          cargo test --workspace --all-features --locked -- --list > "$list" 2>&1
+          python3 tools/check_system.py --listed "$list"
       - name: validate formal proof claims registry
         id: proof_claims
         continue-on-error: true
@@ -143,6 +151,7 @@ jobs:
             clippy-wasm=${{ steps.clippy_wasm.outcome }}
             wasm-bindgen-install=${{ steps.wasm_bindgen.outcome }}
             test=${{ steps.test.outcome }}
+            system-tests=${{ steps.system_tests.outcome }}
             proof-claims=${{ steps.proof_claims.outcome }}
             license-headers=${{ steps.license_headers.outcome }}
             capability-parity=${{ steps.capability_parity.outcome }}
