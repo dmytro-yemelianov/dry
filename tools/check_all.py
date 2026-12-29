@@ -5,19 +5,24 @@
   tools/check_all.py --job core      only the named job (repeatable)
   tools/check_all.py --list          print what would run and what is left to CI
 
-Jobs run side by side in lanes; the jobs of one lane share build outputs, so they run in order. The
+The steps that need no build and take seconds (CHEAP) run first, the format check of a mixed step too; if one
+fails, every one of them is still run and listed, and nothing else starts. Only one run a worktree.
+
+Then jobs run side by side in lanes; the jobs of one lane share build outputs, so they run in order. The
 steps of a job run in CI's order and stop at a failure unless CI continues there. The Rust version is
 CI's; Node and Python are the local ones. Pinned tools that CI installs with `cargo install` or `pip`
 go to a private folder, never to ~/.cargo or the system.
 
-A full run in which every step passed on a clean tree writes the stamp
-<git common dir>/dry-checked/<commit>. tools/hooks/pre-push asks for it. What only CI can run (Lean,
+A full run in which every step passed writes the stamp
+<git common dir>/dry-checked/<commit>, if the tree was clean at the start and at the end and HEAD did not move.
+A file changed and put back during the run is not seen. tools/hooks/pre-push asks for it. What only CI can run (Lean,
 the LinuxCNC and KRL interpreters) is listed at the end and is not covered by the stamp.
 
 Needs ruby (its standard YAML reader; tools/check_dependabot_policy.rb needs it too), cargo and node.
 Exit: 0 every step passed, 1 a step failed, 2 usage or environment error.
 """
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -46,6 +51,9 @@ CI_ONLY_JOBS = {
     "klipper": "builds Klipper, on Linux only (tools/klipper_check.sh)",
     "krl": "needs a JRE and the external grammar (tools/krl_check.sh)",
 }
+FORMAT = re.compile(r"cargo fmt( --all)? --check")
+CHEAP = re.compile(FORMAT.pattern + r"|python3 tools/metrics\.py check|python3 tools/check_system\.py|"
+                   r"base=\$\(bash tools/test_weakening_base\.sh\)\n\s*python3 tools/check_test_weakening\.py .*(\\\n.*)*")
 CI_ONLY_STEPS = {
     "check executable Lean proof fixtures": "needs the Lean toolchain (formal/)",
 }
@@ -139,29 +147,54 @@ def prepare(tools, rust):
     return env
 
 
+def cheap_first(jobs):
+    """-> ([(job, step)] to run before all others, {job: [step]} left). A step that does more than check the
+    format stays where it is, whole, and only its format lines are also run first."""
+    first, rest = [], {}
+    for job, steps in jobs.items():
+        rest[job] = []
+        for step in steps:
+            if CHEAP.fullmatch(step["cmd"].strip()):
+                first.append((job, step))
+                continue
+            rest[job].append(step)
+            lines = [x for x in step["cmd"].splitlines() if FORMAT.fullmatch(x.strip())]
+            if lines:
+                first.append((job, {**step, "name": f"{step['name']} (format, run early)", "cmd": "\n".join(lines)}))
+    return first, rest
+
+
+def run_step(job, step, log, env, rows, lock):
+    """Run one step, record it, and say whether it failed."""
+    start = time.time()
+    with open(log, "w") as out:
+        try:
+            code = subprocess.run(["bash", "-e", "-c", step["cmd"]], cwd=ROOT / step["dir"],
+                                  env=step_env(step, env), stdout=out, stderr=subprocess.STDOUT,
+                                  stdin=subprocess.DEVNULL).returncode
+        except OSError as e:  # for example a step folder that does not exist
+            out.write(f"{e}\n")
+            code = 1
+    verdict = "FAIL" if code else "PASS"
+    with lock:
+        rows.append((job, step["name"], verdict, int(time.time() - start), log, None))
+        print(f"{verdict}  {int(time.time() - start):4d}s  {job}: {step['name']}", flush=True)
+    return code != 0
+
+
+def not_run(job, step, why, rows, lock):
+    with lock:
+        rows.append((job, step["name"], "NOT RUN", 0, None, why))
+
+
 def run_lane(lane, jobs, env, logs, rows, lock):
     for job in lane:
-        stop = False
+        stop = None
         for n, step in enumerate(jobs.get(job, []), 1):
             if stop:
-                with lock:
-                    rows.append((job, step["name"], "NOT RUN", 0, None))
-                continue
-            log, start = logs / f"{job}-{n:02d}.log", time.time()
-            with open(log, "w") as out:
-                try:
-                    code = subprocess.run(["bash", "-e", "-c", step["cmd"]], cwd=ROOT / step["dir"],
-                                          env=step_env(step, env), stdout=out, stderr=subprocess.STDOUT,
-                                          stdin=subprocess.DEVNULL).returncode
-                except OSError as e:  # for example a step folder that does not exist
-                    out.write(f"{e}\n")
-                    code = 1
-            failed = code != 0
-            stop = failed and not step.get("go_on")
-            verdict = "FAIL" if failed else "PASS"
-            with lock:
-                rows.append((job, step["name"], verdict, int(time.time() - start), log))
-                print(f"{verdict}  {int(time.time() - start):4d}s  {job}: {step['name']}", flush=True)
+                not_run(job, step, stop, rows, lock)
+            elif run_step(job, step, logs / f"{job}-{n:02d}.log", env, rows, lock) and not step.get("go_on"):
+                stop = f"{job}: {step['name']} failed"
 
 
 def git(*args):
@@ -193,22 +226,46 @@ def main(argv):
             print(f"CI only: {what} ({why})")
         return 0
 
+    gitdir = Path(git("rev-parse", "--path-format=absolute", "--git-dir"))
+    with open(gitdir / "dry-check.lock", "a") as held:   # the lock goes with the process, however it ends
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("check_all: another run is active in this worktree", file=sys.stderr)
+            return 2
+        return run(args, jobs, skipped, rust)
+
+
+def moved():
+    """What changes when HEAD moves, also when it comes back."""
+    return git("rev-parse", "HEAD"), git("reflog", "show", "--format=%H %gs", "HEAD")
+
+
+def run(args, jobs, skipped, rust):
     common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
-    head, dirty = git("rev-parse", "HEAD"), git("status", "--porcelain")
+    before, dirty = moved(), git("status", "--porcelain")
+    head = before[0]
     logs = Path(tempfile.mkdtemp(prefix="dry-check-"))
     print(f"check_all: logs in {logs}", flush=True)
     env, rows, lock = prepare(common / "dry-check-tools", rust), [], threading.Lock()
-    lanes = [threading.Thread(target=run_lane, args=(lane, jobs, env, logs, rows, lock)) for lane in LANES]
-    for t in lanes:
-        t.start()
-    for t in lanes:
-        t.join()
+    first, rest = cheap_first(jobs)
+    failed = [run_step(job, step, logs / f"first-{n:02d}-{job}.log", env, rows, lock) for n, (job, step) in enumerate(first, 1)]
+    if any(failed):
+        for job, steps in rest.items():
+            for step in steps:
+                not_run(job, step, "a cheap step failed", rows, lock)
+    else:
+        lanes = [threading.Thread(target=run_lane, args=(lane, rest, env, logs, rows, lock)) for lane in LANES]
+        for t in lanes:
+            t.start()
+        for t in lanes:
+            t.join()
 
     bad = [r for r in rows if r[2] != "PASS"]
-    ran = len(rows) == sum(len(s) for s in jobs.values())
+    ran = len(rows) == len(first) + sum(len(s) for s in rest.values())
     print()
-    for job, name, verdict, _, log in bad:
-        print(f"{verdict}  {job}: {name}" + (f"  ({log})" if log else ""))
+    for job, name, verdict, _, log, why in bad:
+        print(f"{verdict}  {job}: {name}  ({log or why})")
         if log:
             print("\n".join("    " + l for l in log.read_text(errors="replace").splitlines()[-15:]))
     for what, why in skipped:
@@ -219,7 +276,7 @@ def main(argv):
     print(f"check_all: all {len(rows)} steps passed")
     if args.job:
         print("check_all: only some jobs ran, no stamp written")
-    elif dirty or git("status", "--porcelain") or git("rev-parse", "HEAD") != head:
+    elif dirty or git("status", "--porcelain") or moved() != before:
         print("check_all: the tree was not clean or HEAD moved during the run, no stamp written")
     else:
         (common / "dry-checked").mkdir(exist_ok=True)

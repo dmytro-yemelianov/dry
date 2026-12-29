@@ -1,5 +1,5 @@
 {
- "collected_at": "2026-12-29T18:09Z",
+ "collected_at": "2026-12-29T18:45Z",
  "pull_requests": {
   "397": {
    "opened": "2026-12-28T23:46:16Z",
@@ -34,7 +34,9 @@
      "seconds": 14
     }
    ],
-   "open_defects": 3
+   "open_defects": 3,
+   "found": null,
+   "fixed": null
   },
   "398": {
    "opened": "2026-12-29T00:48:21Z",
@@ -69,7 +71,9 @@
      "seconds": 17
     }
    ],
-   "open_defects": 3
+   "open_defects": 3,
+   "found": [],
+   "fixed": []
   },
   "399": {
    "opened": "2026-12-29T01:23:40Z",
@@ -122,7 +126,19 @@
      "seconds": 1565
     }
    ],
-   "open_defects": 6
+   "open_defects": 6,
+   "found": [
+    "F28",
+    "F29",
+    "F30",
+    "F31",
+    "F32",
+    "F33"
+   ],
+   "fixed": [
+    "F1",
+    "F2"
+   ]
   },
   "400": {
    "opened": "2026-12-29T02:17:10Z",
@@ -175,7 +191,14 @@
      "seconds": 1350
     }
    ],
-   "open_defects": 7
+   "open_defects": 7,
+   "found": [
+    "F34",
+    "F35"
+   ],
+   "fixed": [
+    "F4"
+   ]
   },
   "401": {
    "opened": "2026-12-29T03:08:59Z",
@@ -228,7 +251,13 @@
      "seconds": 1312
     }
    ],
-   "open_defects": 8
+   "open_defects": 8,
+   "found": [
+    "F37"
+   ],
+   "fixed": [
+    "F3"
+   ]
   },
   "404": {
    "opened": "2026-12-29T11:08:53Z",
@@ -269,7 +298,9 @@
      "seconds": 253
     }
    ],
-   "open_defects": 8
+   "open_defects": 8,
+   "found": [],
+   "fixed": []
   },
   "405": {
    "opened": "2026-12-29T12:02:13Z",
@@ -322,7 +353,12 @@
      "seconds": 284
     }
    ],
-   "open_defects": 8
+   "open_defects": 8,
+   "found": [
+    "F38",
+    "F39"
+   ],
+   "fixed": []
   },
   "406": {
    "opened": "2026-12-29T12:58:22Z",
@@ -363,7 +399,21 @@
      "conclusion": "success",
      "seconds": 17
     }
-   ]
+   ],
+   "found": [
+    "F41",
+    "F42",
+    "F43",
+    "F44",
+    "F46",
+    "F47",
+    "F48",
+    "F49",
+    "F50",
+    "F51",
+    "F52"
+   ],
+   "fixed": []
   },
   "409": {
    "opened": "2026-12-29T13:13:26Z",
@@ -398,7 +448,9 @@
      "conclusion": "success",
      "seconds": 28
     }
-   ]
+   ],
+   "found": [],
+   "fixed": []
   },
   "410": {
    "opened": "2026-12-29T16:06:49Z",
@@ -433,7 +485,17 @@
      "conclusion": "success",
      "seconds": 14
     }
-   ]
+   ],
+   "found": [
+    "F53",
+    "F54",
+    "F55",
+    "F56",
+    "F57",
+    "F58",
+    "F59"
+   ],
+   "fixed": []
   },
   "412": {
    "opened": "2026-12-29T17:40:43Z",
@@ -442,6 +504,18 @@
    "removed": 356,
    "first_commit": "2026-12-29T16:41:53Z",
    "open_defects": 16,
+   "found": [
+    "F69",
+    "F71",
+    "F72"
+   ],
+   "fixed": [
+    "F28",
+    "F29",
+    "F30",
+    "F31"
+   ],
+   "full_checks": null,
    "review_rounds": 3,
    "runs": [
     {
