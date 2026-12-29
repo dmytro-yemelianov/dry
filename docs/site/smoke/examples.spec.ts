@@ -173,17 +173,16 @@ async function openStudio(page: Page) {
     timeout: 30_000,
   });
   const tab = (name: string) => page.getByRole('button', { name, exact: true }).click();
-  return { tab, download: page.getByRole('button', { name: 'Download', exact: true }) };
-}
-
-test('studio exports every built-in sample (#402)', async ({ page }) => {
-  const { tab, download } = await openStudio(page);
   const exportWithMacros = async () => {
     await tab('Export');
     await page.locator('#exportFormat').selectOption('gcode-macros');
     await page.locator('#macro-relativeE').check();
   };
+  return { tab, exportWithMacros, download: page.getByRole('button', { name: 'Download', exact: true }) };
+}
 
+test('studio exports every built-in sample (#402)', async ({ page }) => {
+  const { tab, exportWithMacros, download } = await openStudio(page);
   for (const sample of ['3D Benchy Hull', 'Voron Calibration Cube', 'TPU High-Sealing Gasket', 'High-Speed Voronoi']) {
     await tab('Optimizer');
     await page.locator('.sample-select-btn', { hasText: sample }).click();
@@ -213,9 +212,11 @@ test('studio refuses the wrong macros (#402)', async ({ page }) => {
 
 // The purge line's E values are absolute; the sample's are relative. No export may hold both.
 test('studio refuses to export a purge line with a sample of the other E mode (#402)', async ({ page }) => {
-  const { tab, download } = await openStudio(page);
+  const { tab, exportWithMacros, download } = await openStudio(page);
   await tab('Optimizer');
   await page.locator('.sample-select-btn', { hasText: 'High-Speed Voronoi' }).click();
+  await exportWithMacros();
+  await expect(download).toBeEnabled();   // so the macro alone is what the export refuses below
   await tab('Macros');
   await page.locator('.sample-select-btn', { hasText: 'Adaptive Purge Line' }).click();
   await page.locator('.opt-mode-btn', { hasText: 'marlin' }).click();
