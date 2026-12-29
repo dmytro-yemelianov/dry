@@ -44,7 +44,8 @@
     "segment-length",
     "arc-length",
     "filament-consistency",
-    "bead-volume"
+    "bead-volume",
+    "not-checked"
   ],
   "contracts": {
     "monotonic_z": false,

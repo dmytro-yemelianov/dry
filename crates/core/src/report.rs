@@ -303,7 +303,8 @@ pub struct RewriteSpanResult {
     pub segment_count_before: usize,
     /// Segment count of the span after the (accepted) rewrite, or unchanged when rejected.
     pub segment_count_after: usize,
-    /// The error rule ids the rewrite would have introduced (empty when accepted).
+    /// The error rule ids the rewrite would have introduced (empty when accepted), and `not-checked` if it
+    /// would have hidden one.
     pub new_error_rules: Vec<String>,
 }
 

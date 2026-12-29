@@ -34,7 +34,8 @@
     "negative-quantity",
     "segment-length",
     "arc-length",
-    "filament-consistency"
+    "filament-consistency",
+    "not-checked"
   ],
   "contracts": {
     "monotonic_z": false,

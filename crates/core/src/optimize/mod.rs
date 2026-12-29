@@ -24,7 +24,7 @@ mod tests;
 
 use crate::ir::Toolpath;
 use crate::profile::MachineKinematics;
-use crate::verify::Contracts;
+use crate::verify::{errors_and_unchecked, errors_by_declared_length, Contracts, RuleId};
 
 pub use self::adaptive_speed::{
     adaptive_speed, adaptive_speed_with_kinematics, adaptive_speed_with_params,
@@ -126,37 +126,36 @@ pub struct GatedResult {
     pub toolpath: Toolpath,
     /// Whether the rewrite was accepted (introduced no new error rule).
     pub accepted: bool,
-    /// The error rule ids the rewrite would have *introduced* (empty when accepted).
+    /// The error rule ids the rewrite would have *introduced* (empty when accepted), and `not-checked` if
+    /// it would have hidden one.
     pub new_error_rules: Vec<String>,
 }
 
 /// Run the pipeline for `mode` and accept the result only if it introduces no **new** error rule
 /// relative to the input under `contracts`. Pre-existing input errors do not block; new warning-only
-/// findings do not block. On rejection the input is returned verbatim, with the offending rule ids in
-/// `new_error_rules`. Apply this per motion span so a rejected span passes through while its neighbours
-/// are still rewritten.
+/// findings do not block, with one exception: a rule that gives errors and can no longer be checked for
+/// want of a value that the input did not need (`not-checked`). Where the start of a move is unknown in
+/// both, `max-flow` and `bead-volume` are compared by its declared length. On rejection the input is
+/// returned verbatim, with the offending rule ids in `new_error_rules`. Apply this per motion span so a
+/// rejected span passes through while its neighbours are still rewritten.
 pub fn apply_gated(
     tp: &Toolpath,
     contracts: &Contracts,
     mode: OptimizeMode,
     kinematics: Option<&MachineKinematics>,
 ) -> GatedResult {
-    use crate::verify::{verify, Severity};
-    use std::collections::BTreeSet;
-
-    let error_rules = |tp: &Toolpath| -> BTreeSet<String> {
-        verify(tp, contracts)
-            .findings
-            .iter()
-            .filter(|f| f.severity == Severity::Error)
-            .map(|f| f.rule.clone())
-            .collect()
-    };
-
-    let pre_errors = error_rules(tp);
     let rewritten = pipeline_for(mode, tp, kinematics);
-    let post_errors = error_rules(&rewritten);
-    let new_error_rules: Vec<String> = post_errors.difference(&pre_errors).cloned().collect();
+    let (pre_errors, pre_unchecked) = errors_and_unchecked(tp, contracts);
+    let (mut new_errors, post_unchecked) = errors_and_unchecked(&rewritten, contracts);
+    let pre_declared = errors_by_declared_length(tp, contracts);
+    new_errors.extend(&errors_by_declared_length(&rewritten, contracts) - &pre_declared);
+    new_errors.retain(|rule| !pre_errors.contains(rule));
+    if !post_unchecked.is_subset(&pre_unchecked) {
+        new_errors.insert(RuleId::NotChecked);
+    }
+    let mut new_error_rules: Vec<String> =
+        new_errors.iter().map(|r| r.as_str().to_string()).collect();
+    new_error_rules.sort_unstable();
 
     if new_error_rules.is_empty() {
         GatedResult {

@@ -158,7 +158,10 @@ circle, and the gate accepted it. Arcs already in the source are kept as arcs.
 The rewrite is applied **per source motion span** and is *gated* against the verifier (§2): a span's
 rewrite is accepted only when it introduces **no new error rule** relative to the same span's input under
 the active contracts. Pre-existing input errors do not block the rewrite, and new *warning*-only findings
-do not block it; a rejected span passes through verbatim while its neighbours are still rewritten.
+do not block it. One warning does: if a rule that gives errors can no longer be checked because of a value that
+the input did not need, an error could hide there, so the span is rejected with `not-checked`. If the input could
+not be checked there either, the rewrite may still not make it worse: `max-flow` and `bead-volume` of a move from
+an unknown start are compared by its declared length; a rejected span passes through verbatim while its neighbours are still rewritten.
 Because `balanced`/`max` change feedrates, travel order and Z, the gate is what makes them safe to expose:
 e.g. `balanced` is rejected on a span where `adaptive_speed` would scale a junction feedrate below a
 `speed_range` minimum (a new `speed` error), and `max` is rejected on a span where `z_hop`'s lowering

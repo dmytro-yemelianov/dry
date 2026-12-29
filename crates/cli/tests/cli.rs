@@ -295,6 +295,112 @@ fn upload_print_exits_nonzero_when_moonraker_does_not_start_the_job() {
         .contains("Moonraker rejected the request: print start response reported failure"));
 }
 
+/// `upload --print` with a profile, every limit and a Moonraker that accepts everything. Returns the exit
+/// code, the requested paths and what was written to stderr.
+#[cfg(feature = "moonraker")]
+fn upload_and_print(name: &str, gcode: &str) -> (Option<i32>, Vec<String>, String) {
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let file = temp_path(name);
+    std::fs::write(&file, gcode).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let done = Arc::new(AtomicBool::new(false));
+    let server = std::thread::spawn({
+        let done = done.clone();
+        move || {
+            let mut paths = Vec::new();
+            for stream in listener.incoming() {
+                if done.load(Ordering::SeqCst) {
+                    break;
+                }
+                let mut stream = stream.unwrap();
+                let request = read_http_request(&mut stream);
+                paths.push(request.split(' ').nth(1).unwrap().to_string());
+                let body = match paths.len() {
+                    1 => r#"{"item":{"path":"part.gcode"}}"#,
+                    _ => r#"{"result":"ok"}"#,
+                };
+                write_json_response(&mut stream, body);
+            }
+            paths
+        }
+    });
+    let profile = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../spec/examples/profiles/prusa-mk4-pla.json");
+    let out = Command::new(bin())
+        .args([
+            "upload",
+            file.to_str().unwrap(),
+            "--moonraker",
+            &format!("http://{address}"),
+            "--print",
+            "--monotonic-z",
+            "--profile",
+            profile.to_str().unwrap(),
+        ])
+        .env("DRY_LICENSE", team_token().trim())
+        .env("DRY_LICENSE_ALLOW_TEST_KEY", "1")
+        .output()
+        .unwrap();
+    // The last connection only wakes the server up.
+    done.store(true, Ordering::SeqCst);
+    std::net::TcpStream::connect(address).unwrap();
+    let paths = server.join().unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    (out.status.code(), paths, stderr)
+}
+
+/// The first moves of a file state its axes one after another. That is no missing check, so a clean file
+/// starts: one as a slicer writes it, and one that Dry wrote (#411).
+#[cfg(feature = "moonraker")]
+#[test]
+fn upload_print_starts_a_clean_file() {
+    let slicer = "M104 S210\nM109 S210\nG90\nM83\nG1 Z0.2 F9000\nG1 X10 Y10\nG1 X60 E1.5 F1200\n\
+                  G1 E-0.8 F2100\nG1 X10 Y20 F9000\nG1 E0.8 F2100\nG1 X60 E1.5 F1200\n";
+    let design: dry_core::Design = serde_json::from_str(
+        r#"{"ops":[{"op":"temperature","nozzle":210},{"op":"extruder","on":false},
+            {"op":"move","x":10,"y":10,"z":0.2},{"op":"extruder","on":true},{"op":"move","x":50}]}"#,
+    )
+    .unwrap();
+    let tp = dry_core::resolve(&design, &dry_core::ResolveParams::default());
+    let lines = dry_core::emit_stream(
+        tp.segments.into_iter().map(Ok),
+        &dry_core::EmitParams::default(),
+    )
+    .unwrap();
+    for (name, gcode) in [
+        ("upload_clean_slicer.gcode", slicer.to_string()),
+        ("upload_clean_dry.gcode", lines.join("\n") + "\n"),
+    ] {
+        let (code, paths, stderr) = upload_and_print(name, &gcode);
+        assert_eq!(code, Some(0), "{gcode}\n{stderr}");
+        assert_eq!(
+            paths,
+            ["/server/files/upload", "/printer/print/start"],
+            "{stderr}"
+        );
+    }
+}
+
+/// A file that prints before it states where it is cannot be checked, and does not start by itself.
+#[cfg(feature = "moonraker")]
+#[test]
+fn upload_print_does_not_start_a_file_with_an_unchecked_rule() {
+    let gcode = "M104 S210\nM83\nG1 X10 Y10 F6000\nG1 X60 E1.5 F1200\n";
+    let (code, paths, stderr) = upload_and_print("upload_unchecked.gcode", gcode);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(paths.is_empty(), "{paths:?}");
+    assert!(
+        stderr.contains("bounds was not checked on 1 move: its Z position is unknown"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("auto-print blocked because warning findings are present"));
+}
+
 #[test]
 fn emit_reproduces_the_fixture_gcode() {
     let path = fixture("gcode", "square");
@@ -1503,6 +1609,54 @@ fn review_gcode_reports_unmodeled_commands_in_json() {
     }));
 }
 
+/// A check that could not be made names its line and leaves the exit code alone; what is known is still
+/// judged (#411). The same through `verify` on the imported IR.
+#[test]
+fn a_check_that_was_not_made_is_reported_and_does_not_fail_the_file() {
+    let stem = format!("dry-cli-not-checked-{}", std::process::id());
+    let input = std::env::temp_dir().join(format!("{stem}.gcode"));
+    let ir = std::env::temp_dir().join(format!("{stem}.json"));
+    for (last, ok) in [("X10", true), ("X500", false)] {
+        std::fs::write(&input, format!("G28\nM83\nG1 {last} E1 F600\n")).unwrap();
+        let imported = Command::new(bin())
+            .args(["import-gcode", input.to_str().unwrap(), "-o"])
+            .arg(&ir)
+            .output()
+            .unwrap();
+        assert!(imported.status.success());
+        for (command, file) in [("review-gcode", &input), ("verify", &ir)] {
+            let out = Command::new(bin())
+                .args([command, file.to_str().unwrap(), "--json"])
+                .args(["--bounds", "0,200,0,200,0,200"])
+                .output()
+                .unwrap();
+            assert_eq!(out.status.success(), ok, "{command} {last}");
+            let report: Value = serde_json::from_slice(&out.stdout).expect("report JSON");
+            let findings = report["findings"].as_array().unwrap();
+            let of = |rule: &str| -> Vec<&Value> {
+                findings.iter().filter(|f| f["rule"] == rule).collect()
+            };
+            assert_eq!(of("bounds").is_empty(), ok, "{command} {last}");
+            let mut missing = of("not-checked");
+            missing.retain(|f| f["message"].as_str().unwrap().starts_with("bounds "));
+            assert_eq!(missing.len(), 2, "{command} {last}: {findings:?}");
+            for (finding, axis) in missing.iter().zip(["Y", "Z"]) {
+                assert_eq!(finding["severity"], "warning");
+                assert_eq!(finding["segment"], 0);
+                assert_eq!(
+                    finding["message"],
+                    format!("bounds was not checked on 1 move: its {axis} position is unknown")
+                );
+                if command == "review-gcode" {
+                    assert_eq!(finding["source_line"], 3);
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&input);
+    let _ = std::fs::remove_file(&ir);
+}
+
 /// Stock OrcaSlicer output for a Bambu X1C or a Prusa MK4 used to abort `review-gcode` and
 /// `trace-gcode` on the vendor macros in the machine start g-code — a hard exit before any report,
 /// on 4/4 measured files. Both constructs are here, with the moves they used to hide.
@@ -2640,9 +2794,8 @@ fn verify_runs_and_reports_findings() {
     // --json. `--bounds` is supplied here, so `bounds` is in force on top of the structural set.
     assert!(text.contains("segment(s) inspected"), "{text}");
     assert!(!text.contains("0 segment(s) inspected"), "{text}");
-    // 11 always-on structural rules + `bounds`. It was 12 + bounds until `laser-power-during-travel`
-    // was moved off the always-on set and onto `process.travel_must_be_dark`.
-    assert!(text.contains("12 rule(s) in force"), "{text}");
+    // 12 always-on rules + `bounds`. `not-checked` is one of them (#411).
+    assert!(text.contains("13 rule(s) in force"), "{text}");
 
     // out-of-bounds path should fail (non-zero exit code)
     let out_bad = Command::new(bin())

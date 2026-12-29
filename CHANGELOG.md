@@ -10,6 +10,14 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
 ## [Unreleased]
 
 ### Added
+- **`verify` says what it could not check.** The new rule `not-checked` (warning) names a rule in force that could not
+  judge some moves, the value that is unknown, the number of moves and the first of them. There is one finding for
+  each rule and value. Before, `bounds`, `speed`, `bead`, `bead-volume`, `monotonic-z`, the first-layer rules and
+  others skipped such moves in silence. An axis that the program has not stated yet is not reported while the machine
+  only travels, so a clean file gets no new warning. The finding itself does not change `ok` or exit codes, and
+  `rules_evaluated` has one entry more: 12 without contracts, 29 with all (#411).
+- **`upload --print` stops on `not-checked`,** as on any warning, so a few files that used to start need `--force` or a
+  correction: those that print before they state X, Y, Z or a feedrate that a limit of the profile or a flag needs (#411).
 - CI compares how Klipper understands each slicer corpus file before and after `rewrite-gcode --mode safe`:
   the same path, filament and speed, with every other command kept at its place. What a command does that
   Klipper does not know, such as Bambu's, is not checked (#395).
@@ -52,7 +60,7 @@ and in every SDK. Do not run programs that earlier versions made with them (#386
 - **`verify` and `review-gcode` no longer miss two unsafe moves.** An extruding `G0` below the minimum
   nozzle temperature is now a `cold-extrusion` error, as it already was for `G1`, so such a file now fails.
   The flow of a move cannot be checked against `--max-flow` when its start position is unknown, such as on
-  the first line of a file, or when no `F` came before it; the report now says so with an `unmodeled-gcode`
+  the first line of a file, or when no `F` came before it; the report now says so with a `not-checked`
   warning instead of "no findings". `upload --print` stops on that warning, as on any other. A move after
   homing (`G28`) is not covered yet: the importer keeps the position from before it (#383).
 - **Import no longer takes the `T` of a printer command for a tool change.** `M104 S200 T1` selected tool 1 and
@@ -71,6 +79,17 @@ and in every SDK. Do not run programs that earlier versions made with them (#386
   example from Z 0.2 through 0.2 to 0.4, so a design that passed before can now fail. A fall of 0.000001 mm or
   less inside a spline is taken for rounding and passes; because output is rounded, it can still appear as one
   0.000001 mm step in the G-code. The start and end of every move are compared exactly, as before (#384).
+- **`verify` no longer judges from a value it only partly knows.** These were false errors: `max-flow` and `bead-volume`
+  from the length of some axes only, retraction limits on a wipe from an unknown start, `speed` on a move without a
+  feedrate, `arc-length` with an unknown climb taken for 0, and `bounds` at 0 for a spline from an unknown start. They
+  are reported as `not-checked` now, or not at all for the last two. A file whose only errors were of this kind now
+  passes with a warning and exits 0. That includes `F0`, which the IR cannot tell from no feedrate. What is known is
+  still judged: `G1 X500` after `G28` stays a `bounds` error (#411).
+- **`verify` finds more where values are known.** `junction-velocity` also judges corners at an unknown Z that does not
+  move (#411).
+- **The gate of `rewrite-gcode`, `upload --rewrite` and `recommend` refuses a span** in which a rule that gives errors
+  can no longer be checked because of the rewrite, and names `not-checked` as the reason. It also refuses a slowed span
+  below `speed_range` that it used to accept when another move of the span had no feedrate (#411).
 
 ## [0.13.0] - 2026-12-28
 

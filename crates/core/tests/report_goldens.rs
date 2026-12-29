@@ -665,6 +665,42 @@ fn cases() -> Vec<Case> {
         full: true,
     };
 
+    // --- unknowns: not-checked. A forgotten Y, as after a tool change, under rules that need the length,
+    // and a Z that no move ever states. The X that is known is still judged. ---
+    let on = |x: f64, y: Option<f64>| [Some(Length::mm(x)), y.map(Length::mm), None];
+    let unknowns = Case {
+        name: "unknowns",
+        toolpath: Toolpath {
+            version: 0,
+            meta: None,
+            segments: vec![
+                Segment {
+                    start: on(0.0, Some(0.0)),
+                    end: on(10.0, Some(0.0)),
+                    ..base()
+                },
+                Segment {
+                    start: on(10.0, None),
+                    end: on(10.5, Some(100.0)),
+                    length: Length::mm(0.5),
+                    ..base()
+                },
+                Segment {
+                    start: on(10.5, Some(100.0)),
+                    end: on(500.0, Some(100.0)),
+                    length: Length::mm(489.5),
+                    ..base()
+                },
+            ],
+        },
+        contracts: Contracts {
+            bounds: Some([[0.0, 200.0], [0.0, 200.0], [0.0, 200.0]]),
+            max_flow: Some(15.0),
+            ..Contracts::default()
+        },
+        full: true,
+    };
+
     vec![
         non_finite,
         structural,
@@ -676,6 +712,7 @@ fn cases() -> Vec<Case> {
         unmodeled,
         wellformedness,
         five_axis,
+        unknowns,
     ]
 }
 
