@@ -177,7 +177,7 @@ are warnings.
 | `first-layer-speed` | **warning** | the first-layer speed of a bead laid along a path is outside the allowed range | `process.first_layer_speed_range` |
 | `peak-acceleration` | error | an arc's centripetal acceleration exceeds the machine's max acceleration | `machine.kinematics.max_acceleration_mm_s2` |
 | `junction-velocity` | **warning** | a junction is entered faster than its direction change allows | `machine.kinematics.max_junction_velocity_mm_s` |
-| `unmodeled-gcode` | **warning** | imported/manual G-code is preserved but is outside the verifier's semantic model, or the flow of a move could not be checked because its start or feedrate is unknown | always active when present |
+| `unmodeled-gcode` | **warning** | imported/manual G-code is preserved but is outside the verifier's semantic model | always active when present |
 | `continuity` | error | a segment starts somewhere other than where the previous one ended | always active |
 | `negative-quantity` | error | a length, volume, speed or commanded spindle/laser power is negative, or a bead dimension is not positive | always active |
 | `segment-length` | error | a straight or stationary segment's length disagrees with its own endpoints | always active |
@@ -188,6 +188,7 @@ are warnings.
 | `rotary-feed` | **warning** | a rotary axis would have to turn faster than its rate limit to keep up with the move | `machine.rotary.max_feed_deg_min` |
 | `orientation-reachability` | error | an orientation puts the tool outside the machine's reachable envelope | `machine.rotary.envelope_mm` |
 | `laser-power-during-travel` | error | the spindle/laser power channel is non-zero on a travel move | `process.travel_must_be_dark` |
+| `not-checked` | **warning** | a rule in force could not judge some moves, because a value it needs is unknown | always active |
 
 The rule set is **closed**: a reader MAY treat an unknown rule id as a forward-compatible addition, but
 the engine only emits ids from this table. Adding a rule is a minor change; removing or re-typing one, or
@@ -227,7 +228,8 @@ are calculated, not sampled, so a dip shorter than the emitter's steps is report
 emitted lines do not show it. A fall inside a spline that does not end below its start is measured from the
 highest Z reached so far in the move, and one of 0.000001 mm or less, the last digit the emitter writes, is
 not reported. Because output is rounded, such a fall can still appear as one 0.000001 mm step in the G-code.
-A move whose start or end Z is unknown is not checked, and the report does not say so.
+A move that sets Z from an unknown height is reported as `not-checked`, except for a fall inside a spline that shows
+without its start.
 
 **`laser-power-during-travel`** is contract-gated by the same test, and it is worth stating why, because
 it shipped always-on first and that was wrong in both directions. `Op::Power` is a single channel with two
@@ -268,6 +270,44 @@ invisible, and a producer-declared field must not choose the severity the verifi
 Multi-diameter or multi-material IR is unusual but not ill-formed, and no in-tree producer emits any, so
 the release buys evidence rather than assuming it.
 
+### What a rule does with a value it does not know
+
+A move can leave values open: an axis that nothing has set yet, a feedrate before the first `F` (0 in the
+IR), a bead. A rule asks for the values its answer depends on. If one is unknown, the rule judges nothing
+there, and the report has one `not-checked` finding for each rule and missing value. Its message starts with
+the id of the rule, then gives the number of moves and the value; `segment` is the first of them:
+
+```
+[Error] bounds seg 0: X = 500 is outside the build volume [0, 200]
+[Warning] not-checked seg 0: bounds was not checked on 1 move: its Y position is unknown
+[Warning] not-checked seg 7: max-flow was not checked on 12 moves, this is the first: its start X is unknown
+```
+
+It is a warning, because it says nothing against the program: `ok` and the exit code stay as they are. As with
+any warning, `upload --print` stops on it.
+
+| Rule | Asks for |
+|---|---|
+| `bounds` | the end on each axis, every axis judged on its own; for an arc also its start in X and Y |
+| `max-flow`, `bead-volume` | the whole length, so the start on every axis that moves; the feedrate, or the bead |
+| `speed`, `first-layer-speed` | the feedrate; if it is outside the range, also whether the move has a path |
+| `first-layer-height` | the bead height, or else Z; if it is outside the range, also Z and whether the move has a path |
+| `bead` | whether the move has a path, if the bead is not positive |
+| `monotonic-z` | Z before and after a move that sets Z, and nothing else |
+| `retraction-distance`, `retraction-speed` | the feedrate (speed only); above the limit, also whether the move stays in place |
+| `travel-without-retraction` | the whole length; a run that is too long on the known axes alone is reported all the same |
+| `peak-acceleration` | the radius, so the start in X and Y; the feedrate |
+| `junction-velocity` | direction and feedrate of both moves, and that they touch |
+| `rotary-feed`, `orientation-reachability` | the length and the feedrate; the end on all axes |
+| `continuity` | where the move before ended and where this one starts; at the first move there is nothing to ask |
+
+"Whether the move has a path" is unknown only if no known axis moves: `G1 X10 E1` from an unknown X may be a
+bead or a prime at X10. If such a move is lower than the first known layer, it is open which layer is the
+lowest, and the first-layer rules say so. Two rules do not ask, on purpose. `segment-length` and `arc-length` compare two things
+the IR says; from an unknown start it states no length, no rule uses the number that stands there, and the first
+move of every program is such a move. `cold-extrusion` and `bead` require that a temperature and a bead are
+stated, so a missing one is an error, not an unknown value.
+
 ### A pure filament move is not a deposition, and not a wipe
 
 Several rules name a physical act, and which segments they apply to is part of the rule rather than an
@@ -292,9 +332,8 @@ so neither distinguishes rows 1 and 2. The **geometric length** does, and the ru
   `G0` with an `E` word, and material pushed out that fast is a real flow event whatever the producer
   called the move. `cold-extrusion` does not require it either: a `G0` pushes cold filament like a `G1`.
 - **A move from an unknown position** (`G1 X10 Y0 Z0.2 E50` as the first line of a file) has a path, but
-  its length is unknown; a move before the first `F` has no known feedrate. With a flow ceiling set,
-  `max-flow` cannot judge either, and an `unmodeled-gcode` warning on that move says the flow was not
-  checked and what is missing. A prime or a retraction gets no such warning.
+  its length is unknown; a move before the first `F` has no known feedrate. The rules that need them report
+  `not-checked`, see above. A prime or a retraction in place needs no position and gets no such warning.
 - **Retraction rules** (`retraction-speed`, `retraction-distance`) require the *absence* of a path. The
   commanded feedrate is only a retraction speed when the tool is stationary; on a wipe it is the wipe
   speed, and the `E` delta is a fraction of one retraction that OrcaSlicer's `retract_before_wipe` split
@@ -311,10 +350,10 @@ against no limits. A report therefore also carries:
 | Field | Meaning |
 |---|---|
 | `segments_inspected` | how many segments the pass saw; `0` is a vacuous pass |
-| `rules_evaluated` | the rule ids in force, in catalog order — clean under 11 is a weaker claim than clean under 28 |
+| `rules_evaluated` | the rule ids in force, in catalog order — clean under 12 is a weaker claim than clean under 29 |
 | `contracts` | the limits checked against, so "`max_flow` was checked" is distinguishable from "checked against 1e9" |
 
-With no contracts supplied, 11 of the 28 rules are evaluated and 8 of those can produce an error. All
+With no contracts supplied, 12 of the 29 rules are evaluated and 8 of those can produce an error. All
 three fields are optional in `spec/dry-reports-v1.schema.json`, so reports written by older engines
 remain valid; consumers pinned to the *previous* schema text will reject newer reports, which is recorded
 as a breaking change in the changelog.

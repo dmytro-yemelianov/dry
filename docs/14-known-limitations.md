@@ -292,6 +292,12 @@ every surface outside the Rust API.
   (bounds, flow, temperature, retraction, first layer). `travel-extrudes`, `travel-without-retraction`,
   `first-layer-height` and `first-layer-speed` are **warnings**, not errors — a report with only these
   passes `verify`.
+- **`not-checked` means not checked.** A rule that needs an unknown value judges nothing and says so once, with the
+  number of moves (`docs/11` §2). It is a warning, so `verify` still exits `0`: read the report before
+  trusting a clean exit. It covers only what the IR knows to be unknown. After `G28`, a tool change or a
+  command Dry does not know, import still keeps the old position, so the rules judge from it without notice
+  (F32, F57 in [findings](findings.md)). After verbatim G-code in a design, `continuity` is not checked, and
+  the `unmodeled-gcode` warning there is the notice.
 - **A depositing travel is reported, not refused.** `travel-extrudes` is always-on but a **warning**, so
   IR whose `travel` flag disagrees with its own `volume` still passes `verify` and still exits `0`. The
   finding is located and counted; it just does not gate. The reason is that `travel` is a *classification*
@@ -380,7 +386,8 @@ every surface outside the Rust API.
   pressure-advance, input-shaper or firmware-specific calibration model.
 - **Imported G-code recovers only what the text encodes.** Bead width/height, layer height and flow are
   recovered from import defaults/profile, not measured; reviewing G-code without those defaults yields
-  `bead`/flow findings driven by the missing geometry, not the print.
+  `bead`/flow findings driven by the missing geometry, not the print. A missing bead width or height is a `bead`
+  error, not `not-checked` (F69 in [findings](findings.md)).
 - **The importer does not semantically model every firmware command.** Unsupported `G`/`M`/`T` commands
   are preserved byte-for-byte and reported as `unmodeled-gcode` warnings; they are never silently
   reinterpreted as modal motion. That covers an unmodeled command's *parameters* as well as its code:
