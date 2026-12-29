@@ -8,8 +8,11 @@ apart   every two `examples`, in both orders, on two lines
 joined  the same on one line
 three   every sequence of three lines from SETTERS, the lines that set a mode, a coordinate or a factor, because
         what one of them does depends on the ones before it and no pair shows that
-A program ends with PROBE, two moves that show the modes, factors and coordinates in force. A new example in the
-table, or a new starting state here, makes the programs for it.
+print   every line of `examples` and `forms` in the middle of each of PRINTS
+e       every sequence of three lines from E_LINES in the middle of a print with absolute E
+A program ends with PROBE, two moves that show the modes, factors and coordinates in force; in `print` and `e` the
+print goes on instead, partly with a line that rewrite has to copy (`S1`). A new example in the table, or a new
+starting state here, makes the programs for it.
 """
 import itertools
 import sys
@@ -43,6 +46,28 @@ PROBE = ["G1 X21 Y22 Z0.5 E4 F900", "G1 X23 E5"]
 SETTERS = ["G90", "G91", "M82", "M83", "G92 X5 E2", "G92", "M221 S50", "M220 S200", "SET_GCODE_OFFSET X=1", "M206 X-1",
            "G1 X12 E1.5", "G28 X"]
 
+HEAD = ["G1 X10 Y10 Z0.3 F1200", "G1 X20 E1", "G1 X30 E2.5"]
+BACK = "G1 X40 Y10 Z0.3 F6000"  # after a command that may have moved the head
+TAIL = ["G1 X50 E4 F1200", "G1 X60 E4.5", "G1 X70 E6 S1", "G1 X80 E7"]
+# A print before the line in question, and how it goes on.
+PRINTS = {
+    "absolute E": (["M82", *HEAD], [BACK, *TAIL]),
+    "absolute E, still at the bead": (["M82", *HEAD], TAIL),
+    "absolute E, withdrawn": (["M82", *HEAD, "G1 E1.7 F2400"], [BACK, "G1 E2.5 F2400", *TAIL]),
+    "absolute E, G92 E0": (["M82", *HEAD, "G92 E0"], [BACK, "G1 X50 E1.5 F1200", "G1 X55 E2 S1", "G92 E0", "G1 X60 E1",
+                                                    "G1 X70 E2 S1"]),
+    "absolute E, long": (["M82", "G92 E98765.43211", "G1 X10 Y10 Z0.3 F1200", "G1 X10.5 E98765.44874", "G1 X11 Y11 E98765.47199"],
+                         [BACK, "G1 X50 E98765.80459 F1200", "G1 X51 Y11 E98765.83785 S1", "G1 X52 E98765.87111"]),
+    "absolute E, flow": (["M82", "M221 S90", *HEAD], [BACK, *TAIL]),
+    "absolute E, inches": (["G20", "M82", "G1 X1 Y1 Z0.01 F50", "G1 X2 E0.1", "G1 X3 E0.2"],
+                           ["G1 X1 Y1 Z0.01", "G1 X2 E0.3", "G1 X3 E0.4 S1", "G1 X4 E0.5"]),
+    "absolute E, relative X": (["M82", *HEAD, "G91", "M82", "G1 X10", "G90", "M82"], [BACK, *TAIL]),
+    "relative E": (["M83", *HEAD], [BACK, *TAIL]),
+    "relative E to withdraw": (["M82", *HEAD, "M83", "G1 E-0.8 F2400"], [BACK, "G1 E0.8 F2400", "M82", *TAIL]),
+}
+E_LINES = ["M82", "M83", "G90", "G91", "G92 E0", "G92 X5", "M221 S50", "G1 X32 E3", "G1 E2", "G1 X34 E3.5 S1", "G1 X33",
+           "M9999"]
+
 
 def lines(table, key, harness=False):
     """The `examples` or `forms` of the table; with `harness` without those that the Klipper harness cannot read."""
@@ -62,13 +87,19 @@ def cases(table=None, harness=False):
         yield f"joined: {a} | {b}", [*PAIR_START, f"{a} {b}", *PROBE]
     for three in itertools.product(SETTERS, repeat=3):
         yield f"three: {' | '.join(three)}", [*PAIR_START, *three, *PROBE]
+    for start, (before, after) in PRINTS.items():
+        for line in examples + lines(table, "forms", harness):
+            yield f"print: {start}: {line}", [*before, line, *after]
+    for three in itertools.product(E_LINES, repeat=3):
+        yield f"e: {' | '.join(three)}", ["M82", *HEAD, *three, *TAIL]
 
 
 def count(harness=False):
     """How many programs of each kind the table implies, and how many there are."""
     table = load()[0]
     n, forms = (len(lines(table, key, harness)) for key in ("examples", "forms"))
-    implied = {"alone": len(STARTS) * (n + forms), "apart": n * n, "joined": n * n, "three": len(SETTERS) ** 3}
+    implied = {"alone": len(STARTS) * (n + forms), "apart": n * n, "joined": n * n, "three": len(SETTERS) ** 3,
+               "print": len(PRINTS) * (n + forms), "e": len(E_LINES) ** 3}
     return implied, Counter(name.split(":")[0] for name, _ in cases(table, harness))
 
 
