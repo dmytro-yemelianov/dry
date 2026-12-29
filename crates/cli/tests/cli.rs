@@ -297,6 +297,7 @@ fn upload_print_exits_nonzero_when_moonraker_does_not_start_the_job() {
 
 /// `upload --print` with a profile, every limit and a Moonraker that accepts everything. Returns the exit
 /// code, the requested paths and what was written to stderr.
+#[cfg(feature = "moonraker")]
 fn upload_and_print(name: &str, gcode: &str) -> (Option<i32>, Vec<String>, String) {
     use std::net::TcpListener;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -355,6 +356,7 @@ fn upload_and_print(name: &str, gcode: &str) -> (Option<i32>, Vec<String>, Strin
 
 /// The first moves of a file state its axes one after another. That is no missing check, so a clean file
 /// starts: one as a slicer writes it, and one that Dry wrote (#411).
+#[cfg(feature = "moonraker")]
 #[test]
 fn upload_print_starts_a_clean_file() {
     let slicer = "M104 S210\nM109 S210\nG90\nM83\nG1 Z0.2 F9000\nG1 X10 Y10\nG1 X60 E1.5 F1200\n\
@@ -385,6 +387,7 @@ fn upload_print_starts_a_clean_file() {
 }
 
 /// A file that prints before it states where it is cannot be checked, and does not start by itself.
+#[cfg(feature = "moonraker")]
 #[test]
 fn upload_print_does_not_start_a_file_with_an_unchecked_rule() {
     let gcode = "M104 S210\nM83\nG1 X10 Y10 F6000\nG1 X60 E1.5 F1200\n";
