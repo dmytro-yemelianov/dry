@@ -1,5 +1,5 @@
 {
- "collected_at": "2026-12-29T13:05Z",
+ "collected_at": "2026-12-29T13:29Z",
  "pull_requests": {
   "397": {
    "opened": "2026-12-28T23:46:16Z",
@@ -364,6 +364,41 @@
      "seconds": 17
     }
    ]
+  },
+  "409": {
+   "opened": "2026-12-29T13:13:26Z",
+   "merged": "2026-12-29T13:18:44Z",
+   "added": 183,
+   "removed": 57,
+   "first_commit": "2026-12-29T12:45:29Z",
+   "open_defects": 9,
+   "review_rounds": 2,
+   "runs": [
+    {
+     "workflow": "CI",
+     "commit": "7cf15e969d06",
+     "conclusion": "success",
+     "seconds": 299
+    },
+    {
+     "workflow": "Codecov",
+     "commit": "7cf15e969d06",
+     "conclusion": "success",
+     "seconds": 218
+    },
+    {
+     "workflow": "Documentation & The Dry Book",
+     "commit": "7cf15e969d06",
+     "conclusion": "success",
+     "seconds": 29
+    },
+    {
+     "workflow": "Secret & Credential Scanning",
+     "commit": "7cf15e969d06",
+     "conclusion": "success",
+     "seconds": 28
+    }
+   ]
   }
  },
  "required_checks": [
@@ -386,7 +421,7 @@
   "workspace coverage (llvm-cov, 85% line floor)"
  ],
  "main_ci": {
-  "commit": "5ab2216a1f9a",
+  "commit": "8f3fd6c42f60",
   "jobs": {
    "TypeScript SDK (build + reproduces the oracle)": "success",
    "archived cloud feasibility spike (workers-rs wasm32 build)": "success",

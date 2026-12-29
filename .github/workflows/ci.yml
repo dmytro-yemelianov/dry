@@ -660,8 +660,11 @@ jobs:
           python3 -m unittest discover -s tools/tests -p 'test_check_all.py'
           python3 -m unittest discover -s tools/tests -p 'test_metrics.py'
           python3 -m unittest discover -s tools/tests -p 'test_card.py'
+          python3 -m unittest discover -s tools/tests -p 'test_check_system.py'
       - name: the board, the findings and the metrics page agree
         run: python3 tools/metrics.py check
+      - name: the system description names tests that run and findings that are open
+        run: python3 tools/check_system.py
       - name: every weakened test has a Test-change trailer
         env:
           EVENT_NAME: ${{ github.event_name }}

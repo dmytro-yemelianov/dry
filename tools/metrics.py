@@ -6,7 +6,7 @@
   tools/metrics.py check     fail when the page, the records or the board do not agree (runs in CI)
   tools/metrics.py collect   refresh docs/metrics/github.json from GitHub (needs gh; the only network step)
 
-Every figure comes from files in the repository: docs/findings.md, docs/status.md, the slicer corpus
+Every figure comes from files in the repository: docs/findings.md, docs/status.md, docs/system.md, the slicer corpus
 manifest, docs/metrics/records.json (one entry a card) and docs/metrics/github.json. `collect` adds merged
 pull requests and never changes a value it already has, so an old figure cannot move.
 Same files, same output. A missed target is shown and never fails `check`: writing down a defect must
@@ -24,6 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FINDINGS, STATUS, PAGE = "docs/findings.md", "docs/status.md", "docs/metrics.md"
+SYSTEM = "docs/system.md"
 RECORDS, GITHUB = "docs/metrics/records.json", "docs/metrics/github.json"
 CORPUS = "conformance/slicer-corpus/MANIFEST.json"
 LAST = 5   # pace and review are read over the latest cards, so that an old habit does not hide a change
@@ -32,7 +33,10 @@ KINDS = ("defect", "gap", "test", "unknown")
 CARD_STATES = ("done", "next", "running", "waits", "blocked")
 
 
-COLUMNS = {r"F\d+": 6, r"#\d+": 3}   # of a findings row and of a board row
+ITEM = r"(?:SYS|ST|REQ)-\d{2}"
+COLUMNS = {r"F\d+": 6, r"#\d+": 3, ITEM: 6}   # of a findings row, a board row and a row of docs/system.md
+# A place in findings.md without one of these folders is in crates/core.
+OUTSIDE = re.compile(r"(crates/(?!core/)|(containers|deploy|docs|functions|integrations|py|sdk|services|tools|web)/)")
 
 
 def table(text, first):
@@ -61,7 +65,7 @@ def unread(text, first):
 
 
 def findings(text):
-    return [{"id": r[0], "kind": r[1], "evidence": r[-2], "state": re.split(r"[ ,;]", r[-1])[0], "note": r[-1]}
+    return [{"id": r[0], "kind": r[1], "where": r[3], "evidence": r[-2], "state": re.split(r"[ ,;]", r[-1])[0], "note": r[-1]}
             for r in table(text, r"F\d+")]
 
 
@@ -74,13 +78,26 @@ def board(text):
     return out
 
 
+def requirements(text):
+    """-> [{id, tests, findings}] of the REQ rows of docs/system.md; tools/check_system.py checks the names."""
+    return [{"id": r[0], "tests": re.findall(r"`([^`]+)`", r[4]), "findings": re.findall(r"F\d+", r[5])}
+            for r in table(text, ITEM) if r[0].startswith("REQ-")]
+
+
+def is_core(finding):
+    places = re.findall(r"`([^`]+)`", finding["where"])
+    return not places or any(not OUTSIDE.match(p) for p in places)
+
+
 def load(root=ROOT):
     def read(name):
         return (Path(root) / name).read_text(encoding="utf-8")
 
-    log, status = read(FINDINGS), read(STATUS)
+    log, status, system = read(FINDINGS), read(STATUS), read(SYSTEM)
     return {"findings": findings(log), "board": board(status), "status_lines": len(status.splitlines()),
-            "unread": [f"{FINDINGS}: {x}" for x in unread(log, r"F\d+")] + [f"{STATUS}: {x}" for x in unread(status, r"#\d+")],
+            "unread": [f"{FINDINGS}: {x}" for x in unread(log, r"F\d+")] + [f"{STATUS}: {x}" for x in unread(status, r"#\d+")]
+            + [f"{SYSTEM}: {x}" for x in unread(system, ITEM)],
+            "requirements": requirements(system),
             "corpus": json.loads(read(CORPUS))["files"], "cards": json.loads(read(RECORDS))["cards"],
             "github": json.loads(read(GITHUB))}
 
@@ -174,6 +191,12 @@ def figures(d):
     unproved = [f["id"] for f in d["findings"] if f["state"] == "open" and f["id"] not in bad]
     add("Quality", "Other open findings (gaps, tests, not reproduced)", str(len(unproved)))
     add("Quality", "Fixed findings", str(sum(f["state"] == "fixed" for f in d["findings"])))
+    still_open = {f["id"] for f in d["findings"] if f["state"] == "open"}
+    held = [r for r in d["requirements"] if r["tests"] and not still_open & set(r["findings"])]
+    add("Quality", "Requirements with a test and no open finding, of all", f"{len(held)} of {len(d['requirements'])}")
+    linked = {f for r in d["requirements"] for f in r["findings"]}
+    loose = [f["id"] for f in d["findings"] if f["state"] == "open" and is_core(f) and f["id"] not in linked]
+    add("Quality", "Open core findings not linked to a requirement", f"{len(loose)}" + (f" ({', '.join(loose)})" if loose else ""))
     files = d["corpus"]
     slicers = sorted({f["slicer"].split()[0] for f in files})
     printers = sorted({f["printer_profile"] for f in files})

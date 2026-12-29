@@ -1,6 +1,9 @@
 # Dry — System Capabilities & Architecture Graph
 
 > **Normative Reference**: System architecture, compiler lowering topology, mathematical assurance, and operational guidelines for Dry (DryMachina).
+>
+> For 3-axis printing this document defers to [system.md](system.md): which parts exist and are supported, what
+> machine state they keep, and which requirements hold.
 
 ---
 
