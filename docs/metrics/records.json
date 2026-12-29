@@ -7,6 +7,7 @@
   {"issue": 384, "pr": 401, "review_rounds": 3, "escaped": []},
   {"issue": 403, "pr": 404, "escaped": []},
   {"issue": 386, "pr": 405, "escaped": []},
-  {"issue": 402, "pr": 406, "escaped": []}
+  {"issue": 402, "pr": 406, "escaped": []},
+  {"issue": 407, "pr": 409, "escaped": []}
  ]
 }

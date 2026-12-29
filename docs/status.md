@@ -18,7 +18,9 @@ slicer files from 3 slicers.
 | #403 | Metrics of the work, and one tool that runs a card | done, #404 |
 | #386 | Frozen and deferred features say so, or refuse to run | done, #405 |
 | #402 | The same for Studio, the MCP server and the posts | done, #406 |
-| #391 | Follow-ups from the rewrite review | next |
+| #407 | Metrics follow the latest cards and show the trend of open defects | done, #409 |
+| #408 | The system in `docs/system.md`: parts, state, requirements, and the `Program` IR | next |
+| #391 | Follow-ups from the rewrite review | waits |
 
 **Deferred by the owner (2026-12-29):** CNC. The LinuxCNC comparison stays in CI, nothing new is built.
 

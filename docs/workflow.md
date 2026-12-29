@@ -14,7 +14,8 @@ plan in [02-roadmap.md](02-roadmap.md).
 ## A card
 
 A card is a GitHub issue. It states the goal, the files it may change, the tests, and when it is done.
-A card that cannot be finished in one pull request is split first.
+A card that cannot be finished in one pull request is split first, and so is one that covers several
+features: one defect, or one feature, is one card.
 
 1. Read the card and the files it names. If something is missing, say so; do not explore to fill the gap.
 2. Write the failing test, then the fix.
@@ -41,6 +42,11 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
 
 ## Review
 
+- Before the review the author lists every route to the changed behaviour (commands and flags, bindings, buttons,
+  exports, copies of the code) and every mode (firmware, absolute and relative E, with and without a profile).
+  Each has a test or a reason. In #386 and #402 later rounds found routes nobody had listed.
+- When the same defect escapes a second round, stop and report. The next attempt is one rule for all routes, not
+  another exception.
 - Find, then refute: the reviewer lists findings with a reproduction, and each one is reproduced by someone
   other than its author before it is fixed. What cannot be reproduced is marked so, not fixed.
 - The author never accepts their own change.
@@ -59,6 +65,8 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
   `tools/metrics.py collect`. `card.py merge` writes the number of review rounds into the pull request, and the
   next card collects it. CI refuses a page that does not match the files, or that lacks an earlier card.
 - A defect that a finished card brought in is a findings row, and its number goes into that card's `escaped`.
+- Open defects of the printing core come before anything frozen. If their number did not fall over the last
+  cards, propose to the owner that the next card on the board is one of them.
 - When a card is done, read the page before taking the next one. A missed target is a reason to propose a
   card, not to widen the running one. Targets are changed by the owner.
 - Figures never fail a build, so that recording a defect stays free.
