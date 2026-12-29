@@ -225,10 +225,10 @@ def judge(job):
 
 
 def rewrite(dry, lines, flags):
-    """The rewritten program, or None if dry refuses it."""
+    """The rewritten program, or None if dry refuses to import it. What it can import it must rewrite."""
     done = subprocess.run([dry, "rewrite-gcode", "/dev/stdin", *flags], input="\n".join(marked(lines)) + "\n",
                           capture_output=True, text=True, close_fds=False)
-    if done.returncode and "cannot " not in done.stderr:
+    if done.returncode and "cannot import" not in done.stderr:
         raise RuntimeError(done.stderr)
     return None if done.returncode else done.stdout
 
@@ -285,7 +285,7 @@ def main(argv):
             for variant, text in results.items():
                 print(f"--- {variant}\n{text}")
     refused = sum(text is None for text in texts)
-    print(f"{len(programs)} programs, {len(texts) - refused} rewrites compared, {refused} refused by dry")
+    print(f"{len(programs)} programs, {len(texts) - refused} rewrites compared, {refused} refused at import")
     for firmware in FIRMWARES:
         print(f"{firmware}: " + ", ".join(f"{variant} {new[firmware, variant]}" for variant in VARIANTS))
     if wanted:
