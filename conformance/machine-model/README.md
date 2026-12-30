@@ -17,7 +17,7 @@ derived from it, so the engine can be checked against it.
 python3 conformance/machine-model/check.py [SOURCES [-v]]       # with SOURCES it also looks up every cited line
 python3 conformance/machine-model/interpreter.py marlin FILE.gcode
 python3 conformance/machine-model/cases.py                      # how many programs; with a name, that program
-tools/engine_model_diff.py target/debug/examples/run_programs target/debug/dry   # import and rewrite against the table
+tools/engine_model_diff.py target/release/examples/run_programs target/debug/dry   # import and rewrite against the table
 tools/klipper_state_diff.py                                     # against the real Klipper; Linux only
 tools/klipper_state_diff.py --local KLIPPER_SOURCE              # against Klipper's files with stand-ins for the machine
 ```
