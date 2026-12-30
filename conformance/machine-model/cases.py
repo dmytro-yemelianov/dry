@@ -98,7 +98,7 @@ LIMITS = {
     "G0 withdraws": [*PLAIN, "G1 X10 Y10 Z0.3 F1200", "G1 X20 E1", "G0 E-0.8 F2400", "G0 X30", "G0 E0.8", "G1 X40 E1 F1200"],
     "no F": [*PLAIN, "G1 X10 Y10 Z0.3", "G1 X20 E1", "G1 E-0.8", "G1 E0.8", "G2 X30 Y10 I5 J0 E1", "G2 X40 Y10 I5 J0"],
     "from an unknown place": [*PLAIN, "G1 X10 E1 F2400", "G1 X20 E1", "G1 Y10", "G1 Z0.3 E-0.8", "G1 Z0.4 E0.8", "G1 X30 E1"],
-    "arcs clockwise": [*PLAIN, "G1 X70 Y22 Z0.3 F1200", "G2 X70 Y10 I0 J-6 E1.8", "G1 X20 Y26", "G2 X30 Y26 I5 J0 E1.5",
+    "arcs clockwise": [*PLAIN, "G1 X70 Y22 Z0.3 F1200", "G2 X70 Y10 I0 J-6", "G1 X20 Y26", "G2 X30 Y26 I5 J0 E1.5",
                        "G1 X30 Y10", "G2 X20 Y10 I-5 J0 E1.5", "G1 X8 Y10", "G2 X8 Y18 I0 J4 E1.2"],
 }
 AFTER = {"print": TAIL, "G92 E0": ["G92 E0", "G1 X40 E1"], "end": []}
