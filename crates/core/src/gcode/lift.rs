@@ -1744,6 +1744,19 @@ mod tests {
         );
     }
 
+    /// Whether the `M83` holds for the move beside it depends on the machine, also where `M6` speaks for a mill.
+    #[test]
+    fn a_mode_beside_an_extruding_move_is_reported() {
+        for end in ["", "M6 T0\n"] {
+            let source = format!("M82\nG1 X20 E1000\nG1 X33 E1001 M83\n{end}");
+            let imported = import_gcode_with_map(&source, &GcodeImportParams::default()).unwrap();
+            let lines: Vec<_> = (imported.unmodeled_commands.iter())
+                .map(|command| command.source_line)
+                .collect();
+            assert!(lines.contains(&3), "{end}: {lines:?}");
+        }
+    }
+
     #[test]
     fn imports_absolute_extrusion_and_g92() {
         let tp = import_gcode("G92 E0\nG1 X5 E0.4\nG1 X10 E0.7\n", &Default::default()).unwrap();

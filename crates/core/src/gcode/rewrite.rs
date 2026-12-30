@@ -314,6 +314,14 @@ fn names_a_command(text: &str) -> bool {
     })
 }
 
+/// Whether `text` has an `E` with a number behind it.
+fn names_an_extrusion(text: &str) -> bool {
+    let number = |c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | '+');
+    text.split(['E', 'e'])
+        .skip(1)
+        .any(|rest| rest.trim_start().starts_with(number))
+}
+
 fn has_m_code(line: &ParsedGcodeLine, codes: &[i32]) -> bool {
     line.words
         .iter()
@@ -382,7 +390,7 @@ struct LineTraits {
     moves: bool,
     resets_feed: bool,
     states_e: bool,
-    /// Reads the extruder coordinate, or states it (`G92 E`).
+    /// Some firmware may count an `E` of the line from the extruder coordinate.
     reads_e: bool,
     sets_e: bool,
     /// Moves the extruder coordinate on some firmware and leaves it on other.
@@ -544,37 +552,45 @@ fn only_words(line: &ParsedGcodeLine, letters: &[char]) -> bool {
     })
 }
 
-/// The line is an `M` command that takes axis letters, `F` or `T` as parameters or as text.
+/// The line is an `M` command that takes axis letters, `F` or `T` as parameters or as text. With a move on the
+/// line they may be the move's: RepRapFirmware runs both commands of `M106 S5 G1 X33 E2`.
 fn owns_its_parameters(line: &ParsedGcodeLine) -> bool {
-    first_word(line).is_some_and(|first| {
-        first.letter == 'M'
-            && matches!(
-                tenths(first.value),
-                730 | 1040
-                    | 1050
-                    | 1060
-                    | 1070
-                    | 1090
-                    | 1100
-                    | 1150
-                    | 1170
-                    | 1180
-                    | 2010
-                    | 2030
-                    | 2040
-                    | 2050
-                    | 2210
-                    | 5720
-                    | 5930
-                    | 9000
-            )
-    })
+    !commands_a_move(line)
+        && first_word(line).is_some_and(|first| {
+            first.letter == 'M'
+                && matches!(
+                    tenths(first.value),
+                    730 | 1040
+                        | 1050
+                        | 1060
+                        | 1070
+                        | 1090
+                        | 1100
+                        | 1150
+                        | 1170
+                        | 1180
+                        | 2010
+                        | 2030
+                        | 2040
+                        | 2050
+                        | 2210
+                        | 5720
+                        | 5930
+                        | 9000
+                )
+        })
 }
 
 /// The parser kept the command and gave up on the rest of the line.
 pub(super) fn is_degraded(line: &ParsedGcodeLine) -> bool {
     let code = line.raw.split([';', '*']).next().unwrap_or("");
     code.chars().filter(char::is_ascii_alphabetic).count() > line.words.len()
+}
+
+/// The line has a `G0`-`G3`, first or behind another command.
+fn commands_a_move(line: &ParsedGcodeLine) -> bool {
+    (line.words.iter())
+        .any(|word| word.letter == 'G' && matches!(tenths(word.value), 0 | 10 | 20 | 30))
 }
 
 /// `G92` with nothing but the coordinates it sets.
@@ -602,14 +618,15 @@ fn effect_of(line: &ParsedGcodeLine) -> Effect {
         let code = tenths(word.value);
         match word.letter {
             'G' => match code {
-                0 | 10 | 20 | 30 | 40 => {}
-                _ if is_modal_setting(code) => {}
-                // Homing, the machine frame, offsets, the end of a cycle.
-                280 | 300 | 430 | 431 | 490 | 520 | 530 | 540..=593 | 800 => {
-                    effect.position = true;
-                }
-                // Without words it may zero every axis, the extruder included.
-                920 => {
+                // `G1 H1` is a move of a homing file on RepRapFirmware.
+                0 | 10 | 20 | 30 => effect.e |= states_any(line, &['H']),
+                40 | 170..=210 | 900 | 910 => {}
+                _ if is_modal_setting(code) => effect.e = true,
+                280 => effect.position = true,
+                // The machine frame, offsets, the end of a cycle; and `G92`, which without words may zero
+                // every axis, the extruder included. The others are unknown to some printer firmware, where
+                // a macro of that name may run.
+                300 | 430 | 431 | 490 | 520 | 530 | 540..=593 | 800 | 920 => {
                     effect.position = true;
                     effect.e = true;
                 }
@@ -715,7 +732,8 @@ pub(super) fn dropped_word(line: &ParsedGcodeLine) -> Option<super::GcodeWord> {
                 tenths(word.value),
                 0 | 10 | 20 | 30 | 40 | 170 | 200 | 210 | 400 | 610 | 640 | 900 | 910 | 911 | 940
             ),
-            'M' => !matches!(tenths(word.value), 820 | 830),
+            // Whether it holds for the `E` of its own line depends on the machine.
+            'M' => !matches!(tenths(word.value), 820 | 830) || motion.e.is_some(),
             'S' | 'P' => motion.mode != MotionMode::Dwell,
             'N' | 'X' | 'Y' | 'Z' | 'E' | 'F' | 'I' | 'J' | 'A' | 'B' | 'C' => false,
             _ => true,
@@ -837,11 +855,19 @@ impl SourceContext {
         };
         let states_e = !owned && word(line, 'E').is_some();
         let states_feed = !owned && (word(line, 'F').is_some() || word(line, 'V').is_some());
-        let states_motion = g_codes().any(|code| matches!(code, 0 | 10 | 20 | 30));
+        let states_motion = commands_a_move(line);
+        // A firmware that runs one command of a line, or all of them in order, may read `E` in the mode
+        // before the line, after it, or in between.
+        let hidden_e =
+            hidden_text(line, self.flow.comments).is_some_and(|text| names_an_extrusion(&text));
+        let maybe_absolute_e = absolute_e
+            || before.modes.extrusion_mode == ExtrusionMode::Absolute
+            || !(before.assumed.extrusion && assumed.extrusion)
+            || has_m_code(line, &[820]);
         let mut traits = LineTraits {
             states_e: states_e && matches!(line.record, GcodeRecord::Motion(_)),
-            // Also in a mode that depends on the firmware. Such a line is never rewritten.
-            reads_e: states_e && (absolute_e || !assumed.extrusion) && !is_plain_g92(line),
+            // On any firmware. Where they differ the line is never rewritten.
+            reads_e: (states_e || hidden_e) && maybe_absolute_e && !is_plain_g92(line),
             splits_e: states_e && !absolute_e,
             states_motion,
             continues_motion: !owned
@@ -1554,14 +1580,11 @@ impl SpanWriter<'_> {
                     resting: self.e_error.resting - (after.e.resting - before.e.resting),
                 }
             } else {
-                ExtruderCoordinate {
-                    counting: self.modal.e_abs.value() - after.e.counting,
-                    resting: self.modal.e_abs.value() - after.e.resting,
-                }
+                ExtruderCoordinate::at(self.modal.e_abs.value() - after.e.counting)
             };
             let error = self.e_error.counting.abs().max(self.e_error.resting.abs());
             if self.extruder_is_read[span.last_source_line] && error > E_WORD_RESOLUTION_MM {
-                if !(after.known.e && after.e.is_agreed()) {
+                if !after.known.e {
                     return Err(GcodeImportError::new(
                         span.first_source_line,
                         "this span was altered to extrude a different amount, and a later line \

@@ -912,6 +912,104 @@ fn the_coordinate_is_stated_only_where_a_copied_line_needs_it() {
     assert_eq!(states(&unclear), 1);
 }
 
+/// Firmwares run one command of a line or all of them, so the `E` of a copied line may count as absolute on
+/// one of them only. The coordinate is stated there too.
+#[test]
+fn a_copied_e_that_any_firmware_counts_as_absolute_finds_the_coordinate() {
+    let states = |source: &str| {
+        let out = rewrite_safe(source, &EmitParams::default()).expect("rewrite");
+        out.iter().filter(|line| *line == "G92 E1000").count()
+    };
+    let print = "M82\nG1 X10 Y10 Z0.3 F1200\nG1 X20 E1000\n";
+    for copied in [
+        "G1 X33 E1001 M83",
+        "G1 E1001 M83",
+        "M106 S5 G1 X33 E1001",
+        "M106 S5 G1 X33 E1001 M83",
+        "M104 S200 G1 X33 E1001",
+        "M107 G1 X33 E1001",
+        "M204 S500 G1 X33 E1001",
+        "M73 P5 G1 X33 E1001",
+        "M221 S95 G1 X33 E1001",
+        "M83 M82 G1 E1001",
+        "G28 X G1 X33 E1001",
+        "M106 S9\nM82 G1 E1001 M83",
+    ] {
+        for end in ["", "G92 E0\n", "M6 T0\n"] {
+            let source = format!("{print}{copied}\n{end}");
+            assert_eq!(states(&source), 1, "{source}");
+        }
+    }
+    // Between two `M83` only the `M82` on the line itself makes the `E` absolute.
+    let within = format!("{print}M83\nG1 X21 S1\nM82 G1 E1001 M83\n");
+    assert_eq!(states(&within), 1);
+    for other in [
+        "M106 S5 G1 X33",
+        "M83\nM106 S5 G1 X33 E1",
+        "M117 G1 E5",
+        "M204 S500 E5",
+    ] {
+        assert_eq!(states(&format!("{print}{other}\n")), 0, "{other}");
+    }
+}
+
+/// Where a command is unknown a macro of that name may run, so `E` is stated anew before a move is rewritten.
+#[test]
+fn the_e_coordinate_is_unknown_after_a_command_that_some_firmware_does_not_have() {
+    for command in [
+        "G30",
+        "G53 G1 X5",
+        "G55",
+        "G80",
+        "G93\nG94",
+        "G94",
+        "G1 X5 H1",
+    ] {
+        let source = format!(
+            "M82\nG1 X10 Y10 Z1 F600\nG1 X20 E2\n{command}\nG1 X30 Y10 Z1 F600\nG1 X40 E3\nG1 X50 E4\n"
+        );
+        let out = rewrite_safe(&source, &EmitParams::default()).expect("rewrite");
+        assert!(
+            out.contains(&"G1 X40 E3".to_string()),
+            "{command}: {out:#?}"
+        );
+        assert!(
+            !out.contains(&"G1 X50 E4".to_string()),
+            "{command}: {out:#?}"
+        );
+    }
+}
+
+/// What every firmware has, and leaves `E` alone, keeps no move from being rewritten.
+#[test]
+fn the_e_coordinate_is_known_after_a_command_that_leaves_it_alone_everywhere() {
+    for command in [
+        "G21",
+        "G90\nM82",
+        "G91\nG90\nM82",
+        "G17",
+        "G4 P5",
+        "G28 X",
+        "M106 S9",
+        "M107",
+        "M104 S200",
+        "M204 S500",
+        "M73 P5",
+        "M400",
+        "M117 hi",
+        "G1 X5 Q1",
+    ] {
+        let source = format!(
+            "M82\nG1 X10 Y10 Z1 F600\nG1 X20 E2\n{command}\nG1 X30 Y10 Z1 F600\nG1 X40 E3\nG1 X50 E4\n"
+        );
+        let out = rewrite_safe(&source, &EmitParams::default()).expect("rewrite");
+        assert!(
+            !out.contains(&"G1 X40 E3".to_string()),
+            "{command}: {out:#?}"
+        );
+    }
+}
+
 /// A file that mixes the modes itself has two amounts for the first absolute `E`, and keeps both.
 #[test]
 fn a_file_that_mixes_the_modes_of_e_keeps_both_amounts() {
