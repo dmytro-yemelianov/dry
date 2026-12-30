@@ -1,7 +1,7 @@
 # How work is done here
 
-One page. The state is in [status.md](status.md), the known defects in [findings.md](findings.md), and the
-plan in [02-roadmap.md](02-roadmap.md).
+One page. The state is in [status.md](status.md), the repairs and their progress in [plan.md](plan.md), the known
+defects in [findings.md](findings.md), and the long-term plan in [02-roadmap.md](02-roadmap.md).
 
 ## What may be worked on
 
@@ -69,6 +69,17 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
 - A changed or removed test expectation needs a `Test-change: <test>: <reason>` trailer in its own commit.
 - `tools/setup_hooks.sh` makes git enforce both, once per clone.
 
+## The plan of the repairs
+
+- `docs/metrics/plan.json` holds the steps: a cause, its findings, its cards. `tools/metrics.py write` computes
+  [plan.md](plan.md) from it, the findings and the machine model's counts. Nobody types that a step is done.
+- A finding is repaired when it is `fixed` **and** no wrong answer belongs to it any more. CI refuses `fixed` with a count
+  left, an open defect that no step repairs, and a running card that is in no step.
+- A repair card names the count it will lower. If the count did not fall, the card repaired nothing, whatever its tests say:
+  stop and report. A count of another finding that rose is explained in the pull request.
+- Run `tools/metrics.py plan` at the start of a session and after every merge, and give the owner its first lines: what is
+  done, what runs now, what is next, and the wrong answers before and after.
+
 ## Metrics
 
 [metrics.md](metrics.md) is computed by `tools/metrics.py`; nobody types a figure into it.
@@ -90,5 +101,6 @@ its pull request number.
 
 ## Report
 
-At most 15 lines: card, result (`done`, `blocked`, `stopped`), pull request, commands with their results,
+At most 15 lines: card, result (`done`, `blocked`, `stopped`), pull request, step of the plan with its wrong answers
+before and after, commands with their results,
 new findings, and what was not checked.

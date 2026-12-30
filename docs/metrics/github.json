@@ -1,5 +1,5 @@
 {
- "collected_at": "2026-12-30T10:20Z",
+ "collected_at": "2026-12-30T10:28Z",
  "pull_requests": {
   "397": {
    "opened": "2026-12-28T23:46:16Z",
@@ -36,7 +36,8 @@
    ],
    "open_defects": 3,
    "found": null,
-   "fixed": null
+   "fixed": null,
+   "differences": null
   },
   "398": {
    "opened": "2026-12-29T00:48:21Z",
@@ -73,7 +74,8 @@
    ],
    "open_defects": 3,
    "found": [],
-   "fixed": []
+   "fixed": [],
+   "differences": null
   },
   "399": {
    "opened": "2026-12-29T01:23:40Z",
@@ -138,7 +140,8 @@
    "fixed": [
     "F1",
     "F2"
-   ]
+   ],
+   "differences": null
   },
   "400": {
    "opened": "2026-12-29T02:17:10Z",
@@ -198,7 +201,8 @@
    ],
    "fixed": [
     "F4"
-   ]
+   ],
+   "differences": null
   },
   "401": {
    "opened": "2026-12-29T03:08:59Z",
@@ -257,7 +261,8 @@
    ],
    "fixed": [
     "F3"
-   ]
+   ],
+   "differences": null
   },
   "404": {
    "opened": "2026-12-29T11:08:53Z",
@@ -300,7 +305,8 @@
    ],
    "open_defects": 8,
    "found": [],
-   "fixed": []
+   "fixed": [],
+   "differences": null
   },
   "405": {
    "opened": "2026-12-29T12:02:13Z",
@@ -358,7 +364,8 @@
     "F38",
     "F39"
    ],
-   "fixed": []
+   "fixed": [],
+   "differences": null
   },
   "406": {
    "opened": "2026-12-29T12:58:22Z",
@@ -413,7 +420,8 @@
     "F51",
     "F52"
    ],
-   "fixed": []
+   "fixed": [],
+   "differences": null
   },
   "409": {
    "opened": "2026-12-29T13:13:26Z",
@@ -450,7 +458,8 @@
     }
    ],
    "found": [],
-   "fixed": []
+   "fixed": [],
+   "differences": null
   },
   "410": {
    "opened": "2026-12-29T16:06:49Z",
@@ -495,7 +504,8 @@
     "F58",
     "F59"
    ],
-   "fixed": []
+   "fixed": [],
+   "differences": null
   },
   "412": {
    "opened": "2026-12-29T17:40:43Z",
@@ -560,7 +570,8 @@
      "conclusion": "success",
      "seconds": 281
     }
-   ]
+   ],
+   "differences": null
   },
   "415": {
    "opened": "2026-12-29T18:59:24Z",
@@ -603,7 +614,8 @@
      "conclusion": "success",
      "seconds": 14
     }
-   ]
+   ],
+   "differences": null
   },
   "416": {
    "opened": "2026-12-29T20:36:29Z",
@@ -670,7 +682,8 @@
      "conclusion": "success",
      "seconds": 297
     }
-   ]
+   ],
+   "differences": null
   },
   "418": {
    "opened": "2026-12-29T23:37:36Z",
@@ -714,7 +727,8 @@
      "conclusion": "success",
      "seconds": 28
     }
-   ]
+   ],
+   "differences": null
   },
   "420": {
    "opened": "2026-12-30T02:20:22Z",
@@ -780,7 +794,8 @@
      "conclusion": "success",
      "seconds": 335
     }
-   ]
+   ],
+   "differences": null
   },
   "422": {
    "opened": "2026-12-30T08:24:22Z",
@@ -847,7 +862,11 @@
      "conclusion": "success",
      "seconds": 295
     }
-   ]
+   ],
+   "differences": {
+    "import": 77148,
+    "rewrite": 12702
+   }
   }
  },
  "required_checks": [

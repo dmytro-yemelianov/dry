@@ -30,15 +30,8 @@ slicer files from 3 slicers.
 | #424 | F93: a rewrite with a firmware profile keeps the filament of a file that states no `E` mode | next |
 | #391 | Follow-ups from the rewrite review | waits |
 
-**Next, decided by the owner (2026-12-29), in this order; issues not opened yet:**
-
-1. Emit runs against the [machine model](../conformance/machine-model/README.md), after #424.
-2. The position in import: F32, the position part of F57, and F56, see [ADR 0004](adr/0004-program-ir.md).
-3. F69: a bead without a width or height is "not checked". The golden `structural` may change for it.
-4. Slicer files from Cura and PrusaSlicer.
-5. The steps to `Program` of ADR 0004.
-
-#391 waits.
+**The order of the work is [plan.md](plan.md)**: steps by cause, not defect by defect, with what each has repaired. The owner
+asked for it on 2026-12-30; it replaces the list of 2026-12-29. No new research until P5 is done. #391 waits.
 
 **Deferred by the owner (2026-12-29):** CNC. The LinuxCNC comparison stays in CI, nothing new is built.
 
