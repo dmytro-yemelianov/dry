@@ -23,13 +23,14 @@ on. A Rust engine with a CLI and Python, TypeScript and WebAssembly bindings.
 
 - **For whom.** Someone who prints a file they cannot read through: from a slicer with custom start code or
   post-processing, downloaded, or written by a script or an AI.
-- **Input.** The G-code file and the printer: its Klipper `printer.cfg`, or a profile with the firmware, volume and limits.
+- **Input.** The G-code file and a profile of the printer with the firmware, volume and limits. `dry import-printer-cfg`
+  makes one from a Klipper `printer.cfg`.
 - **Rules.** The print stays inside the volume; speed, flow, acceleration and temperature stay inside the limits; nothing
   is extruded through a cold nozzle; the first layer and retractions are as the profile demands.
 - **Firmwares.** Klipper, Marlin and RepRapFirmware (Duet). Only Klipper is run for comparison in CI; the other two rest
   on their source.
 - **Rewrite.** `rewrite-gcode --mode safe` rewrites the moves it fully understands, copies every other line and keeps
-  the print the same. It does not make slicer files shorter today ([F103](docs/findings.md)).
+  the print the same. Today it gives the slicer files of the corpus more lines, not fewer ([F103](docs/findings.md)).
 - **Later.** Toolpaths written as code in Python or TypeScript, lowered to the Dry IR and emitted as G-code. The code is
   here and is not developed further until the check is done.
 
@@ -41,8 +42,8 @@ on. A Rust engine with a CLI and Python, TypeScript and WebAssembly bindings.
 |---|---|
 | Check, import and safe rewrite of printer G-code for Klipper, Marlin and RepRapFirmware | The product. Supported, and being re-verified |
 | Designs written as code (Python, TypeScript, Rust), the Dry IR, emit of printer G-code | The next product. No new work until the check is done |
-| CNC: RS-274, GRBL, pockets | Deferred. Experimental |
-| Robots, 5-axis, lathe, TPMS infill, Studio, the hosted service with its verify container, the licence issuer | Frozen. They promise nothing, and outputs known to be wrong are [disabled](docs/14-known-limitations.md#disabled-outputs) |
+| CNC: RS-274, GRBL, pockets | Deferred. Experimental, with some outputs disabled |
+| Robots, 5-axis, lathe, TPMS infill, Studio, the hosted service with its verify container, the licence issuer | Frozen. They promise nothing, and many outputs known to be wrong are [disabled](docs/14-known-limitations.md#disabled-outputs) |
 
 Levels by feature: [`docs/16-support-matrix.md`](docs/16-support-matrix.md).
 

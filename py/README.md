@@ -4,7 +4,7 @@
 [![License: BUSL-1.1](https://img.shields.io/badge/License-BUSL--1.1-blue.svg)](../LICENSE)
 [![Engine: Rust](https://img.shields.io/badge/engine-Rust-orange.svg)](../crates/core)
 
-Python authoring SDK and PyO3 native extension for **DryMachina** — the typed, deterministic toolpath compiler for additive, subtractive (CNC), and multi-axis robotics motion.
+Python authoring SDK and PyO3 native extension for **DryMachina**. Designs written as code are the later product; the check of printer G-code comes first ([what Dry is](../docs/00-vision-and-scope.md)). CNC is deferred, and multi-axis and robot output are frozen.
 
 ---
 

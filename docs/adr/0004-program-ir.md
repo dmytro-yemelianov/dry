@@ -18,9 +18,10 @@ PrusaSlicer, then the move to `Program` begins. The other order gives false erro
 ([what it is](../00-vision-and-scope.md)), so the parts that read G-code move first: after step 4 come steps 5, 7 and 8,
 then 6, then 9. Emit (step 6) serves designs written in Dry, which come later, and neither step 7 nor step 8 needs it.
 The slicer files from Cura and PrusaSlicer come after step 4 and before step 5, so that they are read through the new
-state and compared with Klipper there. F69 stays in its step of the [plan](../plan.md), and the leave to change the
-golden `structural` for it stands. From now on a finding of the plan is repaired by these steps, not by another repair of
-a part's own state.
+state and compared with Klipper there. This replaces the end of the order of 2026-12-29, which had F69 and the slicer
+files before the move to `Program`. F69 stays in its step of the [plan](../plan.md), and the leave to change the golden
+`structural` for it stands. After the card that is next now (issue #431), a finding that comes from a part's own state is
+repaired by these steps. A finding that this ADR does not close is repaired where it is.
 
 **Decided on 2026-12-30: questions 2 and 4** below, as recommended.
 
@@ -131,7 +132,7 @@ times the size of the input. The promise ([13](../13-performance-and-scale.md)) 
 
 ## Migration
 
-One card each, in this order. A step may start when the one before it is merged. A step can be undone alone, by reverting
+One card each, in this order, except that the owner changed the order from step 4 on (2026-12-30, above). A step may start when the one before it is merged. A step can be undone alone, by reverting
 its merge, only while it is the latest; after that the later ones go first.
 
 Unknown values must be understood by verify before import produces more of them. In a copy where import only forgets the
@@ -155,7 +156,7 @@ through the flow factor. Dry IR v0 has no unknown `filament` or `volume`, so imp
 
 - refuse the file: safe, but it refuses files that print well;
 - guess, as Klipper does it: a wrong number for another firmware or macro, without notice;
-- keep today's number and report the line as "filament not known". Recommended. Verify reads "unknown" from `Program`;
+- keep today's number and report the line as "filament not known". Decided by the owner on 2026-12-30. Verify reads "unknown" from `Program`;
   a caller that has only the IR still sees a plain number, so for it this part of F57 stays open, with F62.
 
 **Step 3 needs F56.** `M83`, `G90`, `G1 X100 Y100 Z10 F6000`, `T1`, `G91`, `G1 X-5`, `G90`, `G1 X95 Y120 E1 F1200` gives no

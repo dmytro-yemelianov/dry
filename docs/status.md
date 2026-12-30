@@ -8,8 +8,8 @@ At most 60 lines. How to work: [workflow.md](workflow.md).
 later. [00-vision-and-scope.md](00-vision-and-scope.md) says what it is and when it is done.
 
 **Goal:** Dry can be trusted to check, import and rewrite printer G-code, and a program we did not write
-confirms it. Reached when the four points of "Done when" there hold. [metrics.md](metrics.md) shows two of them
-today: no known, reproduced, open defect, and at least 20 slicer files from 3 slicers.
+confirms it. Reached when the four points of "Done when" there hold. [metrics.md](metrics.md) and [plan.md](plan.md)
+show parts of points 2 and 3 today: the open defects, the wrong answers and the slicer files.
 
 | Card | What | State |
 |---|---|---|

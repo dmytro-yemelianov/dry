@@ -9,7 +9,8 @@ present and usable, but not gated for production · **Out of scope** = not provi
 run, because its output was wrong.
 
 **Frozen** and **deferred** areas get no work until the owner reopens them, so known defects stay
-([`findings.md`](findings.md)). Frozen: robots, 5-axis, lathe, TPMS, Studio. Deferred: CNC.
+([`findings.md`](findings.md)). Frozen: robots, 5-axis, lathe, TPMS, Studio, the hosted
+service, the licence issuer. Deferred: CNC.
 
 ## Firmware / dialects (g-code emission & import)
 
