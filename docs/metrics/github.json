@@ -1,5 +1,5 @@
 {
- "collected_at": "2026-12-29T21:49Z",
+ "collected_at": "2026-12-30T00:17Z",
  "pull_requests": {
   "397": {
    "opened": "2026-12-28T23:46:16Z",
@@ -671,6 +671,50 @@
      "seconds": 297
     }
    ]
+  },
+  "418": {
+   "opened": "2026-12-29T23:37:36Z",
+   "merged": "2026-12-29T23:43:56Z",
+   "added": 5554,
+   "removed": 59,
+   "first_commit": "2026-12-29T21:27:44Z",
+   "open_defects": 21,
+   "found": [
+    "F80",
+    "F81"
+   ],
+   "fixed": [],
+   "full_checks": {
+    "run": 1,
+    "passed": 1
+   },
+   "review_rounds": 4,
+   "runs": [
+    {
+     "workflow": "CI",
+     "commit": "1e41267c4c94",
+     "conclusion": "success",
+     "seconds": 341
+    },
+    {
+     "workflow": "Codecov",
+     "commit": "1e41267c4c94",
+     "conclusion": "success",
+     "seconds": 168
+    },
+    {
+     "workflow": "Documentation & The Dry Book",
+     "commit": "1e41267c4c94",
+     "conclusion": "success",
+     "seconds": 34
+    },
+    {
+     "workflow": "Secret & Credential Scanning",
+     "commit": "1e41267c4c94",
+     "conclusion": "success",
+     "seconds": 28
+    }
+   ]
   }
  },
  "required_checks": [
@@ -696,7 +740,7 @@
   "workspace coverage (llvm-cov, 85% line floor)"
  ],
  "main_ci": {
-  "commit": "2d3dfe7df2f3",
+  "commit": "0336a20ba06d",
   "jobs": {
    "TypeScript SDK (build + reproduces the oracle)": "success",
    "archived cloud feasibility spike (workers-rs wasm32 build)": "success",

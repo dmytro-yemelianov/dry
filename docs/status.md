@@ -24,16 +24,16 @@ slicer files from 3 slicers.
 | #414 | Fewer wasted full checks; defects found, fixed and brought in by each card | done, #415 |
 | #413 | Import: loses no command when a line holds several | done, #416 |
 | #417 | A machine model: what each command does on three firmwares, checked against Klipper | done, #418 |
+| #419 | F80: a rewritten file with absolute `E` pushes the right amount on RepRapFirmware too | done, #420 |
 | #391 | Follow-ups from the rewrite review | waits |
 
 **Next, decided by the owner (2026-12-29), in this order; issues not opened yet:**
 
-1. F80: a rewritten file with absolute `E` can push far too much filament on RepRapFirmware.
-2. Import, verify, rewrite and emit run against the [machine model](../conformance/machine-model/README.md).
-3. The position in import: F32, the position part of F57, and F56, see [ADR 0004](adr/0004-program-ir.md).
-4. F69: a bead without a width or height is "not checked". The golden `structural` may change for it.
-5. Slicer files from Cura and PrusaSlicer.
-6. The steps to `Program` of ADR 0004.
+1. Import, verify, rewrite and emit run against the [machine model](../conformance/machine-model/README.md).
+2. The position in import: F32, the position part of F57, and F56, see [ADR 0004](adr/0004-program-ir.md).
+3. F69: a bead without a width or height is "not checked". The golden `structural` may change for it.
+4. Slicer files from Cura and PrusaSlicer.
+5. The steps to `Program` of ADR 0004.
 
 #391 waits.
 
