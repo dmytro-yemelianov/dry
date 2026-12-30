@@ -78,6 +78,16 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
   A finding moved to another step still holds back the one it began in. A plan finding is
   `fixed` only by the pull request of a repair card of the plan. Steps are not removed or renamed; an urgent card goes
   into the current step.
+- Decided by the owner on 2026-12-30: after the card that is next then (issue #431), a finding that comes from a part's
+  own state is repaired by moving that part (import, verify, rewrite, emit) to the one machine state of
+  [ADR 0004](adr/0004-program-ir.md). Only a finding that does not come from a part's own state (F33 and F37, for example)
+  is repaired where it is. The steps, findings and counts stay as they are. A card of the move is a card of the step that is now, also when it lowers counts of later steps.
+- Five cards of that order change no answer of the engine. Each names its own figure instead, computed by a tool in CI
+  and added to [metrics.md](metrics.md) by that card, and its pull request shows that no count of the plan moved. Such a
+  card fixes no finding. They are: the state itself (ADR step 4; differences from the machine model), verify reading it
+  (step 5; the findings before and after), the slicer files (files, slicers and differences from Klipper; listed in the
+  step that is now while the card runs, and in P8 once merged), the end of the old state (step 9; no old state left) and
+  the slicer script (the planted defects that it finds in the slicer files). No other card may claim this.
 - A repair card names the count it will lower. If the count did not fall, the card repaired nothing, whatever its tests say:
   stop and report. A finding that is not measured (P6 before emit is compared) first gets a comparison, or a test that failed
   before the repair, named in the pull request. A count of another finding that rose is explained in the pull request.

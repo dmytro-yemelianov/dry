@@ -33,6 +33,9 @@ gate was green. When 12 CNC programs were run through LinuxCNC before and after 
 moved as its source did: ten differed and two were rejected. "Completed" and "Released" in the
 table above therefore mean merged and shipped, not independently verified.
 
+- **Product (decided 2026-12-30):** a check of printer G-code before it is printed; toolpaths written as code come
+  later. [`00-vision-and-scope.md`](00-vision-and-scope.md) says what that includes and when it is done. The phases
+  below tell how the code came to be, not what is promised.
 - **Supported scope:** verification, import and `rewrite-gcode` for 3-axis FFF.
 - **Independent check:** a program we did not write reads the G-code. In CI, Klipper reads every
   slicer corpus file before and after `rewrite-gcode --mode safe` (`tools/klipper_motion_diff.py`).

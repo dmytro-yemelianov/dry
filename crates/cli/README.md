@@ -2,7 +2,7 @@
 
 [![License: BUSL-1.1](https://img.shields.io/badge/License-BUSL--1.1-blue.svg)](../../LICENSE)
 
-The standalone CLI binary for the Dry toolpath compiler.
+The command-line tool of Dry. It checks printer G-code before it is printed, and holds the tools around the Dry IR.
 
 ---
 
@@ -23,7 +23,7 @@ dry inspect model.dry.json
 dry simulate model.dry.json
 
 # 3. Post-slicer G-code Review & Safety Verification
-dry review-gcode slicer_output.gcode --bounds 0,250,0,210,0,220 --max-feedrate 18000
+dry review-gcode slicer_output.gcode --bounds 0,250,0,210,0,220 --speed-range 1,18000
 
 # 4. G-code Normalization & Optimization (merge collinear moves)
 dry rewrite-gcode raw.gcode --optimize -o optimized.gcode

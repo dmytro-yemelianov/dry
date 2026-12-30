@@ -39,7 +39,7 @@
     },
     "supportMatrix": {
       "path": "docs/16-support-matrix.md",
-      "sha256": "262da472ef0f9d3d2b092486925746599b87436542108273737f8a3b816cea7e"
+      "sha256": "d2ee83365c05eef16c48977d6e7e17a3c4cb3706dec2e5e89db6f0411678dbb6"
     }
   },
   "dynamic": {

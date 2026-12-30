@@ -38,13 +38,12 @@ measured rests on its test alone. A step is done if its findings, those it began
 
 Moved since the start: none.
 
-Open and in no step, because they are gaps, tests or questions: F7, F8, F9, F10, F36, F40, F61, F62, F64, F65, F66, F67, F68, F85, F88, F101, F102.
+Open and in no step, because they are gaps, tests or questions: F7, F8, F9, F10, F36, F40, F61, F62, F64, F65, F66, F67, F68, F85, F88, F101, F102, F103, F104, F105.
 
 ## What each card changed
 
 | Card | Defects found | Defects fixed | Wrong answers after it |
 |---|---|---|---|
-| #408 | F53, F54, F55, F56, F57, F58, F59 | 0 | not measured |
 | #411 | F69, F71, F72 | F28, F29, F30, F31 | not measured |
 | #414 | 0 | F53 | not measured |
 | #413 | F73, F75, F77, F78, F79 | F35 | not measured |
@@ -53,4 +52,5 @@ Open and in no step, because they are gaps, tests or questions: F7, F8, F9, F10,
 | #421 | F89, F90, F91, F92, F93, F94, F95 | 0 | not measured |
 | #423 | F96, F97, F98, F99, F100 | 0 | not measured |
 | #428 | 0 | 0 | 139113: import 62205, rewrite 13564, verify 63344 |
-| #424 |  |  | not merged when this was written |
+| #424 | 0 | F79, F93, F95 | 132077: import 61626, rewrite 7500, verify 62951 |
+| #432 |  |  | not merged when this was written |

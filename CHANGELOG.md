@@ -55,6 +55,9 @@ and in every SDK. Do not run programs that earlier versions made with them (#386
 
 ### Changed
 - In Rust, `dry_llm::generate_offline_cam_from_prompt` returns a `Result`, because lathe prompts are refused (#386).
+- **What Dry is.** The README and [`docs/00-vision-and-scope.md`](docs/00-vision-and-scope.md) now describe a check of
+  printer G-code before it is printed. Toolpaths written as code come later. CNC, robots, 5-axis, lathe, TPMS, Studio,
+  the hosted service and the licence issuer promise nothing. No code changes with this (#432).
 
 ### Fixed
 - **A Klipper or Duet profile no longer makes `E` relative in a file that never states `M82` or `M83`.** `rewrite-gcode` and

@@ -254,9 +254,8 @@ Gate:
 
 Use this positioning now:
 
-> Dry is a deterministic, typed toolpath compiler foundation for algorithmic and inspected machine
-> motion. It is strongest today for FFF-centered generation, review, verification, optimization and
-> research workflows.
+> Dry checks a 3D printer's G-code before it is printed, and says for every rule whether it holds, is broken or
+> could not be checked. Toolpaths written as code come later ([what Dry is](00-vision-and-scope.md)).
 
 Avoid this positioning for now:
 
