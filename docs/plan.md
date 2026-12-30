@@ -17,7 +17,7 @@ measured before, raise the number without a new defect, and fewer programs lower
 
 | Step | What | Cards | Repaired | Share of the wrong answers, start | Now | Still open | State |
 |---|---|---|---|---|---|---|---|
-| P0 | Measure: a machine model, the engine compared with it, and this plan | #417 done, #421 done, #423 done | 0 of 0 |  |  |  | done |
+| P0 | Measure: a machine model, the engine compared with it, and this plan | #417 done, #421 done, #423 done, #428 done | 0 of 0 |  |  |  | done |
 | P1 | F93: a rewrite with a firmware profile keeps the filament of a file that states no mode of `E` | #424 | 0 of 1 | 6601 | 6601 | F93 | **now** |
 | P2 | One machine state for import and rewrite, taken from the effects table. Position, and what a macro, a tool change or an unknown command leaves unknown | none yet | 0 of 6 | 27903 | 27903 | F32, F56, F59, F63, F84, F99 | next |
 | P3 | The same state: units, distance and `E` modes by firmware | none yet | 0 of 3 | 5484 | 5484 | F79, F83, F95 | next |
@@ -44,7 +44,6 @@ Open and in no step, because they are gaps, tests or questions: F7, F8, F9, F10,
 
 | Card | Defects found | Defects fixed | Wrong answers after it |
 |---|---|---|---|
-| #402 | F41, F42, F43, F44, F46, F47, F48, F49, F50, F51, F52 | 0 | not measured |
 | #407 | 0 | 0 | not measured |
 | #408 | F53, F54, F55, F56, F57, F58, F59 | 0 | not measured |
 | #411 | F69, F71, F72 | F28, F29, F30, F31 | not measured |
@@ -53,4 +52,5 @@ Open and in no step, because they are gaps, tests or questions: F7, F8, F9, F10,
 | #417 | F80, F81 | 0 | not measured |
 | #419 | F82, F83, F86, F87 | F80 | not measured |
 | #421 | F89, F90, F91, F92, F93, F94, F95 | 0 | not measured |
-| #423 |  |  | not merged when this was written |
+| #423 | F96, F97, F98, F99, F100 | 0 | not measured |
+| #428 |  |  | not merged when this was written |

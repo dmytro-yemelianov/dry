@@ -1,5 +1,5 @@
 {
- "collected_at": "2026-12-30T10:41Z",
+ "collected_at": "2026-12-30T12:36Z",
  "pull_requests": {
   "397": {
    "opened": "2026-12-28T23:46:16Z",
@@ -906,6 +906,109 @@
     }
    },
    "plan": null
+  },
+  "427": {
+   "opened": "2026-12-30T12:28:07Z",
+   "merged": "2026-12-30T12:36:08Z",
+   "added": 1253,
+   "removed": 100,
+   "first_commit": "2026-12-30T08:32:30Z",
+   "open_defects": 36,
+   "found": [
+    "F96",
+    "F97",
+    "F98",
+    "F99",
+    "F100"
+   ],
+   "fixed": [],
+   "engine": {
+    "programs": null,
+    "wrong": null,
+    "findings": {
+     "F100": 3,
+     "F32": 11002,
+     "F56": 10,
+     "F57": 74808,
+     "F58": 11233,
+     "F59": 15991,
+     "F6": 964,
+     "F63": 146,
+     "F73": 128,
+     "F75": 1704,
+     "F76": 1841,
+     "F77": 840,
+     "F78": 972,
+     "F79": 40,
+     "F81": 3933,
+     "F82": 2590,
+     "F83": 5434,
+     "F84": 344,
+     "F86": 316,
+     "F87": 14,
+     "F89": 5202,
+     "F90": 10327,
+     "F91": 3414,
+     "F92": 318,
+     "F93": 6601,
+     "F94": 961,
+     "F95": 10,
+     "F96": 36,
+     "F97": 442,
+     "F98": 8,
+     "F99": 410
+    }
+   },
+   "plan": null,
+   "full_checks": {
+    "run": 1,
+    "passed": 1
+   },
+   "review_rounds": 3,
+   "runs": [
+    {
+     "workflow": "CI",
+     "commit": "6c36e0089e5d",
+     "conclusion": "success",
+     "seconds": 455
+    },
+    {
+     "workflow": "CodeQL Security Analysis",
+     "commit": "6c36e0089e5d",
+     "conclusion": "success",
+     "seconds": 116
+    },
+    {
+     "workflow": "Codecov",
+     "commit": "6c36e0089e5d",
+     "conclusion": "success",
+     "seconds": 318
+    },
+    {
+     "workflow": "Documentation & The Dry Book",
+     "commit": "6c36e0089e5d",
+     "conclusion": "success",
+     "seconds": 34
+    },
+    {
+     "workflow": "Secret & Credential Scanning",
+     "commit": "6c36e0089e5d",
+     "conclusion": "success",
+     "seconds": 12
+    },
+    {
+     "workflow": "deploy-verify",
+     "commit": "6c36e0089e5d",
+     "conclusion": "success",
+     "seconds": 160
+    },
+    {
+     "workflow": "verify-runner-ci",
+     "commit": "6c36e0089e5d",
+     "conclusion": "success",
+     "seconds": 261
+    }
+   ]
   }
  },
  "required_checks": [

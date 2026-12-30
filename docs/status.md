@@ -27,6 +27,7 @@ slicer files from 3 slicers.
 | #419 | F80: a rewritten file with absolute `E` pushes the right amount on RepRapFirmware too | done, #420 |
 | #421 | Import and rewrite run against the machine model on three firmwares | done, #422 |
 | #423 | Verify runs against the machine model on three firmwares | done, #427 |
+| #428 | A plan of the repairs by cause, whose progress is computed | done, #429 |
 | #424 | F93: a rewrite with a firmware profile keeps the filament of a file that states no `E` mode | next |
 | #391 | Follow-ups from the rewrite review | waits |
 
