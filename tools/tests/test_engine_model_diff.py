@@ -199,17 +199,20 @@ class Verify(unittest.TestCase):
 
     def test_a_rule_counts_only_if_it_was_seen_broken_and_kept(self):
         def state(**lines):
-            tally = Counter({("speed", "rrf", name): number for name, number in lines.items()})
-            return {cell[:2]: cell[2] for cell in reviews.cells(tally)}["speed", "rrf"]
+            tally = Counter({("max-flow", "rrf", name): number for name, number in lines.items()})
+            return {cell[:2]: cell[2] for cell in reviews.cells(tally)}["max-flow", "rrf"]
         self.assertEqual([state(kept=5), state(broken=5, MISSED=1), state(broken=1, kept=1), state(broken=1, kept=1, honest=1),
                           state(broken=1, kept=1, guessed=1)], ["not checked", "not checked", "agrees", "unknown", "violates"])
+        one_end = Counter({("speed", "rrf", "kept"): 1, ("speed", "rrf", "broken: above"): 1})
+        self.assertIn(("speed", "rrf", "not checked"), [*reviews.cells(one_end)])
+        self.assertIn(("speed", "rrf", "agrees"), [*reviews.cells(one_end + Counter({("speed", "rrf", "broken: below"): 1}))])
 
     def test_a_difference_belongs_to_its_finding_only(self):
-        program = [*reviews.BEFORE, "M220 S300", "G1 X30 E5"]
+        program = [*reviews.BEFORE, "M220 S300", "G1 X30 E1 F1200"]
         machine = imports.machine_for("marlin", ("F89",), program)
         imported = said(program, imports.Import("marlin", [imports.KNOWN["F89"]["marlin"]], program))
         of, _ = reviews.verdicts(machine.run(program), machine, imported)
-        review = {part: {rule: [n for n, is_ in lines.items() if is_ is verdict] for rule, lines in of.items()}
+        review = {part: {rule: [n for n, is_ in lines.items() if is_ == verdict or is_ and verdict] for rule, lines in of.items()}
                   for part, verdict in (("findings", True), ("unchecked", None))}
 
         def why():

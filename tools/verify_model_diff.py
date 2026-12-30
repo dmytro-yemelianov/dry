@@ -6,7 +6,8 @@ firmware `verdicts` says whether the limit is broken, kept or not known, from th
 and not from the engine. Dry's review of the same file, by the route of `dry review-gcode --profile`, names for each rule
 the lines that break it and the lines that it did not check. One line under one rule is
 
-  right      both say broken, or both say kept
+  broken     both say so
+  kept       both say so, or the rule is not about a move like this
   honest     Dry says that it did not check it, or import names the line as one that it did not read in full
   false      Dry reports a limit that the firmware keeps
   MISSED     the firmware breaks the limit and Dry passes it
@@ -24,14 +25,16 @@ from model_machine import Beside
 
 AREA = imports.AREA
 FIRMWARES = imports.FIRMWARES
-X, Y, Z = (0.0, 75.0), (0.0, 30.0), (0.0, 0.45)  # the last move of most programs goes to X80, and PROBE to Z0.5
-FLOW = 6.0  # mm3/s; 1 mm of filament for 10 mm at F1200 is 4.8, and a factor or a wrong mode of E breaks it
-SPEED = (600.0, 2000.0)  # F900 and F1200 keep it, a factor of 200 % and the F50 of an inch program do not
+# Each limit stands between two values that the programs have, so that some just keep it and some just break it.
+X, Y, Z = (4.5, 75.0), (8.5, 30.0), (0.15, 0.45)  # moves end at X4, 5, 75 and 80, Y8, 9, 30 and 32, Z0.1, 0.2, 0.4 and 0.5
+FLOW = 6.0  # mm3/s; beads have 5.9, 6 and 6.1
+SPEED = (1000.0, 1400.0)  # F900, F1200 and F1500
 COLD = 195.0  # the heads print at 200, a tool is heated to 190, and `print` never heats
-WITHDRAWN, WITHDRAWS = 0.7, 2000.0  # E-0.8 at F2400 breaks both, a step back at F1200 the first or none
-TRAVEL = 15.0  # one move of 10 mm keeps it
-FIRST_HEIGHT, FIRST_SPEED = (0.1, 0.25), (600.0, 1000.0)  # the bead has 0.3, so this shows which moves are on that layer
-TURNS, CORNER = 45.0, 16.0  # mm/s2 and mm/s; at F1200 an arc of 10 mm radius has 40, one of 8 mm 50; F900 is 15 mm/s
+WITHDRAWN, WITHDRAWS = 0.7, 2000.0  # E-0.5 and E-0.8, F1920 and F2400
+TRAVEL = 2.5  # ORDINARY travels 1.4 and, twice, 2.8 mm
+FIRST_HEIGHT = (0.1, 0.25)  # the bead has 0.3 everywhere, so this shows only which moves are on that layer
+FIRST_SPEED = (950.0, 1700.0)  # F900, F1200, F1500 and F1800
+TURNS, CORNER = 42.0, 16.0  # mm/s2 and mm/s; arcs have 40 and 44.1, and corners are taken at 15 (F900) and 20 mm/s
 WIDTH, HEIGHT, BEAD = 0.8, 0.3, 0.1  # a bead of 10 mm takes 1 mm of filament
 LIMITS = {
     "machine": {"build_volume": [X, Y, Z], "feedrate_range": SPEED,
@@ -58,6 +61,9 @@ RULES = {
     "unmodeled-gcode": "by tools/import_model_diff.py, for every line that import does not apply",
     "not-checked": "as the state `honest` of the other rules",
 }
+# The ends of a limit that has several; a program must break each.
+ENDS = {"bounds": [f"{axis} {side}" for axis in "XYZ" for side in ("below", "above")],
+        "speed": ["below", "above"], "first-layer-speed": ["below", "above"]}
 UNBREAKABLE = ("continuity",)
 COMPARED = [rule for rule, how in RULES.items() if how == "compared"]
 # The open findings that are verify's own, besides those of import in import_model_diff.KNOWN, which show here too: which
@@ -67,14 +73,14 @@ KNOWN = {
 }
 
 
-# Three values: True, False, and None for "nobody knows".
+# Three values: True, False, and None for "nobody knows". A limit is also broken "below" or "above", which counts as True.
 
 def both(*parts):
-    return False if False in parts else None if None in parts else True
+    return False if False in parts else None if None in parts else next((p for p in parts if p is not True), True)
 
 
 def outside(value, limits):
-    return None if value is None else not limits[0] <= value <= limits[1]
+    return None if value is None else "below" if value < limits[0] else "above" if value > limits[1] else False
 
 
 class Motion:
@@ -165,8 +171,10 @@ class Motion:
                 angle = quarter * math.pi / 2
                 if (angle - first) * math.copysign(1, turn) % math.tau <= abs(turn):
                     points.append([self.centre[0] + radius * math.cos(angle), self.centre[1] + radius * math.sin(angle), None])
-        if any(outside(p, limits) for point in points for p, limits in zip(point, (X, Y, Z))):
-            return True
+        for point in points:
+            for axis, p, limits in zip("XYZ", point, (X, Y, Z)):
+                if outside(p, limits):
+                    return f"{axis} {outside(p, limits)}"
         # An axis that the file has not stated does not matter while the machine only travels or primes in place.
         excused = self.filament == 0 or self.pushes and self.moves is False
         asked = [at is None and not (never and excused) for at, never in zip(self.end, self.unstated)]
@@ -346,7 +354,7 @@ def verdicts(steps, machine, imported, some=()):
     }
     def add(rule, line, verdict):
         old = of[rule].get(line, False)
-        of[rule][line] = True if True in (old, verdict) else None if None in (old, verdict) else False
+        of[rule][line] = old or verdict or (None if None in (old, verdict) else False)
     for rule, found in late.items():
         for line, verdict in zip(lines, found):
             add(rule, line, verdict)
@@ -370,9 +378,11 @@ def compare(program, machine, imported, review, some=()):
         for line in sorted({*by_line, *broken, *open_}):
             if ended and line >= ended:
                 continue
-            truth, says = by_line.get(line, False), line in broken
-            if says == truth and truth is not None:
-                state = "honest" if line in open_ and not says else "broken" if says else "kept"
+            end, says = by_line.get(line, False), line in broken
+            truth = None if end is None else bool(end)
+            if says == truth:
+                state = "honest" if line in open_ and not says else "kept" if not says else (
+                    f"broken: {end}" if rule in ENDS else "broken")
             elif line in reported or line in open_ and not says:
                 state = "honest"
             else:
@@ -421,8 +431,9 @@ def cells(tally):
     """{(rule, firmware): state} of what `compare` said of all programs, tally = {(rule, firmware, state): lines}."""
     for rule in COMPARED:
         for firmware in FIRMWARES:
-            number = {state: tally[rule, firmware, state] for state in ("broken", "kept", "honest", *WRONG)}
-            both_sides = number["kept"] and (number["broken"] or rule in UNBREAKABLE)
+            number = {state: tally[rule, firmware, state] for state in ("kept", "honest", *WRONG)}
+            ends = [f"broken: {end}" for end in ENDS[rule]] if rule in ENDS else ["broken"]
+            both_sides = number["kept"] and (rule in UNBREAKABLE or all(tally[rule, firmware, end] for end in ends))
             yield rule, firmware, ("not checked" if not both_sides else "violates" if any(number[w] for w in WRONG)
                                    else "unknown" if number["honest"] else "agrees")
 
@@ -434,15 +445,15 @@ MACRO = "START_PRINT"
 CONTROLS = {
     "bounds": ["G1 X20 E1 ;kept", "G1 X80 E7 ;broken", MACRO, "G1 X20 E1 ;open"],
     "max-flow": ["G1 X20 E1 ;kept", "G1 X30 E5 ;broken", MACRO, "G1 X20 E1 ;open"],
-    "speed": ["G1 X20 E1 ;kept", "G1 X30 E1 F2400 ;broken", MACRO, "G1 X20 E1 ;open"],
+    "speed": ["G1 X20 E1 F1200 ;kept", "G1 X30 E1 F1500 ;broken", MACRO, "G1 X20 E1 ;open"],
     "monotonic-z": ["G1 X20 Z0.4 E1 ;kept", "G1 X30 Z0.3 E1 ;broken", MACRO, "G1 X20 Z0.2 E1 ;open"],
     "cold-extrusion": ["G1 X20 E1 ;kept", "M104 S190", "G1 X30 E1 ;broken", MACRO, "G1 X20 E1 ;open"],
     "retraction-distance": ["G1 E-0.6 ;kept", "G1 E-0.8 ;broken", MACRO, "G1 E-0.8 ;open"],
     "retraction-speed": ["G1 E-0.6 F1900 ;kept", "G1 E-0.6 F2100 ;broken", MACRO, "G1 E-0.6 ;open"],
-    "travel-without-retraction": ["G1 E0.1", "G1 X20 ;kept", "G1 X30 ;broken", MACRO, "G1 X60 E1 ;open"],
+    "travel-without-retraction": ["G1 E0.1", "G1 X12 ;kept", "G1 X14 ;broken", MACRO, "G1 X60 E1 ;open"],
     "first-layer-height": ["G1 X20 Z0.4 E1 ;kept", "G1 X30 Z0.3 E1 ;broken", MACRO, "G1 X20 E1 ;open"],
-    "first-layer-speed": ["G1 X20 E1 ;kept", "G1 X30 E1 F1100 ;broken", MACRO, "G1 X20 E1 ;open"],
-    "peak-acceleration": ["G2 X30 Y10 I10 J0 E3 F1200 ;kept", "G2 X46 Y10 I8 J0 E3 ;broken", MACRO, "G2 X50 Y10 I2 J0 E1 ;open"],
+    "first-layer-speed": ["G1 X20 E1 F1500 ;kept", "G1 X30 E1 F1800 ;broken", MACRO, "G1 X20 E1 ;open"],
+    "peak-acceleration": ["G2 X30 Y10 I10 J0 E3 F1200 ;kept", "G2 X49 Y10 I9.5 J0 E3 ;broken", MACRO, "G2 X50 Y10 I2 J0 E1 ;open"],
     "junction-velocity": ["G1 X20 E1 F1200 ;kept", "G1 Y20 E1 ;broken", MACRO, "G1 Y25 E1 ;open"],
     "bead-volume": ["G1 X20 E1 ;kept", "G1 X30 E1.2 ;broken", MACRO, "G1 X20 E1 ;open"],
     "travel-extrudes": ["G0 X20 ;kept", "G0 X30 E1 ;broken", MACRO, "G0 X20 E1 ;open"],

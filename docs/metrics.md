@@ -26,7 +26,7 @@ Full checks: runs of `card.py check`, those that stopped at a cheap step or were
 | Machine model: rewrite cells compared | 110 of 1065: 73 agree, 0 honestly unknown, 37 violate a finding |  |  |
 | Machine model: rewrite rules compared | 13 of 69: 6 agree, 0 honestly unknown, 7 violate a finding |  |  |
 | Machine model: verify limits compared | 45 of 45: 0 agree, 3 honestly unknown, 42 violate a finding |  |  |
-| Machine model: broken limits that Dry judges | 741757: 10803 pass unseen; 19758 false alarms, 662078 judged though nobody can know | 0 unseen | **no** |
+| Machine model: broken limits that Dry judges | 780045: 10326 pass unseen; 20942 false alarms, 640288 judged though nobody can know | 0 unseen | **no** |
 | Klipper reads the files the same before and after a rewrite, on main | success | success | yes |
 | Jobs of ci.yml that do not block a merge | 0 | 0 | yes |
 | Cards accepted in the first review, last 5 cards | 0 of 5 |  |  |

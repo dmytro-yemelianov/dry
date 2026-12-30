@@ -475,7 +475,7 @@ def main(argv):
     verified = Counter({what: number for what, number in counts.items() if isinstance(what, tuple)})
     states += [("verify", "cell", rule, firmware, "limit", state) for rule, firmware, state in reviews.cells(verified)]
     counts = Counter({what: number for what, number in counts.items() if what not in verified})
-    limits = {state: sum(n for (_, _, is_), n in verified.items() if is_ == state)
+    limits = {state: sum(n for (_, _, is_), n in verified.items() if is_.split(":")[0] == state)
               for state in ("broken", "kept", "honest", *reviews.WRONG)}
     figures = {"compared": dict(sorted(counts.items())), "limits": limits, "known": dict(sorted(listed.items())), "cells": {}}
     for part in ("import", "rewrite"):
@@ -491,7 +491,7 @@ def main(argv):
     print(json.dumps(figures, indent=1))
 
     faults += unexplained_or_stale(listed)
-    faults += [f"no program breaks and keeps {cell[2]} on {cell[3]}, seen by Dry" for cell in states
+    faults += [f"no program keeps {cell[2]} on {cell[3]} and breaks each end of it, seen by Dry" for cell in states
                if cell[0] == "verify" and cell[5] == "not checked"]
     base = Engine(runner)(imports.BASE, False)["imports"][0]
     if "error" in base:
