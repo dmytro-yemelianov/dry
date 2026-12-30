@@ -47,9 +47,9 @@ ALLOWED = {
 KNOWN = {
     "bare": dict.fromkeys(("y", "z", "ox", "oy", "oz", "hx", "hy", "hz", "units", "distance", "e_mode", "e", "feedrate", "f_mode",
                            "plane", "bed", "fan", "flow", "speed", "tool", "nozzle 0", "nozzle 1"), 98) | {"x": 97, "retracted": 97},
-    "normal": {"x": 29, "y": 29, "z": 29, "ox": 51, "oy": 51, "oz": 51, "hx": 51, "hy": 51, "hz": 51, "units": 97, "distance": 49,
-               "e_mode": 40, "e": 51, "feedrate": 67, "f_mode": 98, "plane": 51, "bed": 5, "fan": 8, "flow": 51, "speed": 51,
-               "tool": 51, "retracted": 51, "nozzle 0": 6, "nozzle 1": 1},
+    "normal": {"x": 27, "y": 26, "z": 26, "ox": 54, "oy": 55, "oz": 55, "hx": 55, "hy": 55, "hz": 55, "units": 97, "distance": 46,
+               "e_mode": 45, "e": 49, "feedrate": 69, "f_mode": 98, "plane": 55, "bed": 4, "fan": 7, "flow": 55, "speed": 55,
+               "tool": 55, "retracted": 48, "nozzle 0": 5, "nozzle 1": 1},
 }
 MACRO = "macro: "
 # What is wrong: a text in effects.toml and what stands there instead.

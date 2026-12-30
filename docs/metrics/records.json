@@ -13,6 +13,7 @@
   {"issue": 411, "pr": 412, "escaped": ["F71", "F72"]},
   {"issue": 414, "pr": 415, "escaped": []},
   {"issue": 413, "pr": 416, "escaped": ["F79"]},
-  {"issue": 417, "pr": 418, "escaped": []}
+  {"issue": 417, "pr": 418, "escaped": []},
+  {"issue": 419, "pr": 420, "escaped": []}
  ]
 }

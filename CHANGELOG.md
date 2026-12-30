@@ -57,6 +57,19 @@ and in every SDK. Do not run programs that earlier versions made with them (#386
 - In Rust, `dry_llm::generate_offline_cam_from_prompt` returns a `Result`, because lathe prompts are refused (#386).
 
 ### Fixed
+- **`rewrite-gcode` and `upload --rewrite` no longer push too much filament on RepRapFirmware (Duet).** In a file with
+  absolute `E` (`M82`), a line that the rewrite keeps, for example the first move after `T0`, `G11` or `M486`, was counted
+  from an old coordinate: 101 mm instead of 1 in a short example. `safe`, `balanced`, `--optimize` and the plain rewrite did
+  it, and `max` in some files. Such a file now gets a `G92 E` before the kept line, and Klipper and Marlin push what they did.
+  Do not print files with `M82` that earlier versions rewrote on such a printer. Files with `M83` were right.
+  This holds for kept lines with several commands too, such as `G1 X33 E5 M83` or `M106 S5 G1 X33 E5`. After `G30`, `G53`-`G59`,
+  `G80`, `G93`, `G94` and `G1 H1` the rewrite keeps the next move with absolute `E`, because `E` may have changed.
+- **Import reports an absolute `E` that comes after relative ones without `G92 E` between**, and says why. RepRapFirmware pushes
+  another amount there than Klipper and Marlin. `review-gcode`, `review-batch` and `explain` check limits with the amount of the
+  firmware that the profile names, and `upload` with Klipper's, because it sends to Moonraker; it says so if the profile names
+  another firmware. Without a named firmware both are checked: an error of only one is `not-checked`, unless the other firmware
+  has an error too. So a file that breaks a limit in one reading only now exits 0 without a named firmware, where it exited 1
+  if that was the reading of Klipper and Marlin. A profile with the `flavor` `klipper`, `marlin` or `duet` avoids that. Rewrite keeps the line. An `M82` or `M83` beside a move with `E` is reported in CNC programs as well.
 - **`verify` and `review-gcode` no longer miss two unsafe moves.** An extruding `G0` below the minimum
   nozzle temperature is now a `cold-extrusion` error, as it already was for `G1`, so such a file now fails.
   The flow of a move cannot be checked against `--max-flow` when its start position is unknown, such as on

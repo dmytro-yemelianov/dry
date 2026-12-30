@@ -164,8 +164,14 @@ fn every_pair_of_commands_is_applied_or_reported() {
             let one = printing(&one);
             let same = first == each && one.toolpath == separate.toolpath;
             if unmodelled || !same {
-                assert_eq!(reported(&imported).len(), 1, "{line}");
-                assert_eq!(imported.unmodeled_commands[0].source_line, LINE, "{line}");
+                let lines: Vec<_> = reported(&imported).iter().map(|(at, _)| *at).collect();
+                // The relative `E` before an `M82` makes the filament of the next move unclear (F80).
+                let expected = if b == "M82" && a.contains('E') {
+                    vec![LINE, LINE + 1]
+                } else {
+                    vec![LINE]
+                };
+                assert_eq!(lines, expected, "{line}");
                 assert_eq!(imported.unmodeled_commands[0].raw, line);
                 if !same {
                     let names = [a, b].map(|c| c.split(' ').next().unwrap());

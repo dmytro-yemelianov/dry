@@ -130,8 +130,12 @@ impl ReviewReport {
                     segment: None,
                     source_line: Some(command.source_line),
                     message: format!(
-                        "{} is preserved but not semantically verified: {}",
-                        command.command, command.raw
+                        "{} is preserved but not semantically verified{}: {}",
+                        command.command,
+                        imported
+                            .unclear_amount(command.source_line)
+                            .map_or(String::new(), |why| format!(" ({why})")),
+                        command.raw
                     ),
                 }),
         );
@@ -375,6 +379,7 @@ impl RewriteReport {
 mod tests {
     use super::*;
     use crate::engine::Metrics;
+    use crate::verify::Contracts;
 
     fn located(rule: &str, severity: Severity) -> LocatedFinding {
         LocatedFinding {
@@ -402,6 +407,153 @@ mod tests {
             rules_evaluated: Vec::new(),
             license: None,
         }
+    }
+
+    /// The findings of a program as `(rule, line)`, and its messages.
+    fn reviewed(source: &str, contracts: Contracts) -> (Vec<(String, usize)>, String, usize) {
+        let imported = crate::import_gcode_with_map(
+            source,
+            &crate::GcodeImportParams {
+                line_width: Some(0.45),
+                layer_height: Some(0.2),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut review = ReviewReport::build(
+            None,
+            None,
+            imported.toolpath.segments.len(),
+            Metrics::default(),
+            &imported.verify(&contracts),
+            |segment| imported.source_line_for_segment(segment),
+        );
+        review.add_unmodeled_gcode(&imported);
+        let found = (review.findings.iter())
+            .map(|finding| (finding.rule.clone(), finding.source_line.unwrap()))
+            .collect();
+        let text = (review.findings.iter()).map(|finding| finding.message.clone());
+        let errors = review
+            .findings
+            .iter()
+            .filter(|f| f.severity == Severity::Error);
+        assert_eq!(review.error_count, errors.count());
+        let text = text.collect::<Vec<_>>().join("\n");
+        (found, text, review.error_count)
+    }
+
+    /// An absolute `E` after a relative one has two amounts, and a limit is broken only if both break it (F80).
+    #[test]
+    fn a_limit_that_only_one_firmware_breaks_is_not_checked() {
+        let rules = |found: &[(&str, usize)]| -> Vec<(String, usize)> {
+            (found.iter())
+                .map(|(rule, line)| (rule.to_string(), *line))
+                .collect()
+        };
+        let flow = |max_flow| Contracts {
+            max_flow: Some(max_flow),
+            ..Contracts::default()
+        };
+        let one = [("not-checked", 5), ("unmodeled-gcode", 5)];
+        // 0.04 mm on Klipper and Marlin, 2.04 mm on RepRapFirmware.
+        let push = "M83\nG1 X10 Y10 Z0.3 F1200\nG1 X60 E2\nM82\nG1 X61 E2.04\n";
+        let (found, text, errors) = reviewed(push, flow(15.0));
+        assert_eq!((found, errors), (rules(&one), 0));
+        assert!(
+            text.contains("max-flow was not checked on 1 move"),
+            "{text}"
+        );
+        assert!(text.contains("on RepRapFirmware only: flow 98.1"), "{text}");
+        assert!(text.contains("state the coordinate with G92 E"), "{text}");
+        let (found, _, errors) = reviewed(push, flow(0.5));
+        let both = [("max-flow", 3), ("max-flow", 5), ("unmodeled-gcode", 5)];
+        assert_eq!((found, errors), (rules(&both), 2));
+        // 11 mm on Klipper and Marlin, 6 mm on RepRapFirmware.
+        let less = "M83\nG1 X10 Y10 Z0.3 F1200\nG1 E-5\nM82\nG1 X20 E6\n";
+        let (found, text, _) = reviewed(less, flow(40.0));
+        assert_eq!(found, rules(&one));
+        assert!(
+            text.contains("on Klipper and Marlin only: flow 52.9"),
+            "{text}"
+        );
+        // Withdraws 3 mm on Klipper and Marlin, 8 mm on RepRapFirmware.
+        let withdraw = "M82\nG1 X10 Y10 Z0.3 F1200\nG1 X20 E10\nM83\nG1 E-5\nM82\nG1 E2\n";
+        let distance = |limit| Contracts {
+            max_retraction_distance: Some(limit),
+            ..Contracts::default()
+        };
+        let (found, text, _) = reviewed(withdraw, distance(5.0));
+        assert_eq!(found, rules(&[("not-checked", 7), ("unmodeled-gcode", 7)]));
+        assert!(text.contains("distance 8.000 mm"), "{text}");
+        assert_eq!(reviewed(withdraw, distance(2.0)).2, 2);
+        // Pushes on one and withdraws on the other: each limit has its own worst case.
+        let either = "M82\nG1 X10 Y10 Z0.3 F1200\nG1 X20 E10\nM83\nG1 E-9\nM82\nG1 E2\n";
+        let (found, text, errors) = reviewed(either, distance(7.0));
+        let withdrawn = [
+            ("retraction-distance", 5),
+            ("not-checked", 7),
+            ("unmodeled-gcode", 7),
+        ];
+        assert_eq!((found, errors), (rules(&withdrawn), 1));
+        assert!(text.contains("distance 8.000 mm"), "{text}");
+    }
+
+    #[test]
+    fn a_check_that_only_one_firmware_breaks_or_needs_is_named_once() {
+        let limit = Contracts {
+            max_flow: Some(15.0),
+            ..Contracts::default()
+        };
+        let twice = "M83\nG1 X10 Y10 Z0.3 F1200\nG1 X60 E2\nM82\nG1 X61 E2.04\nM83\nG1 X110 E2\nM82\nG1 X111 E4.08\n";
+        let (found, text, _) = reviewed(twice, limit.clone());
+        assert_eq!(found.len(), 3, "{found:?}");
+        assert!(
+            text.contains("max-flow was not checked on 2 moves"),
+            "{text}"
+        );
+        // Only RepRapFirmware pushes in the last move, and its feedrate is unknown.
+        let unknown = "M83\nG1 X10 Y10 Z0.3\nG1 E5\nM82\nG1 X20 E4\n";
+        let (found, text, _) = reviewed(unknown, limit);
+        assert!(found.contains(&("not-checked".to_string(), 5)), "{found:?}");
+        assert!(
+            text.contains("max-flow was not checked on 1 move"),
+            "{text}"
+        );
+        assert!(!text.contains("depends on the firmware"), "{text}");
+        // Where this move is in Y is unknown on each, and its flow matters on one: both checks are named.
+        let nowhere = "M83\nG1 E5 F1200\nM82\nG1 X20 E4\n";
+        let limits = Contracts {
+            max_flow: Some(15.0),
+            bounds: Some([[0.0, 100.0]; 3]),
+            ..Contracts::default()
+        };
+        let (_, text, _) = reviewed(nowhere, limits);
+        for rule in ["max-flow", "bounds"] {
+            let named = format!("{rule} was not checked on 1 move");
+            assert!(text.contains(&named), "{rule}: {text}");
+        }
+    }
+
+    /// Each firmware breaks the limit, but not on the same move.
+    #[test]
+    fn a_limit_that_each_firmware_breaks_elsewhere_stays_broken() {
+        let source = "M83\nG1 X10 Y10 Z0.3 F1200\nG1 X60 E2\nM82\nG1 X61 E2.04\nM83\nG1 E-5\nM82\nG1 X62 E0.1\n";
+        let limit = Contracts {
+            max_flow: Some(120.0),
+            ..Contracts::default()
+        };
+        let (found, _, errors) = reviewed(source, limit.clone());
+        let lines: Vec<_> = found
+            .iter()
+            .filter(|(rule, _)| rule != "unmodeled-gcode")
+            .collect();
+        assert_eq!(errors, 0, "{lines:?}");
+        let limit = Contracts {
+            max_flow: Some(90.0),
+            ..Contracts::default()
+        };
+        let (found, _, errors) = reviewed(source, limit);
+        assert_eq!(errors, 2, "{found:?}");
     }
 
     #[test]

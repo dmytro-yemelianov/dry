@@ -6,6 +6,7 @@
 
 mod lift;
 mod rewrite;
+mod two_amounts;
 
 pub use lift::{
     import_gcode, import_gcode_reader, import_gcode_reader_with_map, import_gcode_with_map,

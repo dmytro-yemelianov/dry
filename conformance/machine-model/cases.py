@@ -10,10 +10,18 @@ three   every sequence of three lines from SETTERS, the lines that set a mode, a
         because what one of them does depends on the ones before it and no pair shows that
 line    every three commands from ON_ONE_LINE on one line, where the firmware runs one or all of them
 kept    every two lines from SETTERS with ORDINARY between them, because a state must last
-A program ends with PROBE, two moves that show the modes, factors and coordinates in force. A new example in the
-table, or a new starting state here, makes the programs for it.
+print   every line of `examples` and `forms` in the middle of each of PRINTS
+e       every sequence of three lines from E_LINES in the middle of a print with absolute E
+beside  every move of PUSHES with every command of BESIDE before it, behind it, and behind it with a third command
+        before it on one line, and with `G28 X` before it without a space, in the middle of a print, and what
+        comes AFTER it: the print, `G92 E0`, or nothing
+neutral every G and M command that does not touch the state, in the middle of a print; not for the Klipper harness
+A program ends with PROBE, two moves that show the modes, factors and coordinates in force; from `print` on the
+print goes on instead, partly with a line that rewrite has to copy (`S1`). A new example in the table, or a new
+starting state here, makes the programs for it.
 """
 import itertools
+import re
 import sys
 from collections import Counter
 
@@ -50,11 +58,41 @@ ON_ONE_LINE = ["G1 X12 E1.5", "G91", "M83", "G92 X5 E2", "M106 S51", "T1"]
 ORDINARY = ["; a comment", "G1 X11 Y9 E1.2", "G1 X12", "", "M106 S51", "G1 E0.4 F2400", "G1 X14 Y11 F1500", "G1 E1.2",
             "M117 layer 2", "G1 X11 Y9 Z0.5 E1.7", "M400", "G1 X12 Y8"]
 
+HEAD = ["G1 X10 Y10 Z0.3 F1200", "G1 X20 E1", "G1 X30 E2.5"]
+BACK = "G1 X40 Y10 Z0.3 F6000"  # after a command that may have moved the head
+TAIL = ["G1 X50 E4 F1200", "G1 X60 E4.5", "G1 X70 E6 S1", "G1 X80 E7"]
+# A print before the line in question, and how it goes on.
+PRINTS = {
+    "absolute E": (["M82", *HEAD], [BACK, *TAIL]),
+    "absolute E, still at the bead": (["M82", *HEAD], TAIL),
+    "absolute E, withdrawn": (["M82", *HEAD, "G1 E1.7 F2400"], [BACK, "G1 E2.5 F2400", *TAIL]),
+    "absolute E, G92 E0": (["M82", *HEAD, "G92 E0"], [BACK, "G1 X50 E1.5 F1200", "G1 X55 E2 S1", "G92 E0", "G1 X60 E1",
+                                                    "G1 X70 E2 S1"]),
+    "absolute E, long": (["M82", "G92 E98765.43211", "G1 X10 Y10 Z0.3 F1200", "G1 X10.5 E98765.44874", "G1 X11 Y11 E98765.47199"],
+                         [BACK, "G1 X50 E98765.80459 F1200", "G1 X51 Y11 E98765.83785 S1", "G1 X52 E98765.87111"]),
+    "absolute E, flow": (["M82", "M221 S90", *HEAD], [BACK, *TAIL]),
+    "absolute E, inches": (["G20", "M82", "G1 X1 Y1 Z0.01 F50", "G1 X2 E0.1", "G1 X3 E0.2"],
+                           ["G1 X1 Y1 Z0.01", "G1 X2 E0.3", "G1 X3 E0.4 S1", "G1 X4 E0.5"]),
+    "absolute E, relative X": (["M82", *HEAD, "G91", "M82", "G1 X10", "G90", "M82"], [BACK, *TAIL]),
+    "relative E": (["M83", *HEAD], [BACK, *TAIL]),
+    "relative E to withdraw": (["M82", *HEAD, "M83", "G1 E-0.8 F2400"], [BACK, "G1 E0.8 F2400", "M82", *TAIL]),
+}
+E_LINES = ["M82", "M83", "G90", "G91", "G92 E0", "G92 X5", "M221 S50", "G1 X32 E3", "G1 E2", "G1 X34 E3.5 S1", "G1 X33",
+           "M9999"]
+PUSHES = ["G1 X33 E1001", "G1 E3", "G0 X33 E3"]
+BESIDE = ["M82", "M83", "G90", "G91", "G92 E0", "M106 S5", "M107", "M104 S200", "M204 S500", "M73 P5", "M221 S95", "M400", "T1",
+          "G28 X", "M117 hi", 'M118 S"hi"', "M9999"]
+AFTER = {"print": TAIL, "G92 E0": ["G92 E0", "G1 X40 E1"], "end": []}
+
 
 def lines(table, key, harness=False):
     """The `examples` or `forms` of the table; with `harness` without those that the Klipper harness cannot read."""
     rows = table["row"]
     return [line for row in rows for line in row.get(key, []) if not (harness and line in row.get("not_in_harness", ()))]
+
+
+def neutral(table):
+    return [name for name in table["neutral"] if re.match(r"[GM]\d", name)]
 
 
 def cases(table=None, harness=False):
@@ -73,6 +111,20 @@ def cases(table=None, harness=False):
         yield f"line: {' | '.join(three)}", [*PAIR_START, " ".join(three), *PROBE]
     for a, b in itertools.product(SETTERS, repeat=2):
         yield f"kept: {a} | {b}", [*PAIR_START, a, *ORDINARY, b, *ORDINARY, *PROBE]
+    for start, (before, after) in PRINTS.items():
+        for line in examples + lines(table, "forms", harness):
+            yield f"print: {start}: {line}", [*before, line, *after]
+    for three in itertools.product(E_LINES, repeat=3):
+        yield f"e: {' | '.join(three)}", ["M82", *HEAD, *three, *TAIL]
+    for start, before in {"M82": ["M82", *HEAD], "M83": ["M82", *HEAD, "M83"]}.items():
+        for move, command, (how, after) in itertools.product(PUSHES, BESIDE, AFTER.items()):
+            for text in (f"{move} {command}", f"{command} {move}", f"M106 S5 {move} {command}"):
+                yield f"beside: {start}: {text}: {how}", [*before, text, *after]
+        for move, (how, after) in itertools.product(PUSHES, AFTER.items()):
+            yield f"beside: {start}: G28 X{move}: {how}", [*before, f"G28 X{move}", *after]
+    for name in neutral(table) if not harness else ():
+        for text in (name, f"{name} E50"):
+            yield f"neutral: {text}", ["M82", *HEAD, text, *TAIL]
 
 
 def count(harness=False):
@@ -80,7 +132,10 @@ def count(harness=False):
     table = load()[0]
     n, forms = (len(lines(table, key, harness)) for key in ("examples", "forms"))
     implied = {"alone": len(STARTS) * (n + forms), "apart": n * n, "joined": n * n, "three": len(SETTERS) ** 3,
-               "line": len(ON_ONE_LINE) ** 3, "kept": len(SETTERS) ** 2}
+               "line": len(ON_ONE_LINE) ** 3, "kept": len(SETTERS) ** 2, "print": len(PRINTS) * (n + forms),
+               "e": len(E_LINES) ** 3, "beside": 2 * len(PUSHES) * len(AFTER) * (3 * len(BESIDE) + 1)}
+    if not harness:
+        implied["neutral"] = 2 * len(neutral(table))
     return implied, Counter(name.split(":")[0] for name, _ in cases(table, harness))
 
 
