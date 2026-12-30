@@ -1,97 +1,68 @@
-# Dry — vision & scope
+# Dry: what it is
 
-> Project: **Dry** — the toolpath compiler. Interchange format: the **Dry IR**.
+Accepted by the owner on 2026-12-30 (#432). Until then this file held the vision of a toolpath compiler for many
+machines; its history has that text. Where the work stands: [status.md](status.md) and [plan.md](plan.md).
 
+## The product now (A): a check of printer G-code before it is printed
 
-## The thesis
+- **For whom.** Someone who prints a file they cannot read through: from a slicer with custom start code or post-processing,
+  downloaded, or written by a script or an AI.
+- **Input.** The G-code file and the printer: its Klipper `printer.cfg`, or a profile with the firmware, volume and limits.
+- **Output.** For every rule one of three answers: holds; broken at line N, with the reason; not checked, because a value
+  is unknown since line N. Dry never says "ok" about what it could not know.
+- **Rules.** The print stays inside the volume; speed, flow, acceleration and temperature stay inside the limits; nothing
+  is extruded through a cold nozzle; the first layer and retractions are as the profile demands.
+- **Firmwares.** Klipper, Marlin 2.1, RepRapFirmware 3.5. Only Klipper is run for comparison; the other two rest on their
+  source, and every report says so.
+- **Second, on the same base:** `rewrite-gcode --mode safe` rewrites the moves it fully understands, copies every other
+  line and keeps the print the same. It is meant to make the file shorter, and today it makes every slicer file of the
+  corpus longer (F103). Whether it stays in the product is the owner's decision when import and verify have moved; the
+  figure for it is the size of the rewritten slicer files.
+- **How it is used.** `dry review-gcode`; a post-processing script in OrcaSlicer, PrusaSlicer and Cura (disabled today);
+  `dry upload --print`, which does not start a file with an open answer.
 
-Algorithmic toolpath generation is a **compiler problem**, not a library problem. A design is a
-*program* that produces machine motion + process intent; that intent should be lowered, optimised,
-verified, simulated and emitted the way a compiler lowers a program — through a typed intermediate
-representation, with many front-ends and many back-ends.
+This is the aim. What Dry does not do yet is in [findings.md](findings.md) and [14-known-limitations.md](14-known-limitations.md).
 
-We are not building "a better FullControl." We are building **toolpath compiler infrastructure** — the
-"LLVM/MLIR for machine motion." The product is the **IR + engine**; authoring *languages* and target
-*machines* are interchangeable front-ends and back-ends hanging off it.
+## Later (B): toolpaths written as code
 
-This is justified by direct evidence: the FullControl fork already pushed the hot path into
-a Rust kernel, hardened a serialized IR, added a second authoring front-end (TypeScript), a g-code
-verify/optimise engine, and a wasm runtime — *without a rewrite*. The clean-slate system is the same
-architecture taken to its logical end, freed from the FC API and byte-compat constraints. The prior-art
-survey (`docs/ir_prior_art.md`) confirms the niche — a typed, units-aware, multi-language IR for
-**algorithmic, arc-native, non-planar, variable-width** toolpaths — is genuinely unoccupied.
+Python and TypeScript designs lowered to Dry IR and emitted as G-code. No work on it until A is done. It will use the
+same machine state for emit. Until then `dry emit` is kept from getting worse and its known defects are listed.
+Dry stays a clean-room work: [CLEANROOM.md](CLEANROOM.md).
 
-## Why now / why a clean break
+## Not the product
 
-The fork proved the layering works but is held back by FC's legacy: pydantic step objects, a stateful
-`resolve` entangled with authoring, an XYZ-centric `Segment` that fights non-planar/5-axis, units as
-convention, and a Python-as-implementation core. A no-back-compat rewrite lets the **IR and the Rust
-engine become the product**, with Python demoted to one binding among several. We reach it by *a
-clean-room reimplementation against a behavioural oracle* (see `02-roadmap.md` + `CLEANROOM.md`) —
-independent and commercially licensable, not a blank-page gamble.
+A slicer, CAD, firmware. CNC, robots, 5-axis, lathe, TPMS infill, Studio, the hosted service and the licence issuer:
+their code stays frozen and promises nothing. Whether it leaves the repository is decided before the next release.
 
-## In scope
+## The rule of the design
 
-- **Dry IR** — a typed, units-aware, multi-level IR (design → path → motion → target dialects), with a
-  general **toolframe** (position + orientation), per-point typed **channels** (extrusion / speed /
-  temperature / flow / tool / width / height), **provenance** and declared **invariants**. JSON + a
-  compact binary/columnar encoding. A publicly documented, versioned **contract**.
-- **The engine** (Rust → native + wasm, one codebase): `lower`, `simulate`, `verify`, `optimise`,
-  `emit`, `parse` (machine-code → IR), `reverse-engineer` (toolpath → parametric design).
-- **Authoring SDKs** (thin, logic-free, emit IR): Python, TypeScript, Rust-native.
-- **Targets** (back-end dialects): FFF g-code (Marlin/Klipper/Duet…) first; then CNC (RS-274 / STEP-NC
-  intent), laser (GRBL), robot. Interchange import/export: g-code, 3MF Toolpath, mesh-in (STL/3MF),
-  STEP-NC.
-- **Tooling**: CLI (verify/optimise/inspect/convert), a web playground + realistic viewer (wasm),
-  reverse-engineering.
+**One machine state.** One `read(line, firmware)` and one `step(state, event)`. Every value is `Known` or
+`Unknown(reason)`. Import, verify, rewrite and emit keep no state of their own. The effects table of the
+[machine model](../conformance/machine-model/README.md) says what a command does; the real Klipper is the referee. This is
+[ADR 0004](adr/0004-program-ir.md), accepted with two answers:
 
-## Out of scope (non-goals)
+- Without a known firmware Dry compares the three, reports the lines they read differently and assumes none.
+- After a tool change with absolute `E` Dry keeps the number and reports the line.
 
-- **Not a CAD / B-rep / mesh kernel.** Dry IR is *downstream* of geometry; meshes are an *import*, not the
-  representation. (Use OCCT/Manifold upstream if you need solids.)
-- **Not a slicer.** The system is for *algorithmic* toolpaths. A mesh→toolpath slicer could be one
-  front-end, but it is not the core mission.
-- **Not real-time motion control / firmware.** The IR is design-time; execution is the machine's job.
-- **Not backward-compatible with FullControl.** A clean API, clean names, units everywhere.
+## Done when
 
-## Success criteria
+Computed by `tools/metrics.py`, typed by nobody. A figure that does not exist yet enters [metrics.md](metrics.md) with the
+card that first produces it.
 
-1. **Parity, then beyond.** Reach FFF-3-axis output parity with the fork (gated by oracle-generated conformance
-   fixtures — see `03-conformance.md`), *then* do what FC can't: native non-planar + 5-axis, units-safe
-   by construction, splines/clothoids, streaming million-segment prints.
-2. **Multi-front-end.** ≥2 authoring SDKs (Python + TypeScript) producing identical IR for the same
-   design, proven by conformance.
-3. **Runs everywhere.** One engine: native (CLI/server) and wasm (browser), bit-comparable.
-4. **The IR is a stable contract.** Public versioned spec, JSON + binary, and ≥1 licensed external tool
-   importing/exporting Dry IR.
-5. **Verifiable.** Designs declare contracts the compiler enforces; arbitrary machine code can be
-   parsed, verified, optimised.
+1. **The state is right.** After every line of the generated programs of the machine model, on three firmwares, it equals
+   the model: 0 differences. On the slicer files it equals the real Klipper.
+2. **The engine is right.** No wrong answer of import, verify or rewrite is left (132,077 on 2026-12-30), and no known,
+   reproduced defect is open on this path (33 then).
+3. **Real files.** At least 20 files from OrcaSlicer, PrusaSlicer and Cura for 3 printers. A clean file gets no error.
+   A defect planted in it (out of the volume, cold nozzle, too fast, too much flow) is found every time.
+4. **People.** Five people have checked their own files with it.
 
-## Relationship to FullControl (inspiration + oracle, not code)
+## Order of the work
 
-Dry is **independent and proprietary**; FullControl (and its fork) are GPLv3. Dry is therefore a
-**clean-room** implementation—FullControl is used only as a reference, never as code. See
-`CLEANROOM.md` for the full discipline.
-- **Inspiration:** the design ideas — the multi-level IR, passes, flavors, the gallery of demos. Ideas
-  and architecture are not copyrightable; Dry reimplements them from this spec and first principles.
-- **A behavioural oracle (dev/CI only):** FullControl is *run* to generate the expected outputs (g-code,
-  metrics) that Dry's conformance tests target — matching functional output is interoperability, not
-  copying. The oracle lives under `conformance/oracle/`, is **never shipped or linked into Dry**, and is
-  retired once Dry is self-consistent (FullControl's role asymptotes to zero — a fading scent).
-- **No reuse of code, tests, or profile files.** Every line of Dry is written fresh; device profiles are
-  regenerated from primary sources; conformance corpora are *generated* by the oracle, not vendored.
-- **Drop, don't port:** the FC Python API, pydantic step objects, the stateful resolve, the XYZ-centric
-  Segment, the `lab/` split — these are simply not carried over.
-- **Migration:** the new Python SDK offers FC-flavored ergonomics so the existing community (Colab,
-  fullcontrol.xyz) can move easily — as an independent, behaviourally-compatible reimplementation.
-
-## The honest risk (stated up front)
-
-Clean-room means Dry is **reimplemented, not lifted** — you forgo a copy-paste shortcut and re-establish
-the correctness (profiles, flavor edge cases, byte-identity) yourself; it ships nothing during the
-build-up and has a far larger surface than FFF-3-axis. This is survivable because **the oracle makes
-clean-room cheap**: FullControl hands you the exact target output, so you implement until the diff is
-zero rather than flying blind, and every phase is gated on that conformance. It is worth it because the
-goal is a **commercial platform with a public integration contract**. Independence preserves ownership,
-keeps GPL code out of customer artifacts, and supports private licensing. See `02-roadmap.md` for the
-risk register and sequencing.
+1. Finish #431 if its figures hold.
+2. This text and ADR 0004 are accepted. The plan keeps its steps, findings and counts; only the cards change.
+3. The new state, compared line by line with the model. It lowers no wrong answer yet; its figure is point 1.
+4. Real files from three slicers through the new state and the real Klipper.
+5. Import and verify move to the state, then rewrite, then emit. Each move must lower the wrong answers of its part
+   and raise none. The old state of a part is deleted in the same card.
+6. The slicer script is enabled, and five people try it.

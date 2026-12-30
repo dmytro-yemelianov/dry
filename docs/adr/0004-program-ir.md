@@ -1,6 +1,6 @@
 # ADR 0004 — one internal program IR and one machine state
 
-- **Status:** Proposed
+- **Status:** Accepted by the owner on 2026-12-30 (#432)
 - **Date:** 2026-12-29
 - **Workstream:** Core re-verification, 3-axis printing (#408)
 
@@ -10,20 +10,29 @@
 repaired: F35 (done, #416), then the machine model, F80, and the engine run against the model, then F32, F56 and the position part of
 F57 in one card. Then F69, where a bead without a width
 or height becomes "not checked" and the golden `structural` may change for it, then slicer files from Cura and
-PrusaSlicer, then the move to `Program` begins. The other order gives false errors, see [Migration](#migration). This
-ADR itself is still a proposal.
+PrusaSlicer, then the move to `Program` begins. The other order gives false errors, see [Migration](#migration).
 
 **Decided on 2026-12-29: the import card also repairs F56.** Without it that card makes results worse, see step 3.
+
+**Decided on 2026-12-30: accepted, and the order from step 4 on.** Dry is first a check of printer G-code
+([what it is](../00-vision-and-scope.md)), so the parts that read G-code move first: after step 4 come steps 5, 7 and 8,
+then 6, then 9. Emit (step 6) serves designs written in Dry, which come later, and neither step 7 nor step 8 needs it.
+The slicer files from Cura and PrusaSlicer come after step 4 and before step 5, so that they are read through the new
+state and compared with Klipper there. F69 stays in its step of the [plan](../plan.md), and the leave to change the
+golden `structural` for it stands. From now on a finding of the plan is repaired by these steps, not by another repair of
+a part's own state.
+
+**Decided on 2026-12-30: questions 2 and 4** below, as recommended.
 
 **Open:**
 
 1. **When do emitted programs state modes and heaters by default?** Both need new vectors. Recommended: units and modes
    first, after step 6 is checked; heaters, fan and tool later, because a wait in the wrong place is a new risk.
-2. **What happens without a known firmware?** Recommended: report the lines that firmwares read differently, assume none.
-   First measure on the corpus how much becomes unknown.
+2. Closed: without a known firmware Dry compares the three, reports the lines they read differently and assumes none.
+   The slicer files show how much becomes unknown that way. If clean files drown in reports, the owner sees the numbers
+   before step 7 is released.
 3. Closed: F56 is repaired in the card with F32, see above.
-4. **What does import do with absolute `E` after a tool change?** Refuse the file, guess, or keep the number and report the
-   line. Recommended: report, see [below](#migration).
+4. Closed: after a tool change with absolute `E` import keeps the number and reports the line, see [below](#migration).
 
 ## Context
 

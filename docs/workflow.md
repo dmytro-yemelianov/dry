@@ -78,6 +78,12 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
   A finding moved to another step still holds back the one it began in. A plan finding is
   `fixed` only by the pull request of a repair card of the plan. Steps are not removed or renamed; an urgent card goes
   into the current step.
+- Since 2026-12-30 a finding of the plan is repaired by moving its part (import, verify, rewrite, emit) to the one machine
+  state of [ADR 0004](adr/0004-program-ir.md), not by another repair of that part's own state. The steps, findings and
+  counts stay as they are. Such a card is a card of the step that is now, also when it lowers counts of later steps.
+- Two cards of that ADR change no answer of the engine: the state itself (its step 4) and verify reading it (its step 5).
+  Each names its own figure instead: the differences from the machine model, or the findings before and after. Its pull
+  request shows that no count of the plan moved. No other card may claim this.
 - A repair card names the count it will lower. If the count did not fall, the card repaired nothing, whatever its tests say:
   stop and report. A finding that is not measured (P6 before emit is compared) first gets a comparison, or a test that failed
   before the repair, named in the pull request. A count of another finding that rose is explained in the pull request.

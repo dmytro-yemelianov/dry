@@ -4,9 +4,12 @@ At most 60 lines. How to work: [workflow.md](workflow.md).
 
 **Milestone:** core re-verification, for 3-axis printing. Latest release: v0.13.0 (2026-12-28).
 
+**Product (owner, 2026-12-30):** a check of printer G-code before it is printed; toolpaths written as code come
+later. [00-vision-and-scope.md](00-vision-and-scope.md) says what it is and when it is done.
+
 **Goal:** Dry can be trusted to check, import and rewrite printer G-code, and a program we did not write
-confirms it. Reached when [metrics.md](metrics.md) shows no known, reproduced, open defect and at least 20
-slicer files from 3 slicers.
+confirms it. Reached when the four points of "Done when" there hold. [metrics.md](metrics.md) shows two of them
+today: no known, reproduced, open defect, and at least 20 slicer files from 3 slicers.
 
 | Card | What | State |
 |---|---|---|
@@ -29,11 +32,15 @@ slicer files from 3 slicers.
 | #423 | Verify runs against the machine model on three firmwares | done, #427 |
 | #428 | A plan of the repairs by cause, whose progress is computed | done, #429 |
 | #424 | F93: a rewrite with a firmware profile keeps the filament of a file that states no `E` mode | done, #430 |
+| #432 | The product is a check of printer G-code before printing; ADR 0004 accepted | done, #433 |
 | - | P2, first card: import forgets the position and other values where the effects table says so (F32, F56, F63, part of F57) | next |
 | #391 | Follow-ups from the rewrite review | waits |
 
-**The order of the work is [plan.md](plan.md)**: steps by cause, not defect by defect, with what each has repaired. The owner
-asked for it on 2026-12-30; it replaces the list of 2026-12-29. No new research until P5 is done. #391 waits.
+**The order of the work** (owner, 2026-12-30): the card that is next above; then the machine state of
+[ADR 0004](adr/0004-program-ir.md), compared with the machine model; then slicer files from three slicers; then import and
+verify move to that state, then rewrite, then emit; then the slicer script and five people. [plan.md](plan.md) keeps
+counting the same findings by cause and shows what each card has repaired. No new hunt for defects in generated programs
+until import and verify run on the new state. #391 waits.
 
 **Deferred by the owner (2026-12-29):** CNC. The LinuxCNC comparison stays in CI, nothing new is built.
 

@@ -1,51 +1,50 @@
 # DryMachina (`dry`)
 
-[![Version](https://img.shields.io/badge/version-0.11.0-blue.svg)](Cargo.toml)
+[![Version](https://img.shields.io/badge/version-0.13.0-blue.svg)](Cargo.toml)
 [![License: BUSL-1.1](https://img.shields.io/badge/License-BUSL--1.1-blue.svg)](LICENSE)
 [![Rust: 1.88+](https://img.shields.io/badge/rust-1.88+-orange.svg)](https://www.rust-lang.org/)
 [![Python: 3.9+](https://img.shields.io/badge/python-3.9+-green.svg)](https://www.python.org/)
 [![TypeScript: 5.6+](https://img.shields.io/badge/typescript-5.6+-blue.svg)](https://www.typescriptlang.org/)
 [![Formal: Lean 4](https://img.shields.io/badge/formal-Lean%204-purple.svg)](formal/)
 
-**Deterministic Toolpath Compiler & Verification Engine** — a typed, units-aware, multi-level intermediate representation (the **Dry IR**) with a high-performance Rust kernel, formal numeric assurance proofs, and native front-ends in Python, TypeScript, WebAssembly, and AI Model Context Protocol (MCP).
+**Dry checks a 3D printer's G-code file before it is printed.** For every rule of the printer's profile it answers one of
+three things: the rule holds, it is broken at line N, or it could not be checked because a value is unknown from line N
+on. A Rust engine with a CLI and Python, TypeScript and WebAssembly bindings.
 
-Think **LLVM/MLIR for machine motion & precision CAM**.
-
----
-
-## 1. Why Dry?
-
-Traditional CAM and slicing tools treat toolpaths as lossy polyline G-code without semantic typing, dynamic safety contracts, or multi-axis awareness. 
-
-Dry solves this by treating machine motion as a **formal compiler pipeline**:
-- **Multi-Level Dialects**: Progressive lowering from L0 Features $\rightarrow$ L1 Operations $\rightarrow$ L2 Kinematic Toolpaths $\rightarrow$ L3 Dialect Machine Code.
-- **Dimensional Type System**: Lengths, Speeds, Volumes, Flow Rates, Angles, and Temperatures are enforced at compile time.
-- **Formal Verification & Safety Contracts**: Lean 4 verified proofs for curvature continuity and singularity avoidance, paired with continuous bounding volume checks.
-- **Multi-Modal Motion**: Native support for Additive (FFF), High-Speed CNC Milling (Trochoidal), 5-Axis Non-Planar Draping, and 6-Axis Industrial Robotics (KUKA KRL).
+> **State (2026-12-30).** The engine is being re-verified against a model of three firmwares, and it still gives wrong
+> answers. [`docs/plan.md`](docs/plan.md) counts them and shows what is repaired. Read
+> [`docs/14-known-limitations.md`](docs/14-known-limitations.md) before you rely on a result.
 
 ---
 
-## 2. Architecture & Capabilities Matrix
+## 1. What it is
 
-```
-  Authoring Front-Ends                Rust Core Engine                       Target Machine Dialects
-┌──────────────────────┐    ┌───────────────────────────────────┐    ┌───────────────────────────────────┐
-│ • Python SDK (PyO3)  │───►│ L0: Feature Program               │───►│ • 3D Printing: Marlin, Klipper,   │
-│ • TypeScript / Wasm  │    │ L1: Ordered Ops (Arc/Clothoid)    │    │   Duet, RepRapFirmware            │
-│ • Rust Native API    │    │ L2: Kinematic Toolpaths & Physics │    │ • CNC Milling: RS-274, GRBL       │
-│ • AI MCP Agent Server│    │ L3: Optimizer & Verifier Engine   │    │ • Industrial Robotics: KUKA KRL,  │
-└──────────────────────┘    └───────────────────────────────────┘    │   STEP-NC AP238                   │
-                                                                     └───────────────────────────────────┘
-```
+[`docs/00-vision-and-scope.md`](docs/00-vision-and-scope.md) is the full statement. In short:
 
-| Manufacturing Domain | Primitives & Capabilities | Target Dialects |
-|---|---|---|
-| **Additive Manufacturing** | Helical vase, continuous perimeter, retraction kinematics, volumetric flow clamping | Marlin, Klipper, Duet, Bambu Lab, Prusa |
-| **High-Speed CNC Milling** | Rectangular/circular pockets, trochoidal milling, corner chip thinning | RS-274 / LinuxCNC, GRBL, ISO 14649 STEP-NC |
-| **CNC Lathe Turning** | [Disabled](docs/14-known-limitations.md#disabled-outputs): every cut came out as a rapid | None |
-| **5-Axis & Surface CAM** | Surface normal draping, tilted toolholder collision detection | ISO 14649 STEP-NC AP238, 3-axis G-code ([5-axis G-code is disabled](docs/14-known-limitations.md#disabled-outputs)) |
-| **Industrial Robotics** | Forward/Inverse kinematics, wrist singularity hold, synchronized multi-robot workcells | KUKA KRL (ABB RAPID output is [disabled](docs/14-known-limitations.md#disabled-outputs)) |
-| **Cellular Metamaterials** | Triply Periodic Minimal Surfaces (Gyroid, Schwarz P/D, Lidinoid, Neovius, Fischer-Koch) | Direct contour slicing to G-code / IR |
+- **For whom.** Someone who prints a file they cannot read through: from a slicer with custom start code or
+  post-processing, downloaded, or written by a script or an AI.
+- **Input.** The G-code file and the printer: its Klipper `printer.cfg`, or a profile with the firmware, volume and limits.
+- **Rules.** The print stays inside the volume; speed, flow, acceleration and temperature stay inside the limits; nothing
+  is extruded through a cold nozzle; the first layer and retractions are as the profile demands.
+- **Firmwares.** Klipper, Marlin and RepRapFirmware (Duet). Only Klipper is run for comparison in CI; the other two rest
+  on their source.
+- **Rewrite.** `rewrite-gcode --mode safe` rewrites the moves it fully understands, copies every other line and keeps
+  the print the same. It does not make slicer files shorter today ([F103](docs/findings.md)).
+- **Later.** Toolpaths written as code in Python or TypeScript, lowered to the Dry IR and emitted as G-code. The code is
+  here and is not developed further until the check is done.
+
+---
+
+## 2. What is in the repository
+
+| Part | State |
+|---|---|
+| Check, import and safe rewrite of printer G-code for Klipper, Marlin and RepRapFirmware | The product. Supported, and being re-verified |
+| Designs written as code (Python, TypeScript, Rust), the Dry IR, emit of printer G-code | The next product. No new work until the check is done |
+| CNC: RS-274, GRBL, pockets | Deferred. Experimental |
+| Robots, 5-axis, lathe, TPMS infill, Studio, the hosted service with its verify container, the licence issuer | Frozen. They promise nothing, and outputs known to be wrong are [disabled](docs/14-known-limitations.md#disabled-outputs) |
+
+Levels by feature: [`docs/16-support-matrix.md`](docs/16-support-matrix.md).
 
 ---
 
@@ -53,18 +52,18 @@ Dry solves this by treating machine motion as a **formal compiler pipeline**:
 
 ### A. Rust CLI (`dry-cli`)
 ```bash
-# Build the standalone compiler binary
+# Build the CLI
 cargo build -p dry-cli --release
+
+# Check a G-code file against the limits of the printer
+cargo run -p dry-cli --bin dry -- review-gcode examples/part.gcode --bounds 0,250,0,210,0,220 --speed-range 1,18000
+
+# Rewrite the moves Dry fully understands; the print stays the same
+cargo run -p dry-cli --bin dry -- rewrite-gcode examples/part.gcode --mode safe -o rewritten.gcode
 
 # Inspect & simulate a design
 cargo run -p dry-cli --bin dry -- inspect conformance/gcode/square.json
 cargo run -p dry-cli --bin dry -- simulate conformance/gcode/square.json
-
-# Pre-flight G-code verification against machine safety contracts
-cargo run -p dry-cli --bin dry -- review-gcode examples/part.gcode --bounds 0,250,0,210,0,220 --max-feedrate 18000
-
-# Optimize G-code (merge collinear moves)
-cargo run -p dry-cli --bin dry -- rewrite-gcode examples/part.gcode --optimize -o optimized.gcode
 ```
 
 ### B. Python SDK (`py/`)
@@ -111,6 +110,7 @@ console.log(design.gcode().join('\n'));
 ```
 
 ### D. Docker Container Verification Daemon (`containers/verify-runner`)
+Part of the hosted service, which is frozen: it is built and tested, and promises nothing.
 ```bash
 # Build multi-arch container image
 docker build -f containers/verify-runner/Dockerfile -t dry-verify-runner .
@@ -146,7 +146,7 @@ safe and its pocket tool is [disabled](docs/14-known-limitations.md#disabled-out
 
 | Guide / Specification | Topic & Scope |
 |---|---|
-| [`docs/00-vision-and-scope.md`](docs/00-vision-and-scope.md) | Thesis, core architecture, success criteria, and non-goals |
+| [`docs/00-vision-and-scope.md`](docs/00-vision-and-scope.md) | What Dry is: the product now and later, what it is not, and when it is done |
 | [`docs/01-architecture.md`](docs/01-architecture.md) | Detailed IR dialect specifications (L0–L3), toolframe, and units |
 | [`docs/02-roadmap.md`](docs/02-roadmap.md) | Multi-phase development roadmap and milestone gates |
 | [`docs/03-conformance.md`](docs/03-conformance.md) | Conformance oracle testing and parity gates |
