@@ -314,12 +314,21 @@ fn names_a_command(text: &str) -> bool {
     })
 }
 
-/// Whether `text` has an `E` with a number behind it.
-fn names_an_extrusion(text: &str) -> bool {
+/// Whether the part of the line that the parser did not read has an `E` with a number behind it. A printer may
+/// run a move there, also behind a quoted text (`M118 S"hi" G1 X33 E2`); only the text of `M117` has no end.
+fn has_unread_extrusion(line: &ParsedGcodeLine) -> bool {
+    let mut quoted = false;
+    let end = line.raw.find(|c| {
+        quoted ^= c == '"';
+        c == ';' && !quoted
+    });
     let number = |c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | '+');
-    text.split(['E', 'e'])
-        .skip(1)
-        .any(|rest| rest.trim_start().starts_with(number))
+    is_degraded(line)
+        && !has_m_code(line, &[1170])
+        && line.raw[..end.unwrap_or(line.raw.len())]
+            .split(['E', 'e'])
+            .skip(1)
+            .any(|rest| rest.trim_start().starts_with(number))
 }
 
 fn has_m_code(line: &ParsedGcodeLine, codes: &[i32]) -> bool {
@@ -518,6 +527,9 @@ pub(super) struct Agreed {
 struct Effect {
     position: bool,
     e: bool,
+    /// Some printer firmware does not have the command, or uses it otherwise. A macro of that name may run
+    /// there and change `E`.
+    e_on_some: bool,
     /// Everything else too: feedrate and flow.
     rest: bool,
 }
@@ -526,11 +538,13 @@ impl Effect {
     const EVERYTHING: Effect = Effect {
         position: true,
         e: true,
+        e_on_some: true,
         rest: true,
     };
 
+    /// On the firmware that has the command.
     fn is_none(self) -> bool {
-        self == Effect::default()
+        !(self.position || self.e || self.rest)
     }
 }
 
@@ -619,14 +633,17 @@ fn effect_of(line: &ParsedGcodeLine) -> Effect {
         match word.letter {
             'G' => match code {
                 // `G1 H1` is a move of a homing file on RepRapFirmware.
-                0 | 10 | 20 | 30 => effect.e |= states_any(line, &['H']),
+                0 | 10 | 20 | 30 => effect.e_on_some |= states_any(line, &['H']),
                 40 | 170..=210 | 900 | 910 => {}
-                _ if is_modal_setting(code) => effect.e = true,
+                _ if is_modal_setting(code) => effect.e_on_some = true,
                 280 => effect.position = true,
-                // The machine frame, offsets, the end of a cycle; and `G92`, which without words may zero
-                // every axis, the extruder included. The others are unknown to some printer firmware, where
-                // a macro of that name may run.
-                300 | 430 | 431 | 490 | 520 | 530 | 540..=593 | 800 | 920 => {
+                // The machine frame, offsets, the end of a cycle.
+                300 | 430 | 431 | 490 | 520 | 530 | 540..=593 | 800 => {
+                    effect.position = true;
+                    effect.e_on_some = true;
+                }
+                // Without words it may zero every axis, the extruder included.
+                920 => {
                     effect.position = true;
                     effect.e = true;
                 }
@@ -858,8 +875,7 @@ impl SourceContext {
         let states_motion = commands_a_move(line);
         // A firmware that runs one command of a line, or all of them in order, may read `E` in the mode
         // before the line, after it, or in between.
-        let hidden_e =
-            hidden_text(line, self.flow.comments).is_some_and(|text| names_an_extrusion(&text));
+        let unread_e = has_unread_extrusion(line);
         let maybe_absolute_e = absolute_e
             || before.modes.extrusion_mode == ExtrusionMode::Absolute
             || !(before.assumed.extrusion && assumed.extrusion)
@@ -867,7 +883,7 @@ impl SourceContext {
         let mut traits = LineTraits {
             states_e: states_e && matches!(line.record, GcodeRecord::Motion(_)),
             // On any firmware. Where they differ the line is never rewritten.
-            reads_e: (states_e || hidden_e) && maybe_absolute_e && !is_plain_g92(line),
+            reads_e: (states_e || unread_e) && maybe_absolute_e && !is_plain_g92(line),
             splits_e: states_e && !absolute_e,
             states_motion,
             continues_motion: !owned
@@ -947,7 +963,8 @@ impl SourceContext {
                 known.pos = [false; 3];
             }
             traits.moves = effect.position;
-            known.e &= !effect.e;
+            // In a program without `E` nothing depends on it.
+            known.e &= !(effect.e || effect.e_on_some && !self.flow.comments);
             assumed.motion &= !effect.rest;
             if states_feed || effect.rest || g_codes().any(|code| (930..=950).contains(&code)) {
                 let lifted = matches!(line.record, GcodeRecord::Motion(_))
@@ -966,7 +983,7 @@ impl SourceContext {
             assumed = self.flow.entered;
             known = Known::NOTHING;
         }
-        if hidden_text(line, self.flow.comments).is_some() {
+        if unread_e || hidden_text(line, self.flow.comments).is_some() {
             known = Known::NOTHING;
             traits.moves = true;
             traits.resets_feed = true;

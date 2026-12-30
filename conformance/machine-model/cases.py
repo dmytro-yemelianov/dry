@@ -13,7 +13,8 @@ kept    every two lines from SETTERS with ORDINARY between them, because a state
 print   every line of `examples` and `forms` in the middle of each of PRINTS
 e       every sequence of three lines from E_LINES in the middle of a print with absolute E
 beside  every move of PUSHES with every command of BESIDE before it, behind it, and behind it with a third command
-        before it on one line, in the middle of a print, and what comes AFTER it: the print, `G92 E0`, or nothing
+        before it on one line, and with `G28 X` before it without a space, in the middle of a print, and what
+        comes AFTER it: the print, `G92 E0`, or nothing
 neutral every G and M command that does not touch the state, in the middle of a print; not for the Klipper harness
 A program ends with PROBE, two moves that show the modes, factors and coordinates in force; from `print` on the
 print goes on instead, partly with a line that rewrite has to copy (`S1`). A new example in the table, or a new
@@ -80,7 +81,7 @@ E_LINES = ["M82", "M83", "G90", "G91", "G92 E0", "G92 X5", "M221 S50", "G1 X32 E
            "M9999"]
 PUSHES = ["G1 X33 E1001", "G1 E3", "G0 X33 E3"]
 BESIDE = ["M82", "M83", "G90", "G91", "G92 E0", "M106 S5", "M107", "M104 S200", "M204 S500", "M73 P5", "M221 S95", "M400", "T1",
-          "G28 X", "M117 hi", "M9999"]
+          "G28 X", "M117 hi", 'M118 S"hi"', "M9999"]
 AFTER = {"print": TAIL, "G92 E0": ["G92 E0", "G1 X40 E1"], "end": []}
 
 
@@ -119,6 +120,8 @@ def cases(table=None, harness=False):
         for move, command, (how, after) in itertools.product(PUSHES, BESIDE, AFTER.items()):
             for text in (f"{move} {command}", f"{command} {move}", f"M106 S5 {move} {command}"):
                 yield f"beside: {start}: {text}: {how}", [*before, text, *after]
+        for move, (how, after) in itertools.product(PUSHES, AFTER.items()):
+            yield f"beside: {start}: G28 X{move}: {how}", [*before, f"G28 X{move}", *after]
     for name in neutral(table) if not harness else ():
         for text in (name, f"{name} E50"):
             yield f"neutral: {text}", ["M82", *HEAD, text, *TAIL]
@@ -130,7 +133,7 @@ def count(harness=False):
     n, forms = (len(lines(table, key, harness)) for key in ("examples", "forms"))
     implied = {"alone": len(STARTS) * (n + forms), "apart": n * n, "joined": n * n, "three": len(SETTERS) ** 3,
                "line": len(ON_ONE_LINE) ** 3, "kept": len(SETTERS) ** 2, "print": len(PRINTS) * (n + forms),
-               "e": len(E_LINES) ** 3, "beside": 6 * len(PUSHES) * len(BESIDE) * len(AFTER)}
+               "e": len(E_LINES) ** 3, "beside": 2 * len(PUSHES) * len(AFTER) * (3 * len(BESIDE) + 1)}
     if not harness:
         implied["neutral"] = 2 * len(neutral(table))
     return implied, Counter(name.split(":")[0] for name, _ in cases(table, harness))

@@ -49,7 +49,7 @@ KNOWN = {
                            "plane", "bed", "fan", "flow", "speed", "tool", "nozzle 0", "nozzle 1"), 98) | {"x": 97, "retracted": 97},
     "normal": {"x": 27, "y": 26, "z": 26, "ox": 54, "oy": 55, "oz": 55, "hx": 55, "hy": 55, "hz": 55, "units": 97, "distance": 46,
                "e_mode": 45, "e": 49, "feedrate": 69, "f_mode": 98, "plane": 55, "bed": 4, "fan": 7, "flow": 55, "speed": 55,
-               "tool": 55, "retracted": 48, "nozzle 0": 6, "nozzle 1": 1},
+               "tool": 55, "retracted": 48, "nozzle 0": 5, "nozzle 1": 1},
 }
 MACRO = "macro: "
 # What is wrong: a text in effects.toml and what stands there instead.

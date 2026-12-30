@@ -934,11 +934,19 @@ fn a_copied_e_that_any_firmware_counts_as_absolute_finds_the_coordinate() {
         "M83 M82 G1 E1001",
         "G28 X G1 X33 E1001",
         "M106 S9\nM82 G1 E1001 M83",
+        "M118 S\"hi; G1\" G1 X33 E1001",
+        "G28 XG1 X33 E1001",
     ] {
         for end in ["", "G92 E0\n", "M6 T0\n"] {
             let source = format!("{print}{copied}\n{end}");
             assert_eq!(states(&source), 1, "{source}");
         }
+    }
+    // Behind such a text only some firmwares move, so the next move starts from an unknown `E` and is kept.
+    for copied in ["M118 S\"hi\" G1 X33 E1001", "G28 XG1 X33 E1001"] {
+        let source = format!("{print}{copied}\nG1 X40 E1002\n");
+        let out = rewrite_safe(&source, &EmitParams::default()).expect("rewrite");
+        assert!(out.contains(&"G1 X40 E1002".to_string()), "{out:#?}");
     }
     // Between two `M83` only the `M82` on the line itself makes the `E` absolute.
     let within = format!("{print}M83\nG1 X21 S1\nM82 G1 E1001 M83\n");
@@ -1008,6 +1016,25 @@ fn the_e_coordinate_is_known_after_a_command_that_leaves_it_alone_everywhere() {
             "{command}: {out:#?}"
         );
     }
+}
+
+/// In a program without `E` a mode that some printer does not know changes neither the feedrate of its line nor
+/// how the spans are written.
+#[test]
+fn a_mode_unknown_to_some_printer_changes_nothing_without_extrusion() {
+    let source = "G21\nG94 F300\nG1 X10 Y10 Z0\nG54\nG1 X20 Y10 Z0\nG1 X30\n";
+    let imported = import_gcode_with_map(source, &GcodeImportParams::default()).unwrap();
+    assert!(imported
+        .toolpath
+        .segments
+        .iter()
+        .all(|move_| move_.speed.0 == 300.0));
+    let absolute = EmitParams {
+        relative_e: false,
+        ..EmitParams::default()
+    };
+    let out = rewrite_safe(source, &absolute).expect("rewrite");
+    assert!(!out.contains(&"M83".to_string()), "{out:#?}");
 }
 
 /// A file that mixes the modes itself has two amounts for the first absolute `E`, and keeps both.

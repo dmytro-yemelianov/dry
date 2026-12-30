@@ -71,7 +71,7 @@ unknown, and after `while` everything is. A value in `{ }` is unknown. What is k
 
 ## Programs
 
-`cases.py` makes 44,210 programs, and Klipper reads 38,613 of them: each example and form in each of 19 starting states; each
+`cases.py` makes 44,282 programs, and Klipper reads 38,685 of them: each example and form in each of 19 starting states; each
 two examples on two lines and on one line, in both orders; every three lines out of 14 that set a mode, a coordinate, a
 factor or the tool; every three of 6 commands on one line; and every two of the 14 with a dozen ordinary lines between them.
 Two moves at the end show what is in force. The kinds `print`, `e`, `beside` (a move that
