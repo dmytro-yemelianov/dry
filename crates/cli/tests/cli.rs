@@ -299,6 +299,22 @@ fn upload_print_exits_nonzero_when_moonraker_does_not_start_the_job() {
 /// code, the requested paths and what was written to stderr.
 #[cfg(feature = "moonraker")]
 fn upload_and_print(name: &str, gcode: &str) -> (Option<i32>, Vec<String>, String) {
+    let profile = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../spec/examples/profiles/prusa-mk4-pla.json");
+    let (code, requests, stderr) = upload(name, gcode, &profile, &["--monotonic-z"]);
+    let path = |request: String| request.split(' ').nth(1).unwrap().to_string();
+    (code, requests.into_iter().map(path).collect(), stderr)
+}
+
+/// `upload --print` with `args` to a Moonraker that takes everything: the exit code, the requests and stderr.
+#[cfg(debug_assertions)]
+#[cfg(feature = "moonraker")]
+fn upload(
+    name: &str,
+    gcode: &str,
+    profile: &std::path::Path,
+    args: &[&str],
+) -> (Option<i32>, Vec<String>, String) {
     use std::net::TcpListener;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -311,25 +327,22 @@ fn upload_and_print(name: &str, gcode: &str) -> (Option<i32>, Vec<String>, Strin
     let server = std::thread::spawn({
         let done = done.clone();
         move || {
-            let mut paths = Vec::new();
+            let mut requests = Vec::new();
             for stream in listener.incoming() {
                 if done.load(Ordering::SeqCst) {
                     break;
                 }
                 let mut stream = stream.unwrap();
-                let request = read_http_request(&mut stream);
-                paths.push(request.split(' ').nth(1).unwrap().to_string());
-                let body = match paths.len() {
+                requests.push(read_http_request(&mut stream));
+                let body = match requests.len() {
                     1 => r#"{"item":{"path":"part.gcode"}}"#,
                     _ => r#"{"result":"ok"}"#,
                 };
                 write_json_response(&mut stream, body);
             }
-            paths
+            requests
         }
     });
-    let profile = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../spec/examples/profiles/prusa-mk4-pla.json");
     let out = Command::new(bin())
         .args([
             "upload",
@@ -337,10 +350,10 @@ fn upload_and_print(name: &str, gcode: &str) -> (Option<i32>, Vec<String>, Strin
             "--moonraker",
             &format!("http://{address}"),
             "--print",
-            "--monotonic-z",
             "--profile",
             profile.to_str().unwrap(),
         ])
+        .args(args)
         .env("DRY_LICENSE", team_token().trim())
         .env("DRY_LICENSE_ALLOW_TEST_KEY", "1")
         .output()
@@ -348,10 +361,158 @@ fn upload_and_print(name: &str, gcode: &str) -> (Option<i32>, Vec<String>, Strin
     // The last connection only wakes the server up.
     done.store(true, Ordering::SeqCst);
     std::net::TcpStream::connect(address).unwrap();
-    let paths = server.join().unwrap();
+    let requests = server.join().unwrap();
     std::fs::remove_file(&file).unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    (out.status.code(), paths, stderr)
+    (out.status.code(), requests, stderr)
+}
+
+/// 3 mm of filament in a file that never states `M82` or `M83`: absolute `E`, as every firmware has it from power-on.
+/// Read as relative it is 6 mm, and the last two moves flow above 6 mm³/s (F93).
+const UNSTATED_E: &str = "G92 E0\nG1 X0 Y0 Z0.2 F1200\nG1 X10 E1\nG1 X20 E2\nG1 X30 E3\n";
+const FLOW_6: &str = r#""material": {"max_volumetric_flow_mm3_s": 6}"#;
+const E_ASSUMED: &str = "E is taken as absolute";
+
+/// The filament that a program pushes, counted by hand as Klipper does.
+fn pushed(gcode: &str) -> f64 {
+    let (mut relative, mut at, mut sum) = (false, 0.0, 0.0);
+    for line in gcode.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let e = words.iter().find_map(|word| word.strip_prefix('E'));
+        let e = e.map(|value| value.parse::<f64>().unwrap());
+        match (words.first(), e) {
+            (Some(&"M82" | &"M83"), _) => relative = words[0] == "M83",
+            (Some(&"G92"), Some(value)) => at = value,
+            (_, Some(value)) => {
+                sum += if relative { value } else { value - at };
+                at = if relative { at + value } else { value };
+            }
+            _ => {}
+        }
+    }
+    sum
+}
+
+/// The same for `upload`: what it sends pushes what the file does, and the note does not stop `--print`.
+#[cfg(debug_assertions)]
+#[cfg(feature = "moonraker")]
+#[test]
+fn an_unstated_mode_of_e_is_absolute_in_an_upload_and_does_not_stop_it() {
+    // The first move with `E` of the second is copied, so its rewrite does not state the mode before it either.
+    // The `S1` gives a warning, and that does stop `--print`.
+    let copied = UNSTATED_E.replace("X10 E1", "X10 E1 S1");
+    for (gcode, force) in [(UNSTATED_E, &[][..]), (&copied, &["--force"])] {
+        for flavor in ["klipper", "duet", "marlin", "none"] {
+            let profile = limiting_profile("unstated_e_upload", flavor, FLOW_6);
+            for args in [&[][..], &["--rewrite", "safe"]] {
+                let (code, requests, stderr) = upload(
+                    "unstated_e_upload",
+                    gcode,
+                    &profile,
+                    &[args, force].concat(),
+                );
+                let context = format!("{flavor} {args:?}\n{stderr}");
+                assert_eq!(code, Some(0), "{context}");
+                assert_eq!(requests.len(), 2, "uploaded and started: {context}");
+                let body = &requests[0][requests[0].find("G92 E0").unwrap()..];
+                let sent = body.split("\r\n").next().unwrap();
+                assert!((pushed(sent) - 3.0).abs() < 1e-6, "{context}\n{sent}");
+                assert_eq!(stderr.matches(E_ASSUMED).count(), 1, "{context}");
+            }
+            std::fs::remove_file(profile).unwrap();
+        }
+    }
+}
+
+/// Every command that reads G-code takes an unstated mode of `E` for absolute, whatever the profile, and says so once.
+#[test]
+fn an_unstated_mode_of_e_is_absolute_and_said_once_in_every_command() {
+    let relative = "M83\nG1 X0 Y0 Z0.2 F1200\nG1 X10 E1\nG1 X20 E1\nG1 X30 E1\n";
+    let absolute = format!("M82\n{UNSTATED_E}");
+    let rewritten = temp_path("unstated_e_rewritten.gcode");
+    for (what, gcode) in [("none", UNSTATED_E), ("M82", &absolute), ("M83", relative)] {
+        let file = temp_path(&format!("unstated_e_{what}.gcode"));
+        std::fs::write(&file, gcode).unwrap();
+        for flavor in ["klipper", "duet", "marlin", "none"] {
+            let profile = limiting_profile("unstated_e", flavor, FLOW_6);
+            let run = |args: &[&str]| {
+                let out = Command::new(bin())
+                    .args([args[0], file.to_str().unwrap()])
+                    .args(["--profile", profile.to_str().unwrap()])
+                    .args(&args[1..])
+                    .output()
+                    .unwrap();
+                let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+                let context = format!("{args:?} {flavor}, stated: {what}\n{stderr}");
+                assert!(out.status.success(), "{context}");
+                let said = stderr.matches(E_ASSUMED).count();
+                assert_eq!(said, usize::from(what == "none"), "{context}");
+                (String::from_utf8(out.stdout).unwrap(), context)
+            };
+            let json = |args: &[&str]| -> (serde_json::Value, String) {
+                let (stdout, context) = run(args);
+                (serde_json::from_str(&stdout).unwrap(), context)
+            };
+            let is_3 = |value: &serde_json::Value, context: &str| {
+                let value = value.as_f64().unwrap();
+                assert!((value - 3.0).abs() < 1e-9, "{value} mm: {context}");
+            };
+
+            let (ir, context) = json(&["import-gcode"]);
+            let filament = ir["segments"].as_array().unwrap().iter();
+            let sum: f64 = filament.map(|s| s["filament"].as_f64().unwrap()).sum();
+            is_3(&sum.into(), &context);
+            let (review, context) = json(&["review-gcode", "--json"]);
+            is_3(&review["metrics"]["filament_length"], &context);
+            // Nothing in the report, so that it stops no `upload --print`.
+            assert_eq!(review["findings"], serde_json::json!([]), "{context}");
+            let (batch, context) = json(&["review-batch", "--json"]);
+            is_3(
+                &batch["results"][0]["review"]["metrics"]["filament_length"],
+                &context,
+            );
+            let (trace, context) = json(&["trace-gcode"]);
+            is_3(&trace["trace"]["filament_mm"], &context);
+            let (explain, context) = json(&["explain", "--json"]);
+            is_3(
+                &explain["reports"]["trace"]["trace"]["filament_mm"],
+                &context,
+            );
+            let (forensics, context) = json(&["forensics-gcode", "--json"]);
+            let flow = forensics["features"][0]["peak_flow_mm3_s"]
+                .as_f64()
+                .unwrap();
+            assert!(flow < 6.0, "{flow} mm³/s: {context}");
+
+            for mode in [
+                &[][..],
+                &["--optimize"],
+                &["--mode", "safe"],
+                &["--mode", "balanced"],
+                &["--mode", "max"],
+            ] {
+                for absolute_e in [&[][..], &["--absolute-e"]] {
+                    let out = ["--out", rewritten.to_str().unwrap()];
+                    let (_, context) = run(&[&["rewrite-gcode"], mode, absolute_e, &out].concat());
+                    let text = std::fs::read_to_string(&rewritten).unwrap();
+                    // `max` coasts: it leaves out the end of a bead.
+                    let least = if mode.contains(&"max") {
+                        2.5
+                    } else {
+                        3.0 - 1e-6
+                    };
+                    let sum = pushed(&text);
+                    assert!(
+                        (least..3.0 + 1e-6).contains(&sum),
+                        "{sum} mm: {context}\n{text}"
+                    );
+                }
+            }
+            std::fs::remove_file(profile).unwrap();
+        }
+        std::fs::remove_file(file).unwrap();
+    }
+    std::fs::remove_file(rewritten).unwrap();
 }
 
 /// Programs whose last move breaks a limit on one kind of firmware only, because an absolute `E` comes after

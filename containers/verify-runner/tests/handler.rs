@@ -32,7 +32,6 @@ fn conformance_path(relative: &str) -> PathBuf {
 }
 
 /// A real, non-trivial profile from the conformance fixture matrix (not a hand-rolled test double)
-/// — `marlin` firmware so `relative_e` stays false, matching the fixture gcode's absolute E values.
 /// Its `process.line_width`/`process.layer_height` happen to equal the OLD forced-default values
 /// (0.45/0.2), which is exactly why this profile alone could not catch the forced-defaults bug —
 /// see `fixture_profile_path_without_process_defaults` below for the profile that does.
@@ -393,6 +392,32 @@ async fn verify_report_is_byte_identical_to_the_real_cli_when_profile_omits_proc
         "must stay byte-identical to the real CLI even when the profile omits \
          process.line_width/process.layer_height"
     );
+}
+
+/// The fixture g-code never states `M82` or `M83`: 2 mm of absolute `E` on every firmware. Read as relative
+/// its last move has twice the flow, and only then breaks this limit (F93).
+#[tokio::test]
+async fn verify_takes_an_unstated_mode_of_e_as_absolute_for_every_firmware() {
+    let _allow = EnvVarGuard::set("ALLOWED_REGISTRY_HOST", LOOPBACK_HOST);
+    let gcode = std::fs::read(fixture_gcode_path()).unwrap();
+    let mut flows = Vec::new();
+    for flavor in ["klipper", "duet", "marlin"] {
+        for limit in [8.0, 4.0] {
+            let profile = serde_json::json!({
+                "version": 1,
+                "firmware": { "flavor": flavor },
+                "material": { "max_volumetric_flow_mm3_s": limit },
+            });
+            let (status, bytes) = run_via_handler(gcode.clone(), profile.to_string()).await;
+            assert_eq!(status, StatusCode::OK);
+            let report: Value = serde_json::from_slice(&bytes).unwrap();
+            let findings = report["findings"].as_array().unwrap();
+            let over = findings.iter().filter(|f| f["rule"] == "max-flow").count();
+            flows.push((flavor, limit, over));
+        }
+    }
+    let expected = ["klipper", "duet", "marlin"].map(|f| [(f, 8.0, 0), (f, 4.0, 2)]);
+    assert_eq!(flows, expected.concat());
 }
 
 #[tokio::test]

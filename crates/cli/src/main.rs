@@ -2377,6 +2377,7 @@ fn run(cli: Cli) -> ExitCode {
                 profile.as_ref().and_then(Profile::stated_flavor),
             )
             .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
+            note_unstated_e_mode(&file, &imported);
             warn_unmodeled(&imported);
             let json = imported.toolpath.to_json();
             match out {
@@ -2421,6 +2422,7 @@ fn run(cli: Cli) -> ExitCode {
                 profile.as_ref().and_then(Profile::stated_flavor),
             )
             .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
+            note_unstated_e_mode(&file, &imported);
             let metrics = simulate(&imported.toolpath);
             let contracts = contracts_from_inputs(
                 profile.as_ref(),
@@ -2719,6 +2721,7 @@ fn run(cli: Cli) -> ExitCode {
                 profile.as_ref().and_then(Profile::stated_flavor),
             )
             .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
+            note_unstated_e_mode(&file, &imported);
             let source_lines: Vec<_> = imported
                 .segment_source_lines
                 .iter()
@@ -2803,6 +2806,7 @@ fn run(cli: Cli) -> ExitCode {
                         profile.as_ref().and_then(Profile::stated_flavor),
                     )
                     .map_err(|e| format!("cannot import {path}: {e}"))?;
+                    note_unstated_e_mode(path, &imported);
                     let contracts =
                         contracts_from_inputs(profile.as_ref(), ContractOverrides::default());
                     let metrics = simulate(&imported.toolpath);
@@ -2871,6 +2875,7 @@ fn run(cli: Cli) -> ExitCode {
                 profile.as_ref().and_then(Profile::stated_flavor),
             )
             .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
+            note_unstated_e_mode(&file, &imported);
             let report = dry_core::forensics_analyze(&imported);
             if json {
                 println!("{}", serde_json::to_string_pretty(&report).unwrap());
@@ -3126,6 +3131,7 @@ fn run(cli: Cli) -> ExitCode {
                 profile.as_ref().and_then(Profile::stated_flavor),
             )
             .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
+            note_unstated_e_mode(&file, &imported);
             // cnc_frame is intentionally left None (not wired from `profile`) here: this path calls
             // `emit_source_preserving_spans`, which splices motion between source lines and never
             // writes a program frame. The source keeps its own preamble and postamble.
@@ -3692,10 +3698,21 @@ fn import_gcode_as(
     input: impl std::io::Read,
     params: &GcodeImportParams,
     flavor: Option<FirmwareFlavor>,
-) -> Result<dry_core::ImportedGcode, dry_core::GcodeImportError> {
+) -> Result<ImportedGcode, dry_core::GcodeImportError> {
     let mut imported = import_gcode_reader_with_map(input, params)?;
     imported.read_as(flavor);
     Ok(imported)
+}
+
+/// Say on what the filament rests if the file does not state the mode of `E`. A note and no finding: any
+/// finding would stop `upload --print`, and nothing is wrong with the file or left unchecked.
+fn note_unstated_e_mode(file: &str, imported: &ImportedGcode) {
+    if let Some(line) = imported.unstated_e_mode() {
+        eprintln!(
+            "note: {file} has no M82 or M83 before line {line}, so E is taken as absolute, as it is from \
+             power-on. If the printer has M83 in force there, it pushes another amount: put M83 into the file"
+        );
+    }
 }
 
 fn gcode_import_params(
@@ -3960,6 +3977,7 @@ fn assemble_explain(
         profile.as_ref().and_then(Profile::stated_flavor),
     )
     .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
+    note_unstated_e_mode(file, &imported);
 
     // verify against the profile's contracts (+ any CLI overrides).
     let metrics = simulate(&imported.toolpath);
@@ -4312,6 +4330,7 @@ fn run_upload(args: UploadArgs, license: &LicenseResolution) -> std::process::Ex
             .unwrap_or_else(|e| die(format!("cannot read {}: {e}", args.file)));
         let imported = import_gcode_as(input, &params, flavor)
             .unwrap_or_else(|e| die(format!("cannot import {}: {e}", args.file)));
+        note_unstated_e_mode(&args.file, &imported);
         // cnc_frame is intentionally left None here for the same reason as the `RewriteGcode` arm:
         // the source keeps its own preamble and postamble.
         let emit_params = EmitParams {
@@ -4353,6 +4372,9 @@ fn run_upload(args: UploadArgs, license: &LicenseResolution) -> std::process::Ex
     // Gate on exactly the bytes we will upload (re-import so findings + source lines match the upload).
     let gate = import_gcode_as(Cursor::new(bytes_to_upload.as_slice()), &params, flavor)
         .unwrap_or_else(|e| die(format!("cannot import g-code for verification: {e}")));
+    if args.rewrite.is_none() {
+        note_unstated_e_mode(&args.file, &gate);
+    }
     let metrics = simulate(&gate.toolpath);
     let report = gate.verify(&contracts);
     let mut review = dry_core::ReviewReport::build(

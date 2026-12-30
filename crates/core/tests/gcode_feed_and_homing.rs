@@ -1095,6 +1095,7 @@ fn the_slicer_corpus_survives_a_safe_rewrite() {
         }
         // Copying everything would pass the comparison too.
         let imported = import_gcode_with_map(&source, &GcodeImportParams::default()).unwrap();
+        assert_eq!(imported.unstated_e_mode(), None, "{}", path.display());
         let spans = imported.rewrite_spans();
         let rewritten: usize = spans.iter().map(|s| s.span.segment_count).sum();
         let kept = imported.toolpath.segments.len() - rewritten;
