@@ -3,20 +3,27 @@
   "import: files refused": 12290,
   "import: lines reported": 38831,
   "import: values reported": 90158,
-  "import: values right": 5892000,
-  "import: values unknown": 212587,
+  "import: values right": 5893638,
+  "import: values unknown": 212647,
   "import: values wrong": 923839,
   "rewrite: rewrites compared": 46400,
   "rewrite: rewrites compared that a profile changes": 2900,
   "rewrite: rewrites refused": 6800
  },
  "limits": {
-  "broken": 769719,
-  "kept": 3524162,
-  "honest": 695128,
   "MISSED": 10326,
+  "broken": 769839,
   "false": 20942,
-  "guessed": 640288
+  "guessed: alarm": 340099,
+  "guessed: alarm, nothing reported": 19734,
+  "guessed: pass": 263817,
+  "guessed: pass, nothing reported": 16638,
+  "kept": 3525296,
+  "open": 639644,
+  "reported: MISSED": 2888,
+  "reported: false": 9187,
+  "reported: guessed: alarm": 12873,
+  "reported: guessed: pass": 30632
  },
  "known": {
   "import reports: F75 any": 580,

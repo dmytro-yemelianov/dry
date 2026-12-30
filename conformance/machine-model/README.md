@@ -71,13 +71,14 @@ unknown, and after `while` everything is. A value in `{ }` is unknown. What is k
 
 ## Programs
 
-`cases.py` makes 44,930 programs, and Klipper reads 39,268 of them: each example and form in each of 19 starting states; each
+`cases.py` makes 44,935 programs, and Klipper reads 39,273 of them: each example and form in each of 19 starting states; each
 two examples on two lines and on one line, in both orders; every three lines out of 14 that set a mode, a coordinate, a
 factor or the tool; every three of 6 commands on one line; and every two of the 14 with a dozen ordinary lines between them.
-Two moves at the end show what is in force. The kinds `print`, `e`, `beside` (a move that
-pushes next to other commands on its line), `hidden` (a mode behind another command or in a text) and `neutral` (a command without effect on the state) go on with a print
-instead. `tools/engine_model_diff.py` puts all of them through import and verify and those five kinds through rewrite. A test holds that every statement of the table is reached, and every condition
-met and not met.
+Two moves at the end show what is in force. The kinds `print`, `e`, `beside` (a move that pushes next to other commands on its
+line), `hidden` (a mode behind another command or in a text) and `neutral` (a command without effect on the state) go on with
+a print instead, and `limits` are five prints by hand, for limits that no other program reaches.
+`tools/engine_model_diff.py` puts all of them through import and verify, and those five kinds through rewrite. A test holds
+that every statement of the table is reached, and every condition met and not met.
 Not generated: more than three commands on a line, a tool above 5, and combinations of three commands other than those above.
 **A missing case goes into the table or into `cases.py`, not into a script of one's own.**
 
