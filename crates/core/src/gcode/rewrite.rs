@@ -779,7 +779,11 @@ fn beside_tool_change(line: &ParsedGcodeLine) -> Option<super::GcodeWord> {
 }
 
 impl SourceContext {
-    pub(super) fn new(modes: GcodeModalState, lines: &[ParsedGcodeLine]) -> Self {
+    pub(super) fn new(
+        modes: GcodeModalState,
+        e_is_stated: bool,
+        lines: &[ParsedGcodeLine],
+    ) -> Self {
         let flow = ControlFlow::scan(lines);
         let cnc = cnc_evidence(lines);
         let extrudes = |line: &ParsedGcodeLine| matches!(line.record, GcodeRecord::Motion(_));
@@ -793,7 +797,12 @@ impl SourceContext {
                 assumed: if flow.loops {
                     flow.entered
                 } else {
-                    Assumed::DEFAULT
+                    Assumed {
+                        // An `M83` of the job before may be in force, so until the file states the mode its
+                        // moves with `E` are copied, which is right in both.
+                        extrusion: e_is_stated,
+                        ..Assumed::DEFAULT
+                    }
                 },
                 // A job starts with the extruder at 0 and the flow at 100 %. Where the axes are, and
                 // how fast they last moved, is up to whatever ran before.
@@ -936,7 +945,10 @@ impl SourceContext {
                 states_e && absolute_e && (relative || !known.e || !before.e.is_agreed());
             // The emitter writes an extruding `G0` as `G1`, and `safe` merges it with plain travels.
             let extruding_rapid = states_e && line.state_after.motion == Some(MotionMode::Rapid);
-            traits.plain = !(from_unknown || arc_from_unknown || unclear_e || extruding_rapid);
+            // On Marlin the `G90` and `G91` around a span would set a mode of `E` that is unknown.
+            let hides_e_mode = relative && !assumed.extrusion && self.a_printers;
+            traits.plain =
+                !(from_unknown || arc_from_unknown || unclear_e || extruding_rapid || hides_e_mode);
             traits.moves = true;
             traits.resets_feed = states_feed;
             if !relative {
@@ -1548,7 +1560,13 @@ impl SpanWriter<'_> {
         // A bead without filament has an `E` word too, and it counts from the coordinate.
         let states_e = !params.relative_e && body.iter().any(|line| line.contains(" E"));
         self.out.push("G21".to_string());
-        self.out.push("G90".to_string());
+        // On Marlin `G90` sets the mode of `E` too, so it is left out where that is unknown and `G90` holds.
+        if before.assumed.extrusion
+            || before.modes.distance_mode == DistanceMode::Relative
+            || !self.params.flavor.has_extruder()
+        {
+            self.out.push("G90".to_string());
+        }
         // `G21`/`G90` are universal; every other line here addresses a filament axis. CNC, laser and
         // robot controllers have none, and an unknown M-code aborts the program on LinuxCNC/Fanuc.
         if has_extruder {
@@ -1640,7 +1658,10 @@ impl SpanWriter<'_> {
             // Whether a controller converts its feedrate on `G20` is not something to rely on.
             if inches || written != Feedrate(source) {
                 let feed = format_number(if inches { source / 25.4 } else { source });
-                self.out.push(match (has_extruder, after.modes.motion) {
+                // Printers do not know an `F` without a command.
+                let prints = has_extruder
+                    || self.params.flavor.has_extruder() && self.imported.context.a_printers;
+                self.out.push(match (prints, after.modes.motion) {
                     (false, _) => format!("F{feed}"),
                     (true, Some(MotionMode::Rapid)) => {
                         motion = Some(MotionMode::Rapid);

@@ -301,12 +301,12 @@ fn upload_print_exits_nonzero_when_moonraker_does_not_start_the_job() {
 fn upload_and_print(name: &str, gcode: &str) -> (Option<i32>, Vec<String>, String) {
     let profile = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../spec/examples/profiles/prusa-mk4-pla.json");
-    let (code, requests, stderr) = upload(name, gcode, &profile, &["--monotonic-z"]);
+    let (code, requests, stderr) = upload(name, gcode, &profile, &["--print", "--monotonic-z"]);
     let path = |request: String| request.split(' ').nth(1).unwrap().to_string();
     (code, requests.into_iter().map(path).collect(), stderr)
 }
 
-/// `upload --print` with `args` to a Moonraker that takes everything: the exit code, the requests and stderr.
+/// `upload` with `args` to a Moonraker that takes everything: the exit code, the requests and stderr with stdout.
 #[cfg(debug_assertions)]
 #[cfg(feature = "moonraker")]
 fn upload(
@@ -349,7 +349,6 @@ fn upload(
             file.to_str().unwrap(),
             "--moonraker",
             &format!("http://{address}"),
-            "--print",
             "--profile",
             profile.to_str().unwrap(),
         ])
@@ -363,7 +362,8 @@ fn upload(
     std::net::TcpStream::connect(address).unwrap();
     let requests = server.join().unwrap();
     std::fs::remove_file(&file).unwrap();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    let said = [out.stderr, out.stdout].concat();
+    let stderr = String::from_utf8_lossy(&said).into_owned();
     (out.status.code(), requests, stderr)
 }
 
@@ -393,35 +393,63 @@ fn pushed(gcode: &str) -> f64 {
     sum
 }
 
-/// The same for `upload`: what it sends pushes what the file does, and the note does not stop `--print`.
+/// The same for `upload`, which sends the file but does not start it: a printer that is still in `M83` pushes
+/// amounts that no rule has judged.
 #[cfg(debug_assertions)]
 #[cfg(feature = "moonraker")]
 #[test]
-fn an_unstated_mode_of_e_is_absolute_in_an_upload_and_does_not_stop_it() {
-    // The first move with `E` of the second is copied, so its rewrite does not state the mode before it either.
-    // The `S1` gives a warning, and that does stop `--print`.
-    let copied = UNSTATED_E.replace("X10 E1", "X10 E1 S1");
-    for (gcode, force) in [(UNSTATED_E, &[][..]), (&copied, &["--force"])] {
-        for flavor in ["klipper", "duet", "marlin", "none"] {
-            let profile = limiting_profile("unstated_e_upload", flavor, FLOW_6);
-            for args in [&[][..], &["--rewrite", "safe"]] {
-                let (code, requests, stderr) = upload(
-                    "unstated_e_upload",
-                    gcode,
-                    &profile,
-                    &[args, force].concat(),
+fn an_unstated_mode_of_e_is_uploaded_and_not_started() {
+    for flavor in ["klipper", "duet", "marlin", "none"] {
+        let profile = limiting_profile("unstated_e_upload", flavor, FLOW_6);
+        for rewrite in [&[][..], &["--rewrite", "safe"]] {
+            for (args, code, sent) in [
+                (&[][..], 0, 1),
+                (&["--print"], 1, 0),
+                (&["--print", "--json"], 1, 0),
+                (&["--print", "--force"], 0, 2),
+            ] {
+                let args = [rewrite, args].concat();
+                let (exit, requests, said) =
+                    upload("unstated_e_upload", UNSTATED_E, &profile, &args);
+                let context = format!("{flavor} {args:?}\n{said}");
+                assert_eq!((exit, requests.len()), (Some(code), sent), "{context}");
+                assert_eq!(said.matches(E_ASSUMED).count(), 1, "{context}");
+                assert_eq!(
+                    said.contains("before it states M82 or M83"),
+                    code == 1,
+                    "{context}"
                 );
-                let context = format!("{flavor} {args:?}\n{stderr}");
-                assert_eq!(code, Some(0), "{context}");
-                assert_eq!(requests.len(), 2, "uploaded and started: {context}");
-                let body = &requests[0][requests[0].find("G92 E0").unwrap()..];
-                let sent = body.split("\r\n").next().unwrap();
-                assert!((pushed(sent) - 3.0).abs() < 1e-6, "{context}\n{sent}");
-                assert_eq!(stderr.matches(E_ASSUMED).count(), 1, "{context}");
+                assert_eq!(
+                    said.contains(r#""gate": "reject""#),
+                    args.contains(&"--json")
+                );
+                if let Some(request) = requests.first() {
+                    let body = &request[request.find("G92 E0").unwrap()..];
+                    let sent = body.split("\r\n").next().unwrap();
+                    assert!((pushed(sent) - 3.0).abs() < 1e-6, "{context}\n{sent}");
+                }
             }
-            std::fs::remove_file(profile).unwrap();
         }
+        std::fs::remove_file(profile).unwrap();
     }
+}
+
+/// On a Klipper that is still in `M83` the last two moves push cold, and as absolute `E` they push nothing.
+#[cfg(debug_assertions)]
+#[cfg(feature = "moonraker")]
+#[test]
+fn a_print_that_would_push_cold_in_m83_is_not_started() {
+    let gcode =
+        "M104 S200\nG92 E0\nG1 X0 Y0 Z0.2 F1200\nG1 X60 E2\nM104 S20\nG1 X120 E2\nG1 X180 E2\n";
+    let limit = r#""material": {"min_temp": 180}"#;
+    let profile = limiting_profile("unstated_e_cold", "klipper", limit);
+    let (code, requests, said) = upload("unstated_e_cold", gcode, &profile, &["--print"]);
+    assert_eq!((code, requests.len()), (Some(1), 0), "{said}");
+    // The limit counts once the file says so.
+    let stated = format!("M83\n{gcode}");
+    let (_, _, said) = upload("unstated_e_cold", &stated, &profile, &["--print"]);
+    assert_eq!(said.matches("cold-extrusion").count(), 2, "{said}");
+    std::fs::remove_file(profile).unwrap();
 }
 
 /// Every command that reads G-code takes an unstated mode of `E` for absolute, whatever the profile, and says so once.
@@ -464,7 +492,7 @@ fn an_unstated_mode_of_e_is_absolute_and_said_once_in_every_command() {
             is_3(&sum.into(), &context);
             let (review, context) = json(&["review-gcode", "--json"]);
             is_3(&review["metrics"]["filament_length"], &context);
-            // Nothing in the report, so that it stops no `upload --print`.
+            // It is a note, not a finding.
             assert_eq!(review["findings"], serde_json::json!([]), "{context}");
             let (batch, context) = json(&["review-batch", "--json"]);
             is_3(

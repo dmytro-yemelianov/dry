@@ -3704,8 +3704,9 @@ fn import_gcode_as(
     Ok(imported)
 }
 
-/// Say on what the filament rests if the file does not state the mode of `E`. A note and no finding: any
-/// finding would stop `upload --print`, and nothing is wrong with the file or left unchecked.
+/// Say on what the filament rests if the file does not state the mode of `E`. Every rule judges the amount of
+/// absolute `E` only, so a printer in `M83` may break a limit that none of them reports. It is no finding,
+/// because nothing in the file is wrong; `upload --print` stops on it by itself.
 fn note_unstated_e_mode(file: &str, imported: &ImportedGcode) {
     if let Some(line) = imported.unstated_e_mode() {
         eprintln!(
@@ -4416,6 +4417,11 @@ fn run_upload(args: UploadArgs, license: &LicenseResolution) -> std::process::Ex
         Some("auto-print requires --profile")
     } else if args.print && !args.force && warnings > 0 {
         Some("auto-print blocked because warning findings are present")
+    } else if args.print && !args.force && gate.unstated_e_mode().is_some() {
+        Some(
+            "auto-print blocked because the file pushes filament before it states M82 or M83, and the \
+             printer may still be in M83 from the job before",
+        )
     } else {
         None
     };

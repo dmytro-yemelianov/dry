@@ -458,7 +458,7 @@ where
     let mut unstated_e = None;
     let (mut e_stated, mut axes_stated) = (params.relative_e, false);
     let lines: Vec<ParsedGcodeLine> = lines.into_iter().collect();
-    let mut context = SourceContext::new(initial_state(params), &lines);
+    let mut context = SourceContext::new(initial_state(params), params.relative_e, &lines);
 
     for line in lines {
         source_lines.push(line.raw.clone());
