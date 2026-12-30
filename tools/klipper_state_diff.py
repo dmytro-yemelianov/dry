@@ -43,13 +43,14 @@ ALLOWED = {
     "the head moves by the offset, which is not modelled": ("SET_GCODE_OFFSET", PLACE),
 }
 # How often each field is known at least, of all lines. Less means that the table forgets more than it did: if that is
-# right, change the number with the reason.
+# right, change the number with the reason. In #421 x, distance and retracted went down by one: the lines `X12 Y3 E1.5`
+# and `T2` are new, and for a file whose printer nobody asked both may be macros.
 KNOWN = {
     "bare": dict.fromkeys(("y", "z", "ox", "oy", "oz", "hx", "hy", "hz", "units", "distance", "e_mode", "e", "feedrate", "f_mode",
                            "plane", "bed", "fan", "flow", "speed", "tool", "nozzle 0", "nozzle 1"), 98) | {"x": 97, "retracted": 97},
-    "normal": {"x": 27, "y": 26, "z": 26, "ox": 54, "oy": 55, "oz": 55, "hx": 55, "hy": 55, "hz": 55, "units": 97, "distance": 46,
+    "normal": {"x": 26, "y": 26, "z": 26, "ox": 54, "oy": 55, "oz": 55, "hx": 55, "hy": 55, "hz": 55, "units": 97, "distance": 45,
                "e_mode": 45, "e": 49, "feedrate": 69, "f_mode": 98, "plane": 55, "bed": 4, "fan": 7, "flow": 55, "speed": 55,
-               "tool": 55, "retracted": 48, "nozzle 0": 5, "nozzle 1": 1},
+               "tool": 55, "retracted": 47, "nozzle 0": 5, "nozzle 1": 1},
 }
 MACRO = "macro: "
 # What is wrong: a text in effects.toml and what stands there instead.

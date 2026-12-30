@@ -396,6 +396,7 @@ rrf = { is = "no filament", src = "GCodes/GCodes.cpp:1858" }
 [[row]]
 commands = ["unknown command"]
 examples = ["M9999", "G29.2 S0"]
+forms = ["X12 Y3 E1.5"]
 what = "A command that the firmware does not have, or that stands under [[left_out]]"
 [row.klipper]
 do = []
@@ -905,8 +906,8 @@ src = "GCodes/GCodes2.cpp:2391"
 [[row]]
 commands = ["M104"]
 examples = ["M104 S200", "M104 S210 T1", "M104 T1 S0", "M104", "M104 S", "M104 R190", "M104 S205.7", "M104 S20 M106 S255"]
-forms = ["M104 S200 F1", "M104 T-1 S200", "M104 T1.5 S200", "M104 T5 S200"]
-not_in_harness = { "M104 T5 S200" = "a tool that a file names is assumed to exist" }
+forms = ["M104 S200 F1", "M104 T-1 S200", "M104 T1.5 S200", "M104 T5 S200", "M104 T2 S205"]
+not_in_harness = { "M104 T5 S200" = "a tool that a file names is assumed to exist", "M104 T2 S205" = "the same" }
 what = "Target of a nozzle"
 [row.klipper]
 whole = ["T"]
@@ -971,7 +972,7 @@ src = "GCodes/GCodes2.cpp:2349"
 [[row]]
 commands = ["M106"]
 examples = ["M106 S128", "M106", "M106 S1", "M106 P1 S255", "M106 P0 S51", "M106 S300", "M106 S51 X"]
-forms = ["M106 S-1", "M106 A", "M106 R1", "M106 S51 R1", "M106 P0 S51 R1", "M106 P{1} S255", "M106 T2 S51"]
+forms = ["M106 S-1", "M106 S2", "M106 A", "M106 R1", "M106 S51 R1", "M106 P0 S51 R1", "M106 P{1} S255", "M106 T2 S51"]
 what = "Part fan on. P names another fan"
 [row.klipper]
 do = ["when S < 0: stop", "fan = share_of_255(S) | 1"]
@@ -1098,7 +1099,7 @@ src = "extras/hall_filament_width_sensor.py:198"
 [[row]]
 commands = ["T"]
 examples = ["T0", "T1", "T", "T1 M104 S180"]
-forms = ["T-1", "T{global.t}", "T R1"]
+forms = ["T-1", "T{global.t}", "T R1", "T2"]
 what = "Select a tool"
 [row.klipper]
 do = []

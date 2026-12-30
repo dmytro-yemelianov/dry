@@ -76,6 +76,9 @@ PRINTS = {
     "absolute E, relative X": (["M82", *HEAD, "G91", "M82", "G1 X10", "G90", "M82"], [BACK, *TAIL]),
     "relative E": (["M83", *HEAD], [BACK, *TAIL]),
     "relative E to withdraw": (["M82", *HEAD, "M83", "G1 E-0.8 F2400"], [BACK, "G1 E0.8 F2400", "M82", *TAIL]),
+    "no mode of E": (HEAD, [BACK, *TAIL]),
+    "arcs": (["M82", "G1 X10 Y10 Z0.3 F1200", "G2 X20 Y20 I10 J0 E1", "G3 X30 Y10 I0 J-10 E4"],
+             [BACK, "G3 X50 Y20 I0 J10 E5 F1200", "G2 X60 Y10 I0 J-10 E6", "G1 X70 E7 S1", "G2 X80 Y0 I0 J-10 E8"]),
 }
 E_LINES = ["M82", "M83", "G90", "G91", "G92 E0", "G92 X5", "M221 S50", "G1 X32 E3", "G1 E2", "G1 X34 E3.5 S1", "G1 X33",
            "M9999"]
