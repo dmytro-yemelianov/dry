@@ -8,16 +8,22 @@ the lines that break it and the lines that it did not check. One line under one 
 
   broken     both say so
   kept       both say so, or the rule is not about a move like this
-  honest     Dry says that it did not check it, or import names the line as one that it did not read in full
+  open       Dry says that it did not check it
   false      Dry reports a limit that the firmware keeps
   MISSED     the firmware breaks the limit and Dry passes it
-  guessed    nobody can say it of the firmware, and Dry judges it all the same or passes it
+  guessed    nobody can say it of the firmware, and Dry reports it (`alarm`) or passes it (`pass`). Worse if import has
+             reported no line up to there, for then nothing in the review says that something is not known
+  reported   one of the last three, but import names the line as one that it did not read in full, which is honest
+
+The severity of a finding must be that of the table in docs/11.
 
 RULES says of every rule of crates/core/src/verify.rs whether it is compared; a test holds it to the source. A line after the
 one that ends the print is not compared. Not compared either: the message of a finding.
 """
 import math
 import re
+from collections import Counter
+from pathlib import Path
 
 import import_model_diff as imports
 from interpreter import AXES, Move, Unknown, known
@@ -59,12 +65,15 @@ RULES = {
     "orientation-not-unit": MILL, "rotary-travel": MILL, "rotary-feed": MILL, "orientation-reachability": MILL,
     "laser-power-during-travel": MILL,
     "unmodeled-gcode": "by tools/import_model_diff.py, for every line that import does not apply",
-    "not-checked": "as the state `honest` of the other rules",
+    "not-checked": "as the state `open` of the other rules",
 }
 # The ends of a limit that has several; a program must break each.
 ENDS = {"bounds": [f"{axis} {side}" for axis in "XYZ" for side in ("below", "above")],
         "speed": ["below", "above"], "first-layer-speed": ["below", "above"]}
 UNBREAKABLE = ("continuity",)
+NEVER_OPEN = ("cold-extrusion", "travel-extrudes", "continuity")  # they ask for nothing that a file may leave out
+SEVERITY = dict(re.findall(r"^\| `([a-z-]+)` \| \**(error|warning)\** \|",
+                           (Path(__file__).resolve().parent.parent / "docs/11-profiles-and-reports.md").read_text(encoding="utf-8"), re.M))
 COMPARED = [rule for rule, how in RULES.items() if how == "compared"]
 # The open findings that are verify's own, besides those of import in import_model_diff.KNOWN, which show here too: which
 # lines a program must have for it. What each does stands where its name is asked for below.
@@ -94,7 +103,10 @@ class Motion:
         self.unstated = [not known(at) and at.reason == "never stated" for at in move.end]
         self.never_from = [not known(at) and at.reason == "never stated" for at in move.start]
         self.sets = [axis.upper() in beside.words for axis in AXES]
+        self.plane = [AXES.index(axis) for axis in beside.plane]
         self.centre = beside.centre if self.arc and known(beside.centre) and all(map(known, beside.centre)) else None
+        if self.centre:  # it comes with the axes in the order of the alphabet
+            self.centre = [at for _, at in sorted(zip(sorted(self.plane), self.centre), key=lambda one: self.plane.index(one[0]))]
         self.clockwise = beside.clockwise
         self.filament, self.speed, self.flow = plain(move.filament), plain(move.feedrate), plain(beside.flow)
         self.cold = True if self.unheated(move) else outside(plain(move.temperature), (COLD, math.inf))
@@ -119,10 +131,10 @@ class Motion:
         return True if True in steps else None if None in steps else False
 
     def angles(self):
-        """Radius, first angle and the angle turned through with its sign, in the plane of X and Y."""
-        if self.centre is None or None in (*self.start[:2], *self.end[:2]):
+        """Radius, first angle and the angle turned through with its sign, in its plane."""
+        if self.centre is None or None in (at := [p[k] for p in (self.start, self.end) for k in self.plane]):
             return None
-        (ax, ay), (bx, by) = ([p[k] - self.centre[k] for k in (0, 1)] for p in (self.start, self.end))
+        ax, ay, bx, by = (a - b for a, b in zip(at, self.centre * 2))
         if not ax and not ay:
             return None
         first, sign = math.atan2(ay, ax), -1 if self.clockwise else 1
@@ -134,18 +146,27 @@ class Motion:
         return [0 if a == b or not sets else None if None in (a, b) else b - a
                 for sets, a, b in zip(self.sets, self.start, self.end)]
 
+    def across(self):
+        """The axis that is not in the plane of the arc."""
+        return 3 - sum(self.plane)
+
+    def in_space(self, first, second, across):
+        point = [across] * 3
+        point[self.plane[0]], point[self.plane[1]] = first, second
+        return point
+
     def path_length(self):
         steps = self.steps()
         if self.arc:
             arc = self.angles()
-            return None if arc is None or steps[2] is None else math.hypot(arc[0] * arc[2], steps[2])
+            return None if arc is None or steps[self.across()] is None else math.hypot(arc[0] * arc[2], steps[self.across()])
         return None if None in steps else math.hypot(*steps)
 
     def least_length(self):
         """Of the known axes."""
         steps = [s or 0 for s in self.steps()]
         arc = self.arc and self.angles()
-        return math.hypot(arc[0] * arc[2], steps[2]) if arc else math.hypot(*steps)
+        return math.hypot(arc[0] * arc[2], steps[self.across()]) if arc else math.hypot(*steps)
 
     def tangents(self):
         """The directions at both ends, or None."""
@@ -157,7 +178,7 @@ class Motion:
         radius, first, turn = self.angles()
         def along(angle):
             way = math.copysign(radius * abs(turn), turn)
-            return [-math.sin(angle) * way / self.length, math.cos(angle) * way / self.length, steps[2] / self.length]
+            return [part / self.length for part in self.in_space(-math.sin(angle) * way, math.cos(angle) * way, steps[self.across()])]
         return [along(first), along(first + turn)]
 
     # The rules that need nothing but the move.
@@ -170,7 +191,7 @@ class Motion:
             for quarter in range(4):
                 angle = quarter * math.pi / 2
                 if (angle - first) * math.copysign(1, turn) % math.tau <= abs(turn):
-                    points.append([self.centre[0] + radius * math.cos(angle), self.centre[1] + radius * math.sin(angle), None])
+                    points.append(self.in_space(self.centre[0] + radius * math.cos(angle), self.centre[1] + radius * math.sin(angle), None))
         for point in points:
             for axis, p, limits in zip("XYZ", point, (X, Y, Z)):
                 if outside(p, limits):
@@ -381,12 +402,15 @@ def compare(program, machine, imported, review, some=()):
             end, says = by_line.get(line, False), line in broken
             truth = None if end is None else bool(end)
             if says == truth:
-                state = "honest" if line in open_ and not says else "kept" if not says else (
-                    f"broken: {end}" if rule in ENDS else "broken")
-            elif line in reported or line in open_ and not says:
-                state = "honest"
+                state = "kept" if not says else f"broken: {end}" if rule in ENDS else "broken"
             else:
-                state = "guessed" if truth is None else "false" if says else "MISSED"
+                state = f"guessed: {'alarm' if says else 'pass'}" if truth is None else "false" if says else "MISSED"
+                if line in reported:
+                    state = f"reported: {state}"
+                elif truth is None and line < min(reported, default=math.inf):
+                    state += ", nothing reported"
+            if line in open_ and not says:
+                state = "open"
             out.append((line, rule, state))
     for rule in review["findings"].keys() - of.keys():
         out += [(line, rule, "false") for line in review["findings"][rule] if not (ended and line >= ended)]
@@ -396,14 +420,24 @@ def compare(program, machine, imported, review, some=()):
 WRONG = ("MISSED", "false", "guessed")
 
 
+def kind(state):
+    return state.split(":")[0]
+
+
+def other_severities(review):
+    """What the review gives another severity than docs/11."""
+    return [f"{rule} is of severity {severity}, not {SEVERITY.get(rule)}" for rule, severity in review["severities"]
+            if severity != SEVERITY.get(rule)]
+
+
 def explained(program, imported, review, firmware, states, named=True, of_import=()):
     """(state, line, rule, findings) of the first line of each wrong state: the findings that together explain what is wrong
     with this state in the program, none of them needless, or None. `of_import`: those that explain what import says of it,
     which mostly are enough."""
     first = {}
     for line, rule, state in sorted(states):
-        if state in WRONG:
-            first.setdefault(state, (line, rule))
+        if kind(state) in WRONG:
+            first.setdefault(kind(state), (line, rule))
     if not first:
         return
     text, left = "\n".join(program), {}
@@ -414,7 +448,7 @@ def explained(program, imported, review, firmware, states, named=True, of_import
     def explain(some, state):
         if some not in left:
             machine = imports.machine_for(firmware, tuple(f for f in some if f not in KNOWN), program)
-            left[some] = {one[2] for one in compare(program, machine, imported, review, tuple(f for f in some if f in KNOWN))}
+            left[some] = {kind(one[2]) for one in compare(program, machine, imported, review, tuple(f for f in some if f in KNOWN))}
         return state not in left[some]
 
     for state, (line, rule) in first.items():
@@ -431,11 +465,15 @@ def cells(tally):
     """{(rule, firmware): state} of what `compare` said of all programs, tally = {(rule, firmware, state): lines}."""
     for rule in COMPARED:
         for firmware in FIRMWARES:
-            number = {state: tally[rule, firmware, state] for state in ("kept", "honest", *WRONG)}
+            number = Counter()
+            for (of, on, state), lines in tally.items():
+                if (of, on) == (rule, firmware):
+                    number[kind(state)] += lines
             ends = [f"broken: {end}" for end in ENDS[rule]] if rule in ENDS else ["broken"]
             both_sides = number["kept"] and (rule in UNBREAKABLE or all(tally[rule, firmware, end] for end in ends))
+            both_sides = both_sides and (number["open"] or rule in NEVER_OPEN)
             yield rule, firmware, ("not checked" if not both_sides else "violates" if any(number[w] for w in WRONG)
-                                   else "unknown" if number["honest"] else "agrees")
+                                   else "unknown" if number["open"] or number["reported"] else "agrees")
 
 
 # For each rule a print by hand, with a line that keeps it, one that breaks it and, after a macro that may change
@@ -453,14 +491,15 @@ CONTROLS = {
     "travel-without-retraction": ["G1 E0.1", "G1 X12 ;kept", "G1 X14 ;broken", MACRO, "G1 X60 E1 ;open"],
     "first-layer-height": ["G1 X20 Z0.4 E1 ;kept", "G1 X30 Z0.3 E1 ;broken", MACRO, "G1 X20 E1 ;open"],
     "first-layer-speed": ["G1 X20 E1 F1500 ;kept", "G1 X30 E1 F1800 ;broken", MACRO, "G1 X20 E1 ;open"],
-    "peak-acceleration": ["G2 X30 Y10 I10 J0 E3 F1200 ;kept", "G2 X49 Y10 I9.5 J0 E3 ;broken", MACRO, "G2 X50 Y10 I2 J0 E1 ;open"],
+    "peak-acceleration": ["G2 X30 Y10 I10 J0 E3 F1200 ;kept", "G2 X49 Y10 I9.5 J0 E3 ;broken",
+                          "G2 X49.2 Y10 I0.1 J0 ;broken", "G18", "G2 X49.4 Z0.3 I0.1 K0 E1 ;broken", MACRO, "G2 X50 Y10 I2 J0 E1 ;open"],
     "junction-velocity": ["G1 X20 E1 F1200 ;kept", "G1 Y20 E1 ;broken", MACRO, "G1 Y25 E1 ;open"],
     "bead-volume": ["G1 X20 E1 ;kept", "G1 X30 E1.2 ;broken", MACRO, "G1 X20 E1 ;open"],
     "travel-extrudes": ["G0 X20 ;kept", "G0 X30 E1 ;broken", MACRO, "G0 X20 E1 ;open"],
     "continuity": ["G1 X20 E1 ;kept"],
 }
 ALARMS = [(rule, what) for rule, lines in CONTROLS.items() for what in ("false", "MISSED", "guessed")[:1 if len(lines) == 1 else 3]]
-CONTROL_NUMBER = len(ALARMS) + 1
+CONTROL_NUMBER = len(ALARMS) + 2
 
 
 def missed_controls():
@@ -469,7 +508,7 @@ def missed_controls():
 
     def said(program, rule, broken, open_):
         found = compare(program, imports.machine_for("klipper"), nothing, {"findings": {rule: broken}, "unchecked": {rule: open_}})
-        return {(line, state) for line, of, state in found if of == rule and state in WRONG}
+        return {(line, kind(state)) for line, of, state in found if of == rule and kind(state) in WRONG}
 
     for rule, what in ALARMS:
         program = [*BEFORE, *CONTROLS[rule]]
@@ -481,3 +520,5 @@ def missed_controls():
             yield f"{rule}: a review that is {what}"
     if said([*BEFORE, "G1 X20 E1"], "bead", [6], []) != {(6, "false")}:
         yield "an alarm about IR"
+    if not other_severities({"severities": [["bounds", "warning"]]}) or other_severities({"severities": [["bounds", "error"]]}):
+        yield "an error that is only a warning"

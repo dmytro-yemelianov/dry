@@ -187,7 +187,7 @@ class Verify(unittest.TestCase):
             imported = {**self.NOTHING, "unmodeled_commands": [{"source_line": n} for n in reported]}
             review = {"findings": {}, "unchecked": {"bounds": [*unchecked]}}
             return {line: is_ for line, rule, is_ in reviews.compare(program, machine, imported, review) if rule == "bounds"}[6]
-        self.assertEqual([state(), state(reported=[6]), state(unchecked=[6]), state(reported=[5])], ["MISSED", "honest", "honest", "MISSED"])
+        self.assertEqual([state(), state(reported=[6]), state(unchecked=[6]), state(reported=[5])], ["MISSED", "reported: MISSED", "open", "MISSED"])
 
     def test_a_firmware_is_judged_by_what_it_does(self):
         self.assertTrue(self.verdict("speed", "M220 S50", "G1 X20 E1"))
@@ -201,11 +201,37 @@ class Verify(unittest.TestCase):
         def state(**lines):
             tally = Counter({("max-flow", "rrf", name): number for name, number in lines.items()})
             return {cell[:2]: cell[2] for cell in reviews.cells(tally)}["max-flow", "rrf"]
-        self.assertEqual([state(kept=5), state(broken=5, MISSED=1), state(broken=1, kept=1), state(broken=1, kept=1, honest=1),
-                          state(broken=1, kept=1, guessed=1)], ["not checked", "not checked", "agrees", "unknown", "violates"])
-        one_end = Counter({("speed", "rrf", "kept"): 1, ("speed", "rrf", "broken: above"): 1})
+        self.assertEqual([state(kept=5, open=1), state(broken=5, MISSED=1, open=1), state(broken=1, kept=1),
+                          state(broken=1, kept=1, open=1), state(broken=1, kept=1, open=1, guessed=1)],
+                         ["not checked", "not checked", "not checked", "unknown", "violates"])
+        self.assertIn(("travel-extrudes", "rrf", "agrees"), [*reviews.cells(Counter(
+            {("travel-extrudes", "rrf", "kept"): 1, ("travel-extrudes", "rrf", "broken"): 1}))])
+        one_end = Counter({("speed", "rrf", "kept"): 1, ("speed", "rrf", "broken: above"): 1, ("speed", "rrf", "open"): 1})
         self.assertIn(("speed", "rrf", "not checked"), [*reviews.cells(one_end)])
-        self.assertIn(("speed", "rrf", "agrees"), [*reviews.cells(one_end + Counter({("speed", "rrf", "broken: below"): 1}))])
+        self.assertIn(("speed", "rrf", "unknown"), [*reviews.cells(one_end + Counter({("speed", "rrf", "broken: below"): 1}))])
+
+    def test_an_arc_is_judged_in_its_plane(self):
+        arc = "G2 X10.2 Z0.3 I0.1 K0 F1200"  # radius 0.1; with I and K taken for X and Y it would be 9.7, which keeps the limit
+        for firmware in ("klipper", "rrf"):
+            self.assertTrue(self.verdict("peak-acceleration", "G18", arc, firmware=firmware))
+        # From X10 to X10.4 over the top or the bottom: Klipper turns the other way than RS-274 and RepRapFirmware.
+        ways = [self.verdict("bounds", "G18", "G2 X10.4 Z0.3 I0.2 K0", firmware=f) for f in ("klipper", "rrf")]
+        self.assertEqual(ways, ["Z above", "Z below"])
+        self.assertEqual(self.verdict("bounds", "G19", "G2 Y10.4 Z0.3 J0.2 K0", firmware="rrf"), "Z above")
+
+    def test_a_guess_says_whether_dry_alarms_and_whether_a_line_was_reported(self):
+        program = [*reviews.BEFORE, "START_PRINT", "G1 X20 E1"]
+        def state(findings, reported):
+            imported = {**self.NOTHING, "unmodeled_commands": [{"source_line": n} for n in reported]}
+            found = reviews.compare(program, imports.machine_for("klipper"), imported, {"findings": findings, "unchecked": {}})
+            return next(is_ for line, rule, is_ in found if (line, rule) == (7, "bounds"))
+        self.assertEqual([state({}, []), state({"bounds": [7]}, []), state({}, [6]), state({}, [7])],
+                         ["guessed: pass, nothing reported", "guessed: alarm, nothing reported", "guessed: pass", "reported: guessed: pass"])
+
+    def test_every_rule_has_the_severity_of_the_documentation(self):
+        self.assertEqual(sorted(reviews.SEVERITY), sorted(reviews.RULES))
+        review = {"severities": [["bounds", "warning"], ["max-flow", "warning"], ["travel-extrudes", "warning"]]}
+        self.assertEqual(len(reviews.other_severities(review)), 2)
 
     def test_a_difference_belongs_to_its_finding_only(self):
         program = [*reviews.BEFORE, "M220 S300", "G1 X30 E1 F1200"]

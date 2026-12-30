@@ -17,6 +17,7 @@ beside  every move of PUSHES with every command of BESIDE before it, behind it, 
         comes AFTER it: the print, `G92 E0`, or nothing
 hidden  every mode of MODES behind every start of a line in FRONT, as a second command or as text behind M117, in a
         print with either mode of E, with each of BETWEEN before the print goes on
+limits  the few programs of LIMITS, by hand: what a limit judges and no other program has
 neutral every G and M command that does not touch the state, in the middle of a print; not for the Klipper harness
 A program ends with PROBE, two moves that show the modes, factors and coordinates in force; from `print` on the
 print goes on instead, partly with a line that rewrite has to copy (`S1`). A new example in the table, or a new
@@ -90,6 +91,16 @@ BESIDE = ["M82", "M83", "G90", "G91", "G92 E0", "M106 S5", "M107", "M104 S200", 
 MODES = ["G20", "G21", "G90", "G91", "M82", "M83"]
 FRONT = ["G1 X33 E3", "M104 S200", "G90 M117", "G21 M117"]
 BETWEEN = {"print": [], "travel": ["G0 X23 Y50"], "G94": ["G94"]}
+PLAIN = ["G21", "G90", "M83", "M104 S200"]
+# Arcs whose ends lie within the build volume of tools/verify_model_diff.py, and not the way between them, on each side.
+LIMITS = {
+    "a fast arc without E": [*PLAIN, "G1 X10 Y10 Z0.3 F1200", "G1 X20 E1", "G2 X21 Y10 I0.5 J0 F6000", "G3 X22 Y10 I0.5 J0"],
+    "G0 withdraws": [*PLAIN, "G1 X10 Y10 Z0.3 F1200", "G1 X20 E1", "G0 E-0.8 F2400", "G0 X30", "G0 E0.8", "G1 X40 E1 F1200"],
+    "no F": [*PLAIN, "G1 X10 Y10 Z0.3", "G1 X20 E1", "G1 E-0.8", "G1 E0.8", "G2 X30 Y10 I5 J0 E1", "G2 X40 Y10 I5 J0"],
+    "from an unknown place": [*PLAIN, "G1 X10 E1 F2400", "G1 X20 E1", "G1 Y10", "G1 Z0.3 E-0.8", "G1 Z0.4 E0.8", "G1 X30 E1"],
+    "arcs clockwise": [*PLAIN, "G1 X70 Y22 Z0.3 F1200", "G2 X70 Y10 I0 J-6 E1.8", "G1 X20 Y26", "G2 X30 Y26 I5 J0 E1.5",
+                       "G1 X30 Y10", "G2 X20 Y10 I-5 J0 E1.5", "G1 X8 Y10", "G2 X8 Y18 I0 J4 E1.2"],
+}
 AFTER = {"print": TAIL, "G92 E0": ["G92 E0", "G1 X40 E1"], "end": []}
 
 
@@ -132,6 +143,8 @@ def cases(table=None, harness=False):
             yield f"beside: {start}: G28 X{move}: {how}", [*before, f"G28 X{move}", *after]
     for e_mode, front, mode, (how, between) in itertools.product(("M82", "M83"), FRONT, MODES, BETWEEN.items()):
         yield f"hidden: {e_mode}: {front} {mode}: {how}", [e_mode, *HEAD, f"{front} {mode}", *between, *TAIL]
+    for name, program in LIMITS.items():
+        yield f"limits: {name}", program
     for name in neutral(table) if not harness else ():
         for text in (name, f"{name} E50"):
             yield f"neutral: {text}", ["M82", *HEAD, text, *TAIL]
@@ -144,7 +157,7 @@ def count(harness=False):
     implied = {"alone": len(STARTS) * (n + forms), "apart": n * n, "joined": n * n, "three": len(SETTERS) ** 3,
                "line": len(ON_ONE_LINE) ** 3, "kept": len(SETTERS) ** 2, "print": len(PRINTS) * (n + forms),
                "e": len(E_LINES) ** 3, "beside": 2 * len(PUSHES) * len(AFTER) * (3 * len(BESIDE) + 1),
-               "hidden": 2 * len(FRONT) * len(MODES) * len(BETWEEN)}
+               "hidden": 2 * len(FRONT) * len(MODES) * len(BETWEEN), "limits": len(LIMITS)}
     if not harness:
         implied["neutral"] = 2 * len(neutral(table))
     return implied, Counter(name.split(":")[0] for name, _ in cases(table, harness))

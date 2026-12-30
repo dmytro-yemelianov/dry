@@ -28,8 +28,8 @@ field keeps its value, or a command without effect becomes an unknown one. Less 
 or what the model has there; else it is unknown if it changes what import does not know or reports; else it agrees. A
 rule counts as checked if every other value that another firmware has for it is noticed, on RULE_PROGRAMS.
 
-For verify a cell is a rule on a firmware. It counts as checked if some move breaks the limit and some keeps it, and Dry
-says so of both; it violates if Dry says otherwise of any line, and else is unknown if Dry leaves any open.
+For verify a cell is a rule on a firmware. It counts as checked if some move breaks the limit and some keeps it, Dry
+says so of both, and Dry leaves it open for some, if the rule can; it violates if Dry says otherwise of any line, and else is unknown if Dry leaves any open.
 
 Each run also compares wrong answers on purpose (CONTROLS of the files) and fails if one is not noticed.
 Exit: 0 every difference is known, 1 a difference, another figure or a control not seen, 2 a fault of the setup.
@@ -127,6 +127,7 @@ def judge(job):
             of, limits = answer["imports"], answer["reviews"]
             for how in ("", " without a name")[:1 + bool(limits[number])]:
                 imported, review = (of[0], limits[0]) if how else (of[number] or of[0], limits[number] or limits[0])
+                found += [(f"verify severity{how}", firmware, what, None) for what in reviews.other_severities(review)]
                 states = reviews.compare(program, imports.machine_for(firmware), imported, review)
                 if not how:
                     counts.update((rule, firmware, state) for _, rule, state in states)
@@ -342,7 +343,7 @@ def told_by_the_profile(ask, programs):
 
 def in_the_report(review):
     """A review as a report has it, {rule: lines} and the first line that each rule did not check."""
-    return review["findings"], {rule: min(lines) for rule, lines in review["unchecked"].items()}
+    return review["findings"], {rule: min(lines) for rule, lines in review["unchecked"].items()}, review["severities"]
 
 
 def differs_from_cli(dry, ask, programs, profile=True, flavors=("", "klipper", "marlin", "duet"), limits=reviews.LIMITS):
@@ -377,8 +378,12 @@ def differs_from_cli(dry, ask, programs, profile=True, flavors=("", "klipper", "
                     return f"{name}: import-gcode or review-gcode {flavor}"
                 limited = subprocess.run([dry, "review-gcode", str(file), "--json", "--profile", f"{folder}/{flavor} limits"],
                                          capture_output=True, text=True)
-                review = {"findings": {}, "unchecked": {}}
-                for f in json.loads(limited.stdout)["findings"]:
+                listed = json.loads(limited.stdout)["findings"]
+                review = {"findings": {}, "unchecked": {}, "severities": sorted(
+                    [rule, severity.lower()] for rule, severity in {(f["rule"], f["severity"]) for f in listed} if rule != "unmodeled-gcode")}
+                if limited.returncode != any(f["severity"].lower() == "error" for f in listed):
+                    return f"{name}: review-gcode {flavor} with limits exits with {limited.returncode}"
+                for f in listed:
                     unchecked = f["rule"] == "not-checked"
                     if f["rule"] != "unmodeled-gcode":
                         lines = review["unchecked" if unchecked else "findings"].setdefault(
@@ -477,8 +482,10 @@ def main(argv):
     verified = Counter({what: number for what, number in counts.items() if isinstance(what, tuple)})
     states += [("verify", "cell", rule, firmware, "limit", state) for rule, firmware, state in reviews.cells(verified)]
     counts = Counter({what: number for what, number in counts.items() if what not in verified})
-    limits = {state: sum(n for (_, _, is_), n in verified.items() if is_.split(":")[0] == state)
-              for state in ("broken", "kept", "honest", *reviews.WRONG)}
+    limits = Counter()
+    for (_, _, state), number in verified.items():
+        limits["broken" if state.startswith("broken") else state] += number
+    limits = dict(sorted(limits.items()))
     figures = {"programs": len(programs), "compared": dict(sorted(counts.items())), "limits": limits, "wrong": dict(sorted(wrong_answers.items())),
                "known": dict(sorted(listed.items())), "cells": {}}
     for part in ("import", "rewrite"):
@@ -494,7 +501,7 @@ def main(argv):
     print(json.dumps(figures, indent=1))
 
     faults += unexplained_or_stale(listed)
-    faults += [f"no program keeps {cell[2]} on {cell[3]} and breaks each end of it, seen by Dry" for cell in states
+    faults += [f"no program keeps {cell[2]} on {cell[3]}, breaks each end of it and leaves it open, seen by Dry" for cell in states
                if cell[0] == "verify" and cell[5] == "not checked"]
     base = Engine(runner)(imports.BASE, False)["imports"][0]
     if "error" in base:

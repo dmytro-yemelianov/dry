@@ -15,6 +15,12 @@ class Beside(NamedTuple):
     clockwise: object = None  # None: not an arc
     centre: object = None  # on the axes of the plane
     words: tuple = ()  # the letters of the command
+    plane: str = "xy"  # of an arc: its axes in the order in which a turn from the first to the second is counterclockwise
+
+
+# RepRapFirmware (GCodes.cpp:2499) and Marlin (G2_G3.cpp:64) take the plane of G18 as Z and X, like RS-274, and Klipper
+# (gcode_arcs.py:81) as X and Z, so there G2 turns the other way.
+TURNS = {"klipper": {}, "marlin": {"xz": "zx"}, "rrf": {"xz": "zx"}}
 
 
 class Machine(Printer):
@@ -40,7 +46,11 @@ class Machine(Printer):
         words, tool = self.command_now.words, self.state["tool"]
         arc = (self.command_now.name == "G2", self.centre(start)) if kind == "arc" else (None, None)
         self.beside.append(Beside(self.state["fan"], self.of_tool("flow", tool), self.command_now.name == "G0", "E" in words, *arc,
-                                  tuple(words)))
+                                  tuple(words), self.turns()))
+
+    def turns(self):
+        plane = self.state["plane"]
+        return TURNS[self.firmware].get(plane, plane) if known(plane) else "xy"
 
     def centre(self, start):
         plane = self.state["plane"]
@@ -54,7 +64,7 @@ class Machine(Printer):
     def perhaps(self, moves, reason):
         super().perhaps(moves, reason)
         nothing = Unknown(reason)
-        self.beside[moves:] = [Beside(nothing, nothing, b.rapid, b.extrudes, *[nothing if b.centre else None] * 2, b.words)
+        self.beside[moves:] = [Beside(nothing, nothing, b.rapid, b.extrudes, *[nothing if b.centre else None] * 2, b.words, b.plane)
                                for b in self.beside[moves:]]
 
 

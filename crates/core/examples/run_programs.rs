@@ -6,7 +6,7 @@
 //! the public fields of `ImportedGcode`. The CLI has no output with the segments and their lines. A rewrite is `{"safe":
 //! [relative E, absolute E], ...}`, as `dry rewrite-gcode` writes it with a profile that names the firmware and nothing
 //! else. A review is what `dry review-gcode` finds with the limits, `{"findings": {rule: [source lines]}, "unchecked":
-//! {rule: [source lines]}}`; the report names only the first move that a rule did not check, and here are all. Null is the
+//! {rule: [source lines]}, "severities": [[rule, severity]]}`; the report names only the first move that a rule did not check, and here are all. Null is the
 //! same as without a firmware. The tool compares a part of all this with the CLI.
 
 use dry_core::emit::{FirmwareFlavor, Kinematics};
@@ -129,6 +129,9 @@ fn review(program: &str, limits: &Profile, flavor: Option<&str>) -> Value {
     };
     imported.read_as(profile.stated_flavor());
     let report = imported.verify(&profile.contracts());
+    let severities: BTreeSet<_> = (report.findings.iter())
+        .map(|f| (&f.rule, format!("{:?}", f.severity).to_lowercase()))
+        .collect();
     let mut findings: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
     for finding in report.findings.iter().filter(|f| f.rule != "not-checked") {
         let line = finding
@@ -136,7 +139,8 @@ fn review(program: &str, limits: &Profile, flavor: Option<&str>) -> Value {
             .map_or(0, |n| imported.segment_source_lines[n]);
         findings.entry(&finding.rule).or_default().insert(line);
     }
-    json!({ "findings": findings, "unchecked": unchecked_lines(&imported, &report) })
+    let unchecked = unchecked_lines(&imported, &report);
+    json!({ "findings": findings, "unchecked": unchecked, "severities": severities })
 }
 
 fn rewrite(imported: &ImportedGcode, mode: Mode, absolute_e: bool) -> String {
