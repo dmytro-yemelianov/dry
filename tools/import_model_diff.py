@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Dmytro Yemelianov
 """What import says of a program against the machine model; tools/engine_model_diff.py runs it.
 
-Every value of a segment is a claim: where the move starts and ends, its feedrate, filament, tool, temperature and fan,
-and that there is a move. The interpreter reads the same line as each firmware does, in the normal reading, so what a macro
+Every value of a segment is a claim, and so is that there is a move, and that the print goes on. COMPARED, NEVER_CLAIMED,
+NOT_COMPARED and RESULT list every field that import has, and a test holds them to the source. The interpreter reads the same line as each firmware does, in the normal reading, so what a macro
 or the configuration may change is unknown. A claim is
 
   right     the model has this value, or nobody knows it
@@ -11,7 +11,7 @@ or the configuration may change is unknown. A claim is
   wrong     the model has another value or says unknown, and import does not name the line
 
 A line that import names excuses only its own move, not those after it. A file that import refuses claims nothing. After a
-line that ends the print nothing is compared. Not claimed, so not compared: bed, speed factor, modes, the path of an arc.
+line that ends the print nothing is compared. Not claimed, so not compared: bed, speed factor, modes, offsets.
 
 Two assumptions of ADR 0004 are taken over: a job starts with absolute coordinates and absolute `E`. If the tool is not
 known, a value that all tools have is that of the active one.
@@ -20,7 +20,8 @@ import math
 import re
 from typing import NamedTuple
 
-from interpreter import AXES, NUMBER, Move, Printer, Refuse, Stop, Unknown, known, load
+from interpreter import AXES, NUMBER, Move, Printer, Refuse, Stop, Unknown, known, lift, load
+from model_machine import Beside, Machine, Remembered
 
 FIRMWARES = ("klipper", "marlin", "rrf")
 CLOSE = 2e-6  # of a value above 1 this share, else mm, mm/min or degrees
@@ -60,7 +61,7 @@ KNOWN = {
     "F57": everywhere(r"[GMT]", rows={**IGNORED, "T": ["when # >= 0: tool = #"]}, rule={"flow_per_tool": False},
                       does=("one nozzle",)) | {"rrf": Reading("[GMT]", rows={
                           **IGNORED, **ALL_MOVES, "T": ["when # >= 0: tool = #"]}, rule={"flow_per_tool": False}, does=("one nozzle",))},
-    "F58": {"klipper": Reading("G9[12]|M10[4-9]", rows={**HEAT, **FAN, "G92": load()[1]["G92"]["marlin"]["do"]}, rule={"e_relative": "e_mode"}),
+    "F58": {"klipper": Reading("G9[12]|M10[4-9]", rows={**HEAT, **FAN, "G2": ARC, "G3": ARC, "G92": load()[1]["G92"]["marlin"]["do"]}, rule={"e_relative": "e_mode"}),
             "marlin": Reading("G9[01]|M10[4-9]", rows={**HEAT, **FAN, "G90": ["distance = absolute"], "G91": ["distance = relative"]}),
             "rrf": Reading("M10[4-9]", rows={**HEAT, **FAN})},
     "F59": everywhere("G92|M206", rows={"M206": []}, does=("no offsets",)),
@@ -71,13 +72,14 @@ KNOWN = {
             "marlin": Reading("[a-z]|G[23]", rows={"G2": ARC, "G3": ARC}, rule={"case": "either"}),
             "rrf": Reading(r"\dE|\*|([A-Z])\S+ .*\1", rule={"e_after_digit": "a word", "repeated": "last", "checksum": "cut the line at it"})},
     "F82": everywhere("M221", rows={"M221": ["when no T: flow = S / 100"]}),
-    "F83": {"marlin": Reading("G20", rows={"G20": ["units = 25.4"]})},
+    "F83": {"klipper": Reading("G20", rows={"G20": ["units = 25.4"], **ALL_MOVES}), "marlin": Reading("G20", rows={"G20": ["units = 25.4"]})},
     "F87": {"rrf": Reading("M118", rule={"text_commands": ["M23", "M28", "M30", "M32", "M36", "M37", "M38", "M117", "M118"]})},
     "F89": everywhere("M220", rows={"M220": []}),
-    "F90": everywhere(SEVERAL, does=("several commands",)) | {
-        "klipper": Reading(SEVERAL, rows={"G20": ["units = 25.4"], **ALL_MOVES}, does=("several commands",))},
+    "F90": everywhere(SEVERAL, does=("several commands",)),
     "F91": {"rrf": Reading("M10[49]|M221", does=("tool 0",))},
+    "F92": {"klipper": Reading("F0", rows=ALL_MOVES)},
     "F93": {"klipper": Reading("E", does=("relative E first",)), "rrf": Reading("E", does=("relative E first",))},
+    "F94": everywhere(r"^X", does=("modal moves",)),
 }
 
 
@@ -88,39 +90,36 @@ class PushOnly(float):
         return filament if filament < 0 else filament * float(self)
 
 
-class Import(Printer):
+def is_mill(program):
+    return any(re.search(KNOWN["F78"]["rrf"].needs, line.split(";")[0]) for line in program)
+
+
+class Import(Machine):
     """A firmware in the normal reading, or as import takes it."""
+    kept = (*Machine.kept, "shared", "named")
 
     def __init__(self, firmware, readings=(), program=()):
         super().__init__(firmware)
         self.set("distance", "absolute")
         self.set("e_mode", "absolute")
-        self.fans = []  # of each move of the line
         self.does = {name for reading in readings for name in reading.does}
         self.rows, self.rule = dict(self.rows), dict(self.rule)
         for reading in readings:
             self.rule = self.rule | reading.rule
             self.rows |= {name: dict.fromkeys(FIRMWARES, {"do": do}) for name, do in reading.rows.items()}
         self.shared, self.named = Unknown("never stated"), False  # the last target without a tool; whether one was named
-        self.mill = any(re.search(KNOWN["F78"][firmware].needs, line.split(";")[0]) for line in program)
+        self.mill = is_mill(program)
+        self.each = {}  # the commands of a line, whatever the firmware runs
         self.unread = False  # the line has a command that does not count, so no error on it ends the print
         if "relative E first" in self.does:
             self.set("e_mode", "relative")
+        self.modal = "modal moves" in self.does
         if "tool 0" in self.does:
             self.set("tool", 0)
 
     def line(self, text):
-        self.fans = []
         self.text = text
         return super().line(text)
-
-    def record(self, *move):
-        super().record(*move)
-        self.fans.append(self.state["fan"])
-
-    def perhaps(self, moves, reason):
-        super().perhaps(moves, reason)
-        self.fans[moves:] = [Unknown(reason)] * len(self.fans[moves:])
 
     def of_tool(self, field, tool):
         if field == "nozzle" and "one nozzle" in self.does and not self.named:
@@ -170,10 +169,17 @@ class Import(Printer):
             seen = [n for n, c in enumerate(first) if not n or re.search(rf"\s{c.name[0]}0*{c.name[1:]}(?!\d)", text.upper())]
             first, last, whole = ([these[n] for n in seen] for these in (first, last, whole))
         words = {letter: value for command, good in zip(last, whole) if good for letter, value in command.words.items()}
+        if first[0].name in ("G2", "G3") and {"I", "J"} & {*words}:
+            words.pop("R", None)  # import does not look at it
         first = [c if good else c._replace(words={}) for c, good in zip(last if self.mill else first, whole)]
         return self.of_a_mill(first, words) if self.mill else self.of_a_printer(first, words, all(whole))
 
     def each_command(self, text, repeated):
+        if (text, repeated) not in self.each:
+            self.each[text, repeated] = self.split_all(text, repeated)
+        return self.each[text, repeated]
+
+    def split_all(self, text, repeated):
         rule = self.rule
         self.rule = {**rule, "commands": "every one", "repeated": repeated}
         try:
@@ -190,7 +196,7 @@ class Import(Printer):
                     self.obey(self.row(self.command_now.name))
             except (Stop, Refuse):
                 pass
-        return self.state, self.moves, self.fans
+        return self.state, self.moves, self.beside
 
     def of_a_mill(self, commands, words):
         """RS-274: every mode, and one other command with the words of the line."""
@@ -201,8 +207,8 @@ class Import(Printer):
     def of_a_printer(self, commands, words, readable):
         """The modes of every command, the larger flow, and the position of a move or G92 that begins the line."""
         head, before = commands[0], (self.state, self.named, self.shared)
-        each, moves, fans = self.run_commands(commands)
-        (self.state, self.named, self.shared), self.moves, self.fans = before, [], []
+        each, moves, beside = self.run_commands(commands)
+        (self.state, self.named, self.shared), self.moves, self.beside = before, [], []
         takes_all = head.name in MOVES | {"G92"} | PROCESS - {"T", "M107"}
         one, own, _ = self.run_commands([head._replace(words=words) if takes_all else head])
         flows = [{tool: state["flow"].get(tool, state["flow"]["*"]) for tool in {*each["flow"], *one["flow"]}}
@@ -222,7 +228,7 @@ class Import(Printer):
         if head.name in MOVES and not spoilt or head.name == "G92" and not moves:
             self.state |= {field: one[field] for field in ("x", "y", "z", "ox", "oy", "oz", "e", "feedrate")}
         if head.name not in MOVES or spoilt:
-            self.moves, self.fans = moves, fans
+            self.moves, self.beside = moves, beside
 
 
 def no_circle(arc, words, units):
@@ -234,21 +240,77 @@ def no_circle(arc, words, units):
     return begins == 0 or abs(begins - ends) > 1e-6 * max(begins, ends, 1)
 
 
-def claims(segment, move, fan):
-    """(field, what the segment says, what the model has)"""
-    for n, axis in enumerate(AXES):
-        yield axis, segment["start"][n], move.start[n]
-        yield axis, segment["end"][n], move.end[n]
-    yield "filament", segment["filament"], move.filament
-    yield "feedrate", segment["speed"] or None, move.feedrate  # 0: never stated
-    yield "temperature", segment.get("temperature"), move.temperature
-    yield "fan", segment.get("fan"), fan
-    yield "tool", segment.get("tool"), None if move.tool == "none" else move.tool
+def length(move, beside):
+    """Of the path. With an end that is not known import writes a part of it, which is taken for no claim."""
+    arc = [beside.clockwise, beside.centre, *(beside.centre if known(beside.centre) else ())] if move.kind == "arc" else []
+    unknown = next((v for v in [*move.start, *move.end, *arc] if not known(v)), None)
+    if unknown or not arc:
+        return unknown or math.dist(move.start, move.end)
+    (sx, sy), (ex, ey) = ((p[0] - beside.centre[0], p[1] - beside.centre[1]) for p in (move.start, move.end))
+    turn = (math.atan2(ey, ex) - math.atan2(sy, sx)) * (-1 if beside.clockwise else 1) % math.tau
+    # A circle that ends where it began, but for the last digits.
+    turn = math.tau if min(turn, math.tau - turn) < 1e-9 else turn
+    return math.hypot(turn * math.hypot(sx, sy), move.end[2] - move.start[2])
+
+
+AREA = math.pi * (1.75 / 2) ** 2  # mm2, of the filament that import assumes without a profile that says it
+
+# Every field of `Segment` in crates/core/src/ir.rs. A field that import may not claim is None or absent in every segment.
+COMPARED = {
+    "start": lambda s, m, b: [*zip(AXES, s["start"], m.start)],
+    "end": lambda s, m, b: [*zip(AXES, s["end"], m.end)],
+    "speed": lambda s, m, b: [("feedrate", s["speed"] or None, m.feedrate)],  # 0: never stated
+    "filament": lambda s, m, b: [("filament", s["filament"], m.filament)],
+    "volume": lambda s, m, b: [("volume", s["volume"], lift(lambda f: AREA * max(0, f), m.filament))],
+    "length": lambda s, m, b: [("length", s["length"] if None not in (*s["start"], *s["end"]) else None, length(m, b))],
+    "travel": lambda s, m, b: [("travel", s["travel"], b.rapid or not b.extrudes)],
+    "at_feed": lambda s, m, b: [("travel", s.get("at_feed", False), not b.rapid and not b.extrudes)],
+    "centre": lambda s, m, b: [("centre", *pair) for pair in zip(s["centre"], b.centre if known(b.centre) else (b.centre,) * 2)]
+    if m.kind == s["kind"] == "arc" else [("centre", s["centre"], None)],
+    "clockwise": lambda s, m, b: [("clockwise", s["clockwise"], bool(b.clockwise) if known(b.clockwise) else b.clockwise)],
+    "temperature": lambda s, m, b: [("temperature", s.get("temperature"), m.temperature)],
+    "fan": lambda s, m, b: [("fan", s.get("fan"), b.fan)],
+    "flow": lambda s, m, b: [("flow", s.get("flow", 1), b.flow)] if b.extrudes else [],
+    "tool": lambda s, m, b: [("tool", s.get("tool"), None if m.tool == "none" else m.tool)],
+}
+COMPARED_ELSEWHERE = {"kind": "`compare`, with the number of the moves of a line"}
+NEVER_CLAIMED = ("width", "height", "power", "manual_gcode", "orientation", "control_points")
+NOT_COMPARED = {"dwell_s": "the table has no time"}
+# Every field of `ImportedGcode` in crates/core/src/gcode/lift.rs.
+RESULT = {
+    "toolpath": "`compare` for the segments, `result` for the rest",
+    "source_lines": "`result`", "segment_source_lines": "`compare`", "source_line_segments": "`result`",
+    "unmodeled_commands": "`compare` for the line, `result` for the text",
+    "two_amounts": "not public: by the filament, once each firmware is named",
+    "unclear_lines": "not public: by the lines reported, once each firmware is named",
+    "context": "not public: by the rewrite",
+}
+
+
+def result(program, imported):
+    """[(line, field, claim, truth)] of what is wrong in the parts of an import that the firmware has no say in."""
+    path = imported["toolpath"]
+    first = [None] * len(program)
+    for n, line in reversed([*enumerate(imported["segment_source_lines"])]):
+        first[line - 1] = n
+    meta = {"generator": "dry gcode importer", "units": "mm", "invariants": ["imported-from-gcode"]}
+    yield from ((0, field, claim, truth) for field, claim, truth in (
+        ("version", path["version"], 0), ("meta", path["meta"], meta), ("source_lines", imported["source_lines"], program),
+        ("source_line_segments", imported["source_line_segments"], first)) if claim != truth)
+    for left in imported["unmodeled_commands"]:
+        text = program[left["source_line"] - 1]
+        bare = re.sub(r"([GMT])0+(?=\d)", r"\1", text.upper().replace(" ", ""))
+        if left["raw"] != text or any(word.upper() not in bare for word in left["command"].split()):
+            yield left["source_line"], "unmodeled_commands", (left["command"], left["raw"]), text
+    for segment, line in zip(path["segments"], imported["segment_source_lines"]):
+        yield from ((line, field, segment[field], None) for field in NEVER_CLAIMED if segment.get(field) is not None)
 
 
 def judge(claim, value):
+    if claim == value:
+        return "right"
     if claim is None:
-        return "unknown" if known(value) else "right"
+        return "unknown" if known(value) and value is not None else "right"
     return "right" if known(value) and value is not None and abs(claim - value) <= CLOSE * max(1, abs(value)) else "wrong"
 
 
@@ -257,40 +319,57 @@ def is_move(segment):
 
 
 def compare(program, imported, machine):
-    """[(line, field, how, claim, value of the model)] of a program that import does not refuse."""
-    of_line, reported, out = {}, {*imported["reported"]}, []
-    for segment, line in zip(imported["segments"], imported["lines"]):
+    """(line, field, how, claim, value of the model) of a program that import does not refuse, one after the other."""
+    of_line, reported = {}, {left["source_line"] for left in imported["unmodeled_commands"]}
+    for segment, line in zip(imported["toolpath"]["segments"], imported["segment_source_lines"]):
         of_line.setdefault(line, []).append(segment)
-    for number, text in enumerate(program, 1):
-        line = machine.line(text)
+
+    def said(number, field, how, claim, value):
+        return number, field, "reported" if how == "wrong" and number in reported else how, claim, value
+
+    for number, (line, beside, after, *_) in enumerate(machine.run(program), 1):
         if line.stopped:
+            if any(later > number for later in of_line):
+                yield said(number, "the end", "wrong", "goes on", line.stopped)
             break
-        segments, moves = of_line.get(number, []), [*zip(line.moves, machine.fans)]
-
-        def add(field, how, claim, value):
-            out.append((number, field, "reported" if how == "wrong" and number in reported else how, claim, value))
-
+        segments, moves = of_line.get(number, []), [*zip(line.moves, beside)]
+        if not segments and not moves:
+            continue
         moving = [*filter(is_move, segments)]
         if len(moves) != len(segments) and len(moves) == len(moving):
             segments = moving
-        if segments and not moves:  # a line with a feedrate only still says where the machine stands
-            tool, place = machine.state["tool"], machine.machine()
-            moves = [(Move("line", place, place, 0, machine.state["feedrate"], tool, machine.of_tool("nozzle", tool)),
-                      machine.state["fan"])]
+        fields = COMPARED
+        if not moves:  # a line with a feedrate only still says where the machine stands
+            here = machine.go_to(after)
+            tool, place = here.state["tool"], here.machine()
+            moves = [(Move("line", place, place, 0, here.state["feedrate"], tool, here.of_tool("nozzle", tool)),
+                      Beside(here.state["fan"], None))]
+            fields = [f for f in COMPARED if f not in ("travel", "at_feed", "flow")]
             if moving:
-                add("motion", "wrong", "a move", "none")
-        elif segments or moves:
+                yield said(number, "motion", "wrong", "a move", "none")
+        else:
             same = [s["kind"] == "arc" for s in segments] == [m.kind == "arc" for m, _ in moves]
-            add("motion", "right" if same else "wrong", f"{len(segments)} moves", f"{len(moves)} moves")
+            yield said(number, "motion", "right" if same else "wrong", f"{len(segments)} moves", f"{len(moves)} moves")
         if len(segments) == len(moves):
-            for segment, (move, fan) in zip(segments, moves):
-                for field, claim, value in claims(segment, move, fan):
-                    add(field, judge(claim, value), claim, value)
-    return out
+            for segment, (move, more) in zip(segments, moves):
+                for field in fields:
+                    for name, claim, value in COMPARED[field](segment, move, more):
+                        yield said(number, name, judge(claim, value), claim, value)
 
 
 def wrong(found):
     return next((one for one in found if one[2] == "wrong"), None)
+
+
+machines = {}
+
+
+def machine_for(firmware, some=(), program=()):
+    """The firmware as these findings of KNOWN take it, for this program."""
+    key = firmware, some, bool(some) and is_mill(program)
+    if key not in machines:
+        machines[key] = Remembered(Import(firmware, [KNOWN[f][firmware] for f in some], program))
+    return machines[key]
 
 
 def findings(program, imported, firmware, named=True):
@@ -299,8 +378,7 @@ def findings(program, imported, firmware, named=True):
               and any(re.search(on[firmware].needs, line) for line in program)]
 
     def explain(some):
-        machine = Import(firmware, [KNOWN[f][firmware] for f in some], program)
-        return not wrong(compare(program, imported, machine))
+        return not wrong(compare(program, imported, machine_for(firmware, tuple(some), program)))
 
     if not explain(needed):
         return None
@@ -312,21 +390,35 @@ def findings(program, imported, firmware, named=True):
 
 
 BASE = ["G21", "G90", "M83", "T0", "M104 S200", "M106 S51", "G1 X10 Y10 Z0.3 F1200", "G92 X4", "G1 X20 E1", "G28", "G1 E1",
-        "M220 S50", "G1 X3 X5 Y5 Z5 E1"]
+        "M220 S50", "G1 X3 X5 Y5 Z5 E1", "G2 X15 Y5 I5 J0 E1"]
 
 
 def change(line, field, value):
     """An import that says something else of one line."""
     def changed(imported):
-        segments = [dict(segment) for segment in imported["segments"]]
-        segments[imported["lines"].index(line)][field] = value
-        return {**imported, "segments": segments}
+        segments = [dict(segment) for segment in imported["toolpath"]["segments"]]
+        segments[imported["segment_source_lines"].index(line)][field] = value
+        return {**imported, "toolpath": {**imported["toolpath"], "segments": segments}}
+    return changed
+
+
+def without(n):
+    """An import without a segment."""
+    def changed(imported):
+        segments, lines = [*imported["toolpath"]["segments"]], [*imported["segment_source_lines"]]
+        del segments[n], lines[n]
+        return {**imported, "toolpath": {**imported["toolpath"], "segments": segments}, "segment_source_lines": lines}
     return changed
 
 
 # name: what a wrong engine would say of BASE
 CONTROLS = {
     "a filament is scaled": change(9, "filament", 1.01),
+    "a volume is doubled": change(9, "volume", 2 * AREA),
+    "a length is another one": change(9, "length", 11.0),
+    "an extrusion is a travel": change(9, "travel", True),
+    "a move at a feedrate is a rapid": change(7, "at_feed", False),
+    "a flow is another one": change(9, "flow", 0.9),
     "the first letter counts and not the last": change(13, "end", [3.0, 5.0, 5.0]),
     "a tool is another one": change(9, "tool", 1),
     "a temperature is another one": change(9, "temperature", 180.0),
@@ -334,24 +426,31 @@ CONTROLS = {
     "a feedrate is in mm/s": change(9, "speed", 20.0),
     "the offset of G92 has the other sign": change(9, "end", [14.0, 10.0, 0.3]),
     "the place after homing is not unknown": change(11, "end", [20.0, 10.0, 0.3]),
-    "a move is left out": lambda i: {**i, "segments": i["segments"][:1] + i["segments"][2:], "lines": i["lines"][:1] + i["lines"][2:]},
+    "a move is left out": without(1),
     "a move is an arc": change(9, "kind", "arc"),
+    "an arc turns the other way": change(14, "clockwise", False),
+    "the centre of an arc is 50 mm off": change(14, "centre", [60.0, 5.0]),
+    "a move has a width that nobody said": change(9, "width", 0.4),
+    "a source line is another one": lambda i: {**i, "source_lines": [*i["source_lines"][:-1], "M400"]},
+    "a line leads to another segment": lambda i: {**i, "source_line_segments": [0, *i["source_line_segments"][1:]]},
 }
 
 
 def missed_controls(imported):
     """The controls that are not noticed; `imported` is what the engine says of BASE. The truth is written by hand."""
     def truth(line, **values):
-        for segment, number in zip(right["segments"], right["lines"]):
-            if number == line:
-                segment |= values
-    right = {**imported, "segments": [dict(s) for s in imported["segments"]], "reported": []}
-    truth(9, start=[10.0, 10.0, 0.3], end=[26.0, 10.0, 0.3])
-    truth(11, start=[None] * 3, end=[None] * 3)
-    truth(13, start=[None] * 3, end=[5.0, 5.0, 5.0], speed=600.0)
-    machine = lambda: Import("marlin")  # noqa: E731
-    if wrong(compare(BASE, right, machine())):
-        yield f"the truth is not right: {wrong(compare(BASE, right, machine()))}"
+        right["toolpath"]["segments"][right["segment_source_lines"].index(line)] |= values
+    right = {**imported, "toolpath": {**imported["toolpath"], "segments": [dict(s) for s in imported["toolpath"]["segments"]]},
+             "unmodeled_commands": []}
+    truth(9, start=[10.0, 10.0, 0.3], end=[26.0, 10.0, 0.3], length=16.0)
+    truth(11, start=[None] * 3, end=[None] * 3, length=0.0)
+    truth(13, start=[None] * 3, end=[5.0, 5.0, 5.0], speed=600.0, length=0.0)
+    truth(14, speed=600.0)
+
+    def noticed(said):
+        return wrong(compare(BASE, said, machine_for("marlin"))) or next(result(BASE, said), None)
+    if noticed(right):
+        yield f"the truth is not right: {noticed(right)}"
     for what, control in CONTROLS.items():
-        if not wrong(compare(BASE, control(right), machine())):
+        if not noticed(control(right)):
             yield what

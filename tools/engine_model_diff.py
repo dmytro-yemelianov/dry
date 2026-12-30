@@ -8,11 +8,12 @@
     tools/engine_model_diff.py RUNNER DRY --write     the same, and writes the figures into docs/metrics/engine_model.json
 
 RUNNER is target/debug/examples/run_programs (`cargo build -p dry-core --example run_programs`), which imports and rewrites
-all programs in one process; DRY is the dry binary, and what it says of every SAMPLE-th program must be the same.
+all programs in one process; DRY is the dry binary, and what it says of every SAMPLE-th program must be the same, with a
+profile too for some of them and for programs of which the profile changes the answer.
 
 The programs of conformance/machine-model/cases.py go through import (tools/import_model_diff.py), with and without a
-profile that names the firmware, and those of KINDS through rewrite in every mode (tools/rewrite_model_diff.py). Both
-say what is compared.
+profile that names the firmware, and those of KINDS through rewrite in every mode (tools/rewrite_model_diff.py), with a
+profile where that changes the rewrite. Both say what is compared.
 
 Every difference must belong to an open finding: the two files have for each a reading, a change of the model that makes
 it what the engine takes it for, and there must be no difference to the model with the readings of some findings. The number
@@ -20,8 +21,8 @@ of differences of each is in docs/metrics/engine_model.json. Another number is a
 an old name, fewer a finding that is gone.
 
 A cell of the table is what a command does to one field on one firmware, or that it does nothing, or that the firmware
-does not have it. It counts as checked if the comparison comes out otherwise once the cell is broken: the field keeps its
-value, or a command without effect becomes an unknown one. This is computed for every cell, not sampled, on the programs
+does not have it. It counts as checked if an answer of the comparison comes out otherwise once the cell is broken: the
+field keeps its value, or a command without effect becomes an unknown one. Less to compare is not enough. This is computed for every cell, not sampled, on the programs
 `alone`, `print` and `neutral` with its command. A checked cell violates a finding if breaking it changes a difference,
 or what the model has there; else it is unknown if it changes what import does not know or reports; else it agrees. A
 rule counts as checked if every other value that another firmware has for it is noticed, on RULE_PROGRAMS.
@@ -37,6 +38,7 @@ import sys
 import tempfile
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,8 +47,10 @@ import import_model_diff as imports  # noqa: E402
 import rewrite_model_diff as rewrites  # noqa: E402
 from cases import cases, lines as lines_of, neutral  # noqa: E402
 from interpreter import known, load  # noqa: E402
+from model_machine import Remembered  # noqa: E402
 
 FIRMWARES = ("klipper", "marlin", "rrf")
+FLAVORS = ("", "klipper", "marlin", "duet")  # in a profile, and in the order of the runner's answers
 FIGURES = ROOT / "docs/metrics/engine_model.json"
 SAMPLE = 250
 SHOWN = int(os.environ.get("SHOWN", 20))  # differences printed
@@ -75,26 +79,36 @@ def judge(job):
     """({what was compared: number}, [(part, firmware, what, findings or None)]) of one program."""
     name, program = job
     counts, found = Counter(), []
-    unnamed, *named = engine(program, False)["imports"]
+    has_rewrite = name.startswith(rewrites.KINDS)
+    text = rewrites.marked(program) if has_rewrite else program
+    answer = engine(text, has_rewrite)
+    unnamed, *named = answer["imports"]
     if "error" in unnamed:
         counts["import: files refused"] += 1
     else:
+        for imported in filter(None, (unnamed, *named)):
+            for line, field, claim, truth in imports.result(text, imported):
+                found.append(("import result", "any", f"line {line}: {field} is {claim}, not {truth}", None))
         for firmware, own in zip(FIRMWARES, named):
             for how, imported in (("", own or unnamed), (" without a name", own and unnamed)):
                 if not imported:
                     continue  # the same as with the name
-                claims = imports.compare(program, imported, imports.Import(firmware))
+                claims = [*imports.compare(program, imported, imports.machine_for(firmware))]
                 counts.update(f"import: values {claim[2]}" for claim in claims)
                 wrong = imports.wrong(claims)
                 if wrong:
                     line, field, _, claim, value = wrong
                     found.append((f"import{how}", firmware, f"line {line}: {field} is {claim}, the model has {value}",
                                   imports.findings(program, imported, firmware, not how)))
-    if name.startswith(rewrites.KINDS):
-        rewritten = engine(rewrites.marked(program), True)["rewrites"]
-        counts["rewrite: rewrites compared" if rewritten else "rewrite: rewrites refused"] += 2 * len(rewrites.MODES)
-        for aspect, mode, absolute_e, firmware, what, why in rewrites.judge(program, rewritten):
-            found.append((f"rewrite {aspect}", firmware, f"{mode}{', absolute E' * absolute_e}: {what}", why))
+    if has_rewrite:
+        unnamed, *named = answer["rewrites"]
+        counts["rewrite: rewrites compared" if unnamed else "rewrite: rewrites refused"] += 2 * len(rewrites.MODES)
+        # With a profile that names a firmware only what differs from the one without, and on that firmware.
+        for how, texts, on in (("", unnamed, FIRMWARES), *((" with a profile", own, (f,)) for own, f in zip(named, FIRMWARES))):
+            if how and texts:
+                counts["rewrite: rewrites compared that a profile changes"] += 2 * len(rewrites.MODES)
+            for aspect, mode, absolute_e, firmware, what, why in rewrites.judge(program, texts or {}, on, bool(how)):
+                found.append((f"rewrite {aspect}{how}", firmware, f"{mode}{', absolute E' * absolute_e}: {what}", why))
     return counts, found
 
 
@@ -142,7 +156,7 @@ def broken(machine, name, field):
             obey(this)
         finally:
             if field == "moves":
-                del machine.moves[moves:], machine.fans[moves:]
+                del machine.moves[moves:], machine.beside[moves:]
             else:
                 machine.set(field, before[field])
                 machine.lost = [[" ".join(f for f in machine.names(names) if f != field), reason]
@@ -153,52 +167,67 @@ def broken(machine, name, field):
     return machine
 
 
-def unchanged(machine):
-    return machine
-
-
-def outcome(part, program, answer, firmware, change):
+def outcome(part, program, answer, firmware, machine, plain):
     """What the comparison says, line by line or rewrite by rewrite; None if there is nothing to compare, or if the source
-    does the same as without the change."""
+    does the same on `plain`, the machine without the change."""
     if part == "import":
         named = answer["imports"][1 + FIRMWARES.index(firmware)] or answer["imports"][0]
-        if "error" in named:
+        if "error" in named or plain and same_steps(program, machine, plain):
             return None
-        claims = imports.compare(program, named, change(imports.Import(firmware)))
+        claims = imports.compare(program, named, machine)
         return [(*claim[:3], claim[4] if claim[2] == "wrong" and known(claim[4]) else None) for claim in claims]
     marked = rewrites.marked(program)
-    source = rewrites.run(marked, firmware, machine=change(rewrites.Machine(firmware)))
-    if change is not unchanged and source == rewrites.run(marked, firmware):
+    if plain and same_steps(program, machine, plain):
         return None
+    source = rewrites.run(marked, firmware, machine=machine)
     out, seen = [], set()
-    for mode, texts in answer["rewrites"].items():
+    for mode, texts in (answer["rewrites"][0] or {}).items():
         for text in texts:
             if (text, mode == "max") not in seen:
                 seen.add((text, mode == "max"))
-                after = rewrites.run(text.splitlines(), firmware, machine=change(rewrites.Machine(firmware)))
+                after = rewrites.run(text.splitlines(), firmware, machine=machine)
                 for name, compare in rewrites.ASPECTS.items():
                     what = compare(source, after, mode)
                     out.append((mode, name, "wrong" if what else "right", what))
     return out
 
 
+def same_steps(program, machine, plain):
+    return all(a.line == b.line and a.beside == b.beside for a, b in zip(machine.run(program), plain.run(program)))
+
+
 def state_of(before, after):
-    """How a cell or rule stands in one program: None if breaking it changes nothing."""
-    if after is None or before == after:
+    """How a cell or rule stands in one program: None if breaking it changes no answer. A value that only one side has is
+    no answer, for there is only less or more to compare; whether there is a move and whether the print ends is one."""
+    def by_place(claims):
+        seen = Counter()
+        for claim in claims:
+            seen[claim[:2]] += 1
+            yield (*claim[:2], seen[claim[:2]]), claim[2:]
+
+    before, after = dict(by_place(before)), dict(by_place(after))
+    changed = {before[place][0] for place in before.keys() & after.keys() if before[place] != after[place]}
+    changed |= {before[place][0] for place in before.keys() - after.keys() if place[1] in ("the end", "motion")} - {"right"}
+    changed |= {"right" for place in after.keys() - before.keys() if place[1] in ("the end", "motion") and after[place][0] == "wrong"}
+    if not changed:
         return None
-    changed = {a[2] for a, b in zip(before, after) if a != b} or {"right"}  # the broken one ends the print
     return "violates" if "wrong" in changed else "unknown" if changed & {"unknown", "reported"} else "agrees"
 
 
 WORST = ("violates", "unknown", "agrees", "not checked")
 
 
+@lru_cache(4096)
+def answered(program, rewrite):
+    """The answer of the engine. The rules all ask for the same programs."""
+    return engine(rewrites.marked(program) if rewrite else program, rewrite)
+
+
 def judge_cells(job):
     """[(part, name of the cell, firmware, field, state)] of one row, neutral command or rule, on the programs of it."""
     kind, name, programs = job
     table, rows = load()
-    answers = [(program, engine(program, False), engine(rewrites.marked(program), True) if rewrite else None)
-               for rewrite, program in programs]
+    answers = [(program, answered(tuple(program), rewrite), rewrite) for rewrite, program in programs]
     changes = []  # (firmware, field, function that breaks the machine)
     for firmware in FIRMWARES:
         if kind == "row":
@@ -219,20 +248,20 @@ def judge_cells(job):
                 return machine
             changes.append((firmware, "rule", [lambda m, other=other: give(m, other) for other in others]))
     out, plain = [], {}
-    for part in ("import", "rewrite"):
+    for part, module, new in (("import", imports, imports.Import), ("rewrite", rewrites, rewrites.Machine)):
         for firmware, field, breaks in changes:
-            states = []
+            states, sound = [], module.machine_for(firmware)
             for change in breaks:
-                state = WORST[-1]
-                for n, (program, imported, rewritten) in enumerate(answers):
-                    answer = imported if part == "import" else rewritten
-                    if answer is None:
+                state, machine = WORST[-1], Remembered(change(new(firmware)))
+                for n, (program, answer, rewrite) in enumerate(answers):
+                    if part == "rewrite" and not rewrite:
                         continue
-                    key = part, firmware, n
-                    if key not in plain:
-                        plain[key] = outcome(part, program, answer, firmware, unchanged)
-                    if plain[key]:
-                        now = state_of(plain[key], outcome(part, program, answer, firmware, change))
+                    after = outcome(part, program, answer, firmware, machine, sound)
+                    if after is not None:
+                        key = part, firmware, n
+                        if key not in plain:
+                            plain[key] = outcome(part, program, answer, firmware, sound, None)
+                        now = state_of(plain[key], after)
                         state = min(state, now or state, key=WORST.index)
                     if state == WORST[0] or kind == "rule" and state != WORST[-1]:
                         break
@@ -264,36 +293,67 @@ def cell_jobs(programs):
 
 # The runner against the CLI.
 
-def differs_from_cli(dry, runner, programs):
-    """The first program of which the CLI says something else than the runner, or None."""
-    ask = Engine(runner)
+def told_by_the_profile(ask, programs):
+    """For each firmware a program that states the mode of E and one that does not, of which import and rewrite say
+    something else once a profile names the firmware."""
+    chosen = {}
+    for name, program in programs:
+        if name.startswith(("print: relative E: ", "print: no mode of E: ")):
+            answer = ask(program, True)
+            for flavor, imported, rewritten in zip(FLAVORS[1:], answer["imports"][1:], answer["rewrites"][1:]):
+                stated = any(line in ("M82", "M83") for line in program)
+                if imported and (rewritten or stated or flavor == "marlin"):
+                    chosen.setdefault((flavor, stated), (name, program))
+    return chosen
+
+
+def differs_from_cli(dry, ask, programs, profile=True, flavors=("", "klipper", "marlin", "duet")):
+    """The first program of which the CLI says something else than the runner, or None. `profile`: whether it is given
+    the one that names the firmware."""
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder) / "program.gcode"
 
-        def cli(*args):
-            return subprocess.run([dry, *args], capture_output=True, text=True)
+        def cli(command, flavor, *args):
+            named = ["--profile", f"{folder}/{flavor}"] if flavor and profile else []
+            return subprocess.run([dry, command, str(file), *named, *args], capture_output=True, text=True)
 
-        for flavor in ("klipper", "marlin", "duet"):
+        for flavor in FLAVORS[1:]:
             (Path(folder) / flavor).write_text(json.dumps({"firmware": {"flavor": flavor}}))
         for name, program in programs:
             file.write_text("\n".join(program) + "\n")
             answer = ask(program, name.startswith(rewrites.KINDS))
-            for flavor, said in zip(("", "klipper", "marlin", "duet"), answer["imports"]):
-                profile, said = ["--profile", f"{folder}/{flavor}"] if flavor else [], said or answer["imports"][0]
-                done = cli("import-gcode", str(file), *profile)
+            for flavor in flavors:
+                n = FLAVORS.index(flavor)
+                said, rewritten = (answer[part][n] or answer[part][0] for part in ("imports", "rewrites"))
+                done = cli("import-gcode", flavor)
                 if "error" in said:
                     if not done.returncode or said["error"] not in done.stderr:
                         return f"{name}: import-gcode {flavor}"
                     continue
-                report = json.loads(cli("review-gcode", str(file), "--json", *profile).stdout)
+                report = json.loads(cli("review-gcode", flavor, "--json").stdout)
                 reported = [f["source_line"] for f in report["findings"] if f["rule"] == "unmodeled-gcode"]
-                if json.loads(done.stdout)["segments"] != said["segments"] or reported != said["reported"]:
+                if json.loads(done.stdout) != said["toolpath"] or reported != [u["source_line"] for u in said["unmodeled_commands"]]:
                     return f"{name}: import-gcode or review-gcode {flavor}"
-            for mode, texts in answer["rewrites"].items():
-                for text, absolute in zip(texts, ([], ["--absolute-e"])):
-                    if cli("rewrite-gcode", str(file), *rewrites.MODES[mode], *absolute).stdout != text:
-                        return f"{name}: rewrite-gcode {mode} {absolute}"
+                for mode, texts in (rewritten or {}).items():
+                    for text, absolute in zip(texts, ([], ["--absolute-e"])):
+                        if cli("rewrite-gcode", flavor, *rewrites.MODES[mode], *absolute).stdout != text:
+                            return f"{name}: rewrite-gcode {flavor} {mode} {absolute}"
     return None
+
+
+def all_cli_faults(dry, runner, programs):
+    ask, faults = Engine(runner), []
+    chosen = told_by_the_profile(ask, programs)
+    wrong = differs_from_cli(dry, ask, programs[::SAMPLE], flavors=("",)) or differs_from_cli(
+        dry, ask, [*programs[::SAMPLE * 10], *chosen.values()])
+    if wrong:
+        faults.append(f"THE RUNNER IS NOT THE CLI: {wrong}")
+    for (flavor, stated), program in chosen.items():
+        if not differs_from_cli(dry, ask, [program], profile=False, flavors=(flavor,)):
+            faults.append(f"NOT NOTICED: a CLI that ignores a {flavor} profile, in {program[0]}")
+    if {flavor for flavor, _ in chosen} != {*FLAVORS[1:]}:
+        faults.append(f"no program for the profile of every firmware: {[*chosen]}")
+    return faults
 
 
 def unexplained_or_stale(listed):
@@ -312,9 +372,11 @@ def show(name, program):
     for part, firmware, what, why in found:
         print(f"{' and '.join(why) if why else 'DIFFERENT'}: {part}: {firmware}: {what}")
     print("\n".join(rewrites.marked(program)))
-    for mode, texts in engine(rewrites.marked(program), True)["rewrites"].items() if name.startswith(rewrites.KINDS) else ():
-        for text, how in zip(texts, ("", ", absolute E")):
-            print(f"--- {mode}{how}\n{text}")
+    answers = engine(rewrites.marked(program), True)["rewrites"] if name.startswith(rewrites.KINDS) else ()
+    for flavor, answer in zip(FLAVORS, answers):
+        for mode, texts in (answer or {}).items():
+            for text, how in zip(texts, ("", ", absolute E")):
+                print(f"--- {mode}{how}{flavor and ', profile ' + flavor}\n{text}")
     return int(any(not one[3] for one in found))
 
 
@@ -333,9 +395,9 @@ def main(argv):
         return show(*programs[0])
     faults, counts, listed, shown = [], Counter(), Counter(), 0
     with ProcessPoolExecutor(min(4, os.cpu_count() or 1), initializer=start, initargs=(runner,)) as pool:
-        same = pool.submit(differs_from_cli, dry, runner, programs[::SAMPLE])
+        cli = pool.submit(all_cli_faults, dry, runner, programs)
         judged_cells = pool.map(judge_cells, cell_jobs(programs))
-        for (name, _), (number, found) in zip(programs, pool.map(judge, programs, chunksize=32)):
+        for (name, _), (number, found) in zip(programs, pool.map(judge, programs, chunksize=256)):
             counts += number
             for part, firmware, what, why in found:
                 listed.update(f"{part}: {finding} {firmware}" for finding in why or ["NEW"])
@@ -343,8 +405,7 @@ def main(argv):
                     shown += 1
                     print(f"DIFFERENT: {name}: {part}: {firmware}: {what}")
         states = [cell for some in judged_cells for cell in some]
-        if same.result():
-            faults.append(f"THE RUNNER IS NOT THE CLI: {same.result()}")
+        faults += cli.result()
     figures = {"compared": dict(sorted(counts.items())), "known": dict(sorted(listed.items())), "cells": {}}
     for part in ("import", "rewrite"):
         for kind, name in (("cell", "cells"), ("rule", "rules")):

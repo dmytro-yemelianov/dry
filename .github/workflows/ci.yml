@@ -93,7 +93,7 @@ jobs:
           list=$(mktemp)
           cargo test --workspace --all-features --locked -- --list > "$list" 2>&1
           python3 tools/check_system.py --listed "$list"
-      # The machine model runs 44,282 programs, and what import says of them and what a rewrite of them does must be
+      # The machine model runs 44,786 programs, and what import says of them and what a rewrite of them does must be
       # that, but for the open findings. The same flags as `test`, so only the dry binary is built.
       - name: import and rewrite agree with the machine model of three firmwares
         id: engine_model

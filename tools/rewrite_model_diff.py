@@ -25,11 +25,13 @@ import math
 import re
 from typing import NamedTuple
 
-from interpreter import Printer, known, load, may_parts
+from interpreter import known, load, may_parts
+from model_machine import Machine as AnyMachine, Remembered
 
 FIRMWARES = ("klipper", "marlin", "rrf")
 MODES = {"plain": [], "optimize": ["--optimize"], "safe": ["--mode", "safe"], "balanced": ["--mode", "balanced"],
          "max": ["--mode", "max"]}
+PLAIN = re.compile(r"\s*(N\d+\s*)?G0*[0-3](\s*[XYZEFIJ]\s*[-+.\d]+)*\s*(\*\d+)?", re.I)  # motion that a rewrite may write otherwise
 KINDS = ("print: ", "e: ", "beside: ", "neutral: ")
 MARK = re.compile(r" ;@(\d+)$")
 FILAMENT = 2e-6  # mm, of one word; rewrite writes six decimals
@@ -49,6 +51,8 @@ class Reading(NamedTuple):
     rule: dict = {}
     as_elsewhere: bool = False
     flow_pushes: bool = False
+    e_mode: str | None = None  # at the start
+    modal: bool = False  # a line without a command is a move
 
 
 # The open findings of docs/findings.md that show here. A difference belongs to one if there is none on a machine that is
@@ -65,10 +69,13 @@ KNOWN = {
     "F84": {"klipper": Reading(as_elsewhere=True), "marlin": Reading(as_elsewhere=True),
             "rrf": Reading(as_elsewhere=True)},
     "F92": {"rrf": Reading(rows=dict.fromkeys(("G0", "G1"), ["when F > 0: feedrate = F * units", "move"]))},
+    "F93": {"klipper": Reading(e_mode="relative"), "rrf": Reading(e_mode="relative")},
+    "F94": dict.fromkeys(FIRMWARES, Reading(modal=True)),
 }
+LOST = {"F94": re.compile("X.*")}  # lines that rewrite takes for motion, though no firmware does
 
 
-class Machine(Printer):
+class Machine(AnyMachine):
     """The firmware alone, with tool 0, where a command that may change E or the feedrate does."""
 
     def __init__(self, firmware, readings=()):
@@ -77,8 +84,10 @@ class Machine(Printer):
         self.rows, self.rule, self.others = dict(self.rows), dict(self.rule), load()[0]["neutral"]
         self.as_elsewhere = any(reading.as_elsewhere for reading in readings)
         self.flow_pushes = any(reading.flow_pushes for reading in readings)
-        self.fans = []  # of each move of the line
         for reading in readings:
+            self.modal = self.modal or reading.modal
+            if reading.e_mode:
+                self.set("e_mode", reading.e_mode)
             self.rule |= reading.rule
             self.rows |= {name: {firmware: {"do": do}} for name, do in reading.rows.items()}
 
@@ -87,11 +96,6 @@ class Machine(Printer):
             flow = self.of_tool("flow", self.state["tool"])
             filament = filament / flow if known(flow) and flow else filament
         super().record(kind, start, filament, feedrate)
-        self.fans.append(self.state["fan"])
-
-    def line(self, text):
-        self.fans = []
-        return super().line(text)
 
     def obey(self, row):
         if row is self.rows["left out"]:
@@ -127,20 +131,27 @@ class Ran(NamedTuple):
     pushes: list
     stopped: bool
     before: dict
-    moves: list  # with the fan of each
+    moves: list  # with what is beside each
 
 
-def run(lines, firmware, readings=(), machine=None):
+machines = {}
+
+
+def machine_for(firmware, some=()):
+    """The firmware as these findings of KNOWN take it."""
+    if (firmware, some) not in machines:
+        machines[firmware, some] = Remembered(Machine(firmware, [KNOWN[f][firmware] for f in some]))
+    return machines[firmware, some]
+
+
+def run(lines, firmware, some=(), machine=None):
     """What each line does, and a last line that does nothing."""
-    machine = machine or Machine(firmware, readings)
-    out = []
-    for text in lines:
-        line, mark = machine.line(text), MARK.search(text)
-        moves = [(m, fan) for m, fan in zip(line.moves, machine.fans)
-                 if m.filament != 0 or m.start != m.end or not all(map(known, m.start)) or m.kind == "arc"]
-        pushes = [m for m in line.moves if m.filament != 0]
-        out.append(Ran(int(mark[1]) if mark else None, pushes, bool(line.stopped), line.before, moves))
-    return [*out, Ran(None, [], False, machine.state, [])]
+    machine = machine or machine_for(firmware, some)
+    marks = [MARK.search(text) for text in lines]
+    steps = machine.run([text[:mark.start()] if mark else text for text, mark in zip(lines, marks)])
+    out = [Ran(int(mark[1]) if mark else None, step.pushing, bool(step.line.stopped), step.line.before, step.moving)
+           for step, mark in zip(steps, marks)]
+    return [*out, Ran(None, [], False, (steps[-1].line.after if steps else machine.start.left["state"]), [])]
 
 
 def total(moves):
@@ -159,7 +170,7 @@ def near(a, b, slack):
 
 
 def at(place, other):
-    return all(not known(a) or not known(b) or abs(a - b) <= PLACE for a, b in zip(place, other))
+    return not known(place) or not known(other) or all(not known(a) or not known(b) or abs(a - b) <= PLACE for a, b in zip(place, other))
 
 
 def in_order(want, got, slack):
@@ -240,10 +251,12 @@ def on_line(point, start, end):
 
 def unlike(old, new, slower):
     """What one move has otherwise than the other, or None."""
-    (a, fan_a), (b, fan_b) = old, new
+    (a, beside_a), (b, beside_b) = old, new
     if a.kind != b.kind:
         return f"{b.kind} instead of {a.kind}"
-    for what, x, y in (("fan", fan_a, fan_b), ("tool", a.tool, b.tool), ("temperature", a.temperature, b.temperature)):
+    if a.kind == "arc" and not (same(beside_a.clockwise, beside_b.clockwise) and at(beside_a.centre, beside_b.centre)):
+        return f"an arc {beside_b.clockwise, beside_b.centre} instead of {beside_a.clockwise, beside_a.centre} (clockwise, centre)"
+    for what, x, y in (("fan", beside_a.fan, beside_b.fan), ("tool", a.tool, b.tool), ("temperature", a.temperature, b.temperature)):
         if not same(x, y):
             return f"{what} {y} instead of {x}"
     if not same(a.feedrate, b.feedrate, 0.01) and not (slower and known(b.feedrate) and 0 < b.feedrate < a.feedrate):
@@ -271,7 +284,7 @@ def other_path(want, got, slower):
 
 def other_beads(want, got):
     """The first bead of one side that the other does not print, or prints otherwise."""
-    want, got = ([(m, fan) for m, fan in moves if known(m.filament) and m.filament > 0 and (m.kind == "arc" or not at(m.start, m.end))]
+    want, got = ([(m, b) for m, b in moves if known(m.filament) and m.filament > 0 and (m.kind == "arc" or not at(m.start, m.end))]
                  for moves in (want, got))
 
     def share(a, b):
@@ -279,6 +292,8 @@ def other_beads(want, got):
         a, b = a[0], b[0]
         if "arc" in (a.kind, b.kind):
             return a.kind == b.kind and (at(a.start, b.start) or at(a.end, b.end))
+        if a.start == b.start and a.end == b.end:
+            return True
         both = [p for p in (a.start, a.end, b.start, b.end) if on_line(p, a.start, a.end) and on_line(p, b.start, b.end)]
         return any(not at(p, q) for p in both for q in both)
 
@@ -303,9 +318,10 @@ def other_difference(source, rewritten, mode):
         wrong = other_beads(want, got) if mode == "max" else other_path(want, got, mode == "balanced")
         if wrong:
             return f"lines {last + 1} to {mark - 1}: {wrong}"
+        old, new = source[mark].before, line.before
         for field, slack in STATE.items():
-            if not same(source[mark].before[field], line.before[field], slack):
-                return f"line {mark}: {field} is {line.before[field]} instead of {source[mark].before[field]}"
+            if old[field] != new[field] and not same(old[field], new[field], slack):
+                return f"line {mark}: {field} is {new[field]} instead of {old[field]}"
         wrong = other_path(source[mark].moves, line.moves, False)
         if wrong:
             return f"line {mark}: {wrong}"
@@ -318,31 +334,41 @@ def other_difference(source, rewritten, mode):
 ASPECTS = {"filament": difference, "other": other_difference}
 
 
-def findings(source, rewritten, firmware, mode, compare):
+def other_lines(program, rewritten):
+    """[(what, findings or None)] of the first line that is not plain motion and does not stand in the rewrite as it was."""
+    copied = {int(mark[1]): line[:mark.start()] for line in rewritten if (mark := MARK.search(line))}
+    for n, line in enumerate(program):
+        if copied.get(n, line if PLAIN.fullmatch(line) else None) != line:
+            why = tuple(finding for finding, lost in LOST.items() if n not in copied and lost.fullmatch(line))
+            return [(f"line {n}: {copied.get(n, 'nothing')} instead of {line}", why or None)]
+    return []
+
+
+def findings(source, rewritten, firmware, mode, compare, named):
     """The entries of KNOWN that together explain a difference, as few as possible, or None."""
-    here = [finding for finding in KNOWN if firmware in KNOWN[finding]]
+    here = [finding for finding in KNOWN if firmware in KNOWN[finding] and (named or finding != "F93")]
     for number in (1, 2):
         for some in itertools.combinations(here, number):
-            readings = [KNOWN[finding][firmware] for finding in some]
-            if not compare(run(source, firmware, readings), run(rewritten, firmware, readings), mode):
+            if not compare(run(source, firmware, some), run(rewritten, firmware, some), mode):
                 return some
     return None
 
 
-def judge(program, rewrites):
-    """[(aspect, mode, absolute E, firmware, what, findings or None)] for one program."""
+def judge(program, rewrites, firmwares=FIRMWARES, named=False):
+    """[(aspect, mode, absolute E, firmware, what, findings or None)] for one program. Whether a line is there has no
+    firmware."""
     source = marked(program)
-    runs = {f: run(source, f) for f in FIRMWARES}
     found, seen = [], {}
     for mode, texts in rewrites.items():
         for absolute_e, text in enumerate(texts):
             key = text, mode if mode in ("balanced", "max") else ""
             if key not in seen:
                 lines = text.splitlines()
-                after = {f: run(lines, f) for f in FIRMWARES}
-                wrong = {(name, f): compare(runs[f], after[f], mode) for name, compare in ASPECTS.items() for f in FIRMWARES}
-                seen[key] = [(name, f, what, findings(source, lines, f, mode, ASPECTS[name]))
-                             for (name, f), what in wrong.items() if what]
+                seen[key] = [("lines", "any", *lost) for lost in other_lines(program, lines)]
+                for (name, compare), f in itertools.product(ASPECTS.items(), firmwares):
+                    what = compare(run(source, f), run(lines, f), mode)
+                    if what:
+                        seen[key].append((name, f, what, findings(source, lines, f, mode, compare, named)))
             found += [(name, mode, bool(absolute_e), *rest) for name, *rest in seen[key]]
     return found
 
@@ -373,11 +399,20 @@ CONTROLS = {
     "a mode does not come back": (*bad("G1 X10 Y10 Z1 F1200", "G1 X20 E1", "G1 Y20 E1", "G91"), "safe", "other"),
     "a move has another fan": (*bad("G1 X10 Y10 Z1 F1200", "G1 X20 E1", "M106 S99", "G1 Y20 E1", "M106 S51"), "safe", "other"),
     "a move has another tool": (*bad("G1 X10 Y10 Z1 F1200", "G1 X20 E1", "T1", "G1 Y20 E1", "T0"), "safe", "other"),
+    "an arc turns the other way": (
+        [*HEAD, "G2 X30 Y10 I0 J-10 E1", "M400"],
+        [*[f"{line} ;@{n}" for n, line in enumerate(HEAD)], "G3 X30 Y10 I0 J-10 E1", "M400 ;@7"], "safe", "other"),
+    "an arc has another centre in `max`": (
+        [*HEAD, "G2 X30 Y10 I5 J-5 E1", "M400"],
+        [*[f"{line} ;@{n}" for n, line in enumerate(HEAD)], "G2 X30 Y10 I10 J0 E1", "M400 ;@7"], "max", "other"),
     "a move is colder": (*bad("G1 X10 Y10 Z1 F1200", "G1 X20 E1", "M104 S180", "G1 Y20 E1", "M104 S200"), "safe", "other"),
 }
 
 
 def missed_controls():
+    for command in ("M204 S500", "M400", "M73 P5", "M117 hi", "G4 P500", "M105"):
+        if not other_lines(["M83", command, "G1 X10 E1"], ["M83 ;@0", "G1 X10 E1"]):
+            yield f"{command} is lost"
     for what, (lines, wrong, mode, aspect) in CONTROLS.items():
         source = marked(lines)
         if not any(ASPECTS[aspect](run(source, f), run(wrong, f), mode) for f in FIRMWARES):

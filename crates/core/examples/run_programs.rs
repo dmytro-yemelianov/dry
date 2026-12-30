@@ -1,10 +1,10 @@
 //! What the engine makes of many G-code programs, in one process: for `tools/engine_model_diff.py`.
 //!
 //! Each line of the input is `[whether to rewrite it, program]` in JSON, and is answered with one line,
-//! `{"imports": [no firmware named, Klipper, Marlin, RepRapFirmware], "rewrites": {"safe": [relative E, absolute E], ...}}`.
-//! An import is `{"segments": [IR], "lines": [source line of each], "reported": [source lines]}`, or `{"error": text}`, or
-//! null if it is the one without a firmware. The CLI has no output with the segments and their lines. The rewrites
-//! are those of `dry rewrite-gcode` without a profile, and the tool compares a part of them with the CLI's.
+//! `{"imports": [no firmware named, Klipper, Marlin, RepRapFirmware], "rewrites": [the same four]}`. An import is
+//! `{"error": text}` or the public fields of `ImportedGcode`. The CLI has no output with the segments and their lines. A
+//! rewrite is `{"safe": [relative E, absolute E], ...}`, as `dry rewrite-gcode` writes it with a profile that names the
+//! firmware and nothing else. Null is the same as without a firmware. The tool compares a part of all this with the CLI.
 
 use dry_core::emit::{FirmwareFlavor, Kinematics};
 use dry_core::{
@@ -49,9 +49,13 @@ fn claims(imported: &Result<ImportedGcode, String>) -> Value {
         Ok(imported) => {
             let reported = imported.unmodeled_commands.iter();
             json!({
-                "segments": imported.toolpath.segments,
-                "lines": imported.segment_source_lines,
-                "reported": reported.map(|command| command.source_line).collect::<Vec<_>>(),
+                "toolpath": imported.toolpath,
+                "source_lines": imported.source_lines,
+                "segment_source_lines": imported.segment_source_lines,
+                "source_line_segments": imported.source_line_segments,
+                "unmodeled_commands": reported
+                    .map(|left| json!({ "source_line": left.source_line, "command": left.command, "raw": left.raw }))
+                    .collect::<Vec<_>>(),
             })
         }
         Err(error) => json!({ "error": error }),
@@ -85,11 +89,17 @@ fn main() {
                 answers[named] = Value::Null;
             }
         }
-        let mut rewrites = Map::new();
-        if let (true, Ok(imported)) = (wanted, &imports[0]) {
-            for mode in MODES {
-                let texts = [false, true].map(|absolute_e| rewrite(imported, mode, absolute_e));
-                rewrites.insert(mode.0.into(), json!(texts));
+        let mut rewrites = [const { Value::Null }; 4];
+        for (named, import) in imports.iter().enumerate().filter(|_| wanted) {
+            if let (Ok(imported), true) = (import, named == 0 || *import != imports[0]) {
+                let texts = MODES.map(|mode| {
+                    let texts = [false, true].map(|absolute_e| rewrite(imported, mode, absolute_e));
+                    (mode.0.to_string(), json!(texts))
+                });
+                let all = Value::Object(Map::from_iter(texts));
+                if named == 0 || all != rewrites[0] {
+                    rewrites[named] = all;
+                }
             }
         }
         let answer = json!({ "imports": answers, "rewrites": rewrites });
