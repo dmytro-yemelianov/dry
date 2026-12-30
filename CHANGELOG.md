@@ -62,9 +62,9 @@ and in every SDK. Do not run programs that earlier versions made with them (#386
   commands and the verify runner judged that amount. Do not print files that earlier versions rewrote that way. `E` is now
   absolute, as these printers have it from power-on, and the CLI names on stderr the first line where that matters. If your
   printer has `M83` in force from elsewhere, such as `config.g`, write `M83` at the top of the file (#424).
-- **A rewrite of a file that never states `M82` or `M83` is right on a printer in either mode.** It copies moves with `E` until
-  the file states the mode, and every move until it states `G90` as well, and optimises none of them. Before, five moves with `E1` could become 1 mm instead of 5 without a
-  profile. `upload --print` does not start such a file without `--force` (#424).
+- **A rewrite of a file that never states `M82` or `M83` is right on a printer in either mode.** Until the
+  file states the mode it copies the moves with `E`, and before a `G90` every move, and optimises none of them. Before, five
+  moves with `E1` could become 1 mm instead of 5 without a profile. `upload --print` does not start such a file without `--force` (#424).
 - After a line such as `M104 S200 M82` a rewrite no longer writes a `G90` that makes `E` absolute on Marlin, and in a printer's
   file it puts a feedrate back as `G1 F50`, not `F50`, which Klipper does not know (#424).
 - **`rewrite-gcode` and `upload --rewrite` no longer push too much filament on RepRapFirmware (Duet).** In a file with
