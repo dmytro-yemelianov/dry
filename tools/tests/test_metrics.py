@@ -45,16 +45,18 @@ def data():
         "corpus": [{"slicer": "OrcaSlicer 2.4", "printer_profile": "A"}, {"slicer": "OrcaSlicer 2.5", "printer_profile": "B"}],
         "engine_model": {"cells": {"import cells": {"violates": 2, "unknown": 3, "agrees": 4, "not checked": 5}},
                          "limits": {"broken": 7, "kept": 9, "honest": 1, "MISSED": 2, "false": 3, "guessed": 4},
-                         "known": {"import: F1 klipper": 5, "verify MISSED: F1 rrf": 2}},
-        "plan": {"start": {"at": "then", "differences": {"F1": 10}},
-                 "steps": [{"id": "P0", "what": "measure", "cards": [10], "findings": []},
-                           {"id": "P1", "what": "repair", "cards": [12], "findings": ["F1"]},
-                           {"id": "P2", "what": "more files", "cards": [], "findings": [], "goal": "corpus"}]},
+                         "wrong": {"import": 5, "verify": 1}, "known": {"import: F1 klipper": 5, "verify MISSED: F1 rrf": 2}},
+        "plan": {"start": 11, "first_card": 12,
+                 "steps": [{"id": "P0", "what": "measure", "kind": "measure", "cards": [10], "findings": []},
+                           {"id": "P1", "what": "repair", "kind": "repair", "cards": [12], "findings": ["F1"]},
+                           {"id": "P2", "what": "more files", "kind": "corpus", "cards": [], "findings": []},
+                           {"id": "P3", "what": "the rest", "kind": "later", "cards": [], "findings": []}]},
         "cards": [{"issue": 10, "pr": 11, "review_rounds": 2, "escaped": []}],
         "github": {"collected_at": "2026-12-29T10:00Z", "required_checks": ["core"],
                    "main_ci": {"commit": "a", "jobs": {"core": "success", "klipper (x)": "success", "z": "skipped"}},
                    "pull_requests": {"11": {"opened": "2026-12-29T01:00:00Z", "merged": "2026-12-29T01:25:00Z",
                                             "first_commit": "2026-12-29T00:45:00Z", "added": 10, "removed": 5, "open_defects": 2,
+                                            "engine": {"wrong": {"import": 9}, "findings": {"F1": 10}}, "plan": {"F1": "P1"},
                                             "runs": [run("CI", 5), run("image", 22)]}}}}
 
 
@@ -66,58 +68,137 @@ class Plan(unittest.TestCase):
     def step(self, d, which):
         return next(s for s in metrics.plan(d) if s["id"] == which)
 
-    def fixed(self, left):
+    def repaired(self, left=0):
+        """F1 is `fixed` and its card is merged; `left` wrong answers belong to it."""
         d = data()
-        d["findings"][0]["state"], d["findings"][0]["note"] = "fixed", "fixed, #13"
+        d["findings"][0].update(state="fixed", note="fixed, #13")
         d["engine_model"]["known"] = {"import: F1 klipper": left} if left else {}
         d["board"][1].update(state="done", pr=13)
         d["cards"].append({"issue": 12, "pr": 13, "escaped": []})
         return d
 
+    def refused(self, d, text):
+        self.assertTrue(any(text in p for p in metrics.problems(d)), metrics.problems(d))
+
     def test_the_steps_say_where_the_work_is(self):
         self.assertEqual([(s["id"], s["state"], s["start"], s["left"]) for s in metrics.plan(data())],
-                         [("P0", "done", 0, 0), ("P1", "**now**", 10, 7), ("P2", "next", 0, 0)])
+                         [("P0", "done", None, None), ("P1", "**now**", 10, 7), ("P2", "next", None, None), ("P3", "next", None, None)])
 
-    def test_a_step_is_done_only_when_nothing_is_wrong_any_more(self):
-        self.assertTrue(self.step(self.fixed(0), "P1")["done"])
-        self.assertFalse(self.step(self.fixed(1), "P1")["done"])
-        only_the_card = data()
-        only_the_card["board"][1].update(state="done", pr=13)
-        self.assertFalse(self.step(only_the_card, "P1")["done"])
-        only_the_finding = self.fixed(0)
-        only_the_finding["board"][1].update(state="running", pr=None)
-        self.assertFalse(self.step(only_the_finding, "P1")["done"])
+    def test_a_repair_is_done_only_when_nothing_is_wrong_any_more(self):
+        self.assertTrue(self.step(self.repaired(), "P1")["done"])
+        self.assertEqual(metrics.problems(self.repaired()), [])
+        self.assertFalse(self.step(self.repaired(1), "P1")["done"])
+        d = self.repaired()
+        d["findings"][0].update(state="open", note="open")   # no count is left, but nobody calls it fixed
+        self.assertFalse(self.step(d, "P1")["done"])
+        for state in ("next", "running", "waits"):
+            d = self.repaired()
+            d["board"][1].update(state=state)
+            self.assertFalse(self.step(d, "P1")["done"])
+        d = self.repaired()
+        d["plan"]["steps"][1]["cards"] = [12, 14]   # the second is not merged
+        self.assertFalse(self.step(d, "P1")["done"])
+        d = self.repaired()
+        d["plan"]["steps"][1]["cards"] = []
+        self.assertFalse(self.step(d, "P1")["done"])
 
-    def test_the_corpus_step_needs_files_and_slicers(self):
+    def test_a_card_that_left_the_board_is_still_done(self):
         d = data()
-        d["corpus"] = [{"slicer": f"{s} 1", "printer_profile": "A"} for s in ("A", "B", "C") for _ in range(7)]
-        self.assertTrue(self.step(d, "P2")["done"])
-        d["corpus"] = d["corpus"][:14] * 2
-        self.assertFalse(self.step(d, "P2")["done"])
+        d["board"] = d["board"][1:]
+        self.assertTrue(self.step(d, "P0")["done"])
+
+    def test_a_finding_moved_away_holds_back_the_step_it_began_in(self):
+        d = data()
+        d["findings"][1]["evidence"] = "reproduced"
+        d["plan"]["steps"][1]["findings"] = ["F2"]
+        d["plan"]["steps"].insert(2, {"id": "PX", "what": "x", "kind": "repair", "cards": [], "findings": ["F1"]})
+        d["findings"][1].update(state="fixed", note="fixed, #13")
+        d["board"][1].update(state="done", pr=13)
+        d["cards"].append({"issue": 12, "pr": 13, "escaped": []})
+        step = self.step(d, "P1")
+        self.assertEqual((step["done"], step["still"], step["left"]), (False, ["F1"], 7))
+        self.assertIn("Moved since the start: F1 from P1 to PX.", metrics.render_plan(d))
+
+    def test_steps_without_findings_are_not_done_by_word(self):
+        d = data()
+        d["cards"].append({"issue": 13, "pr": 14, "escaped": []})
+        for s in d["plan"]["steps"][2:]:
+            s["cards"] = [13]
+        self.assertEqual([self.step(d, s)["done"] for s in ("P2", "P3")], [False, False])
+        files = [{"slicer": f"{s} 1", "printer_profile": "A"} for s in ("A", "B", "C") for _ in range(7)]
+        for corpus, done in ((files, True), (files[:14] * 2, False), (files[2:], False)):
+            self.assertEqual(self.step(d | {"corpus": corpus}, "P2")["done"], done)
+        d["plan"]["steps"][3]["kind"] = "adr"
+        with self.assertRaises(KeyError):
+            metrics.plan(d)
 
     def test_fixed_with_wrong_answers_left_is_refused(self):
-        self.assertEqual(metrics.plan_problems(self.fixed(0)), [])
-        self.assertIn("F1 is marked fixed, but 3 answers", metrics.plan_problems(self.fixed(3))[0])
-        self.assertTrue(any("F1 is marked fixed" in p for p in metrics.problems(self.fixed(3))))
+        self.refused(self.repaired(3), "F1 is marked fixed, but 3 answers")
 
-    def test_what_no_step_repairs_is_refused(self):
-        d = data()
-        d["plan"]["steps"][1]["findings"] = []
-        self.assertIn("F1 is an open defect", metrics.plan_problems(d)[0])
-        d = data()
-        d["engine_model"]["known"]["rewrite: F3 marlin"] = 1   # a gap, but it makes answers wrong
-        self.assertIn("F3 is an open defect or makes", metrics.plan_problems(d)[0])
-        d = data()
-        d["plan"]["steps"][1]["cards"] = []
-        self.assertIn("card #12 is next, but no step", metrics.plan_problems(d)[0])
-        d = data()
-        d["plan"]["steps"][2]["findings"] = ["F1", "F99"]
-        self.assertEqual(metrics.plan_problems(d), ["F1 is in the plan more than once", "F99 is in the plan but not in docs/findings.md"])
+    def test_a_plan_that_leaves_something_out_is_refused(self):
+        def change(what):
+            d = data()
+            what(d, d["plan"]["steps"])
+            return d
+        self.refused(change(lambda d, s: s[1].update(findings=[])), "F1 is an open defect")
+        self.refused(change(lambda d, s: s[1].update(findings=[])), "P1: a step has findings if and only if")
+        self.refused(change(lambda d, s: d["engine_model"]["known"].update({"rewrite: F3 marlin": 1})), "F3 is an open defect, makes")
+        self.refused(change(lambda d, s: s[1].update(cards=[])), "card #12 is next, but")
+        self.refused(change(lambda d, s: (s[1].update(cards=[]), s[2].update(cards=[12]))), "in the step that is now (P1)")
+        self.refused(change(lambda d, s: s[2].update(cards=[9])), "P2: card #9 is older than the plan")
+        self.refused(change(lambda d, s: s[2].update(cards=[12])), "card #12 is in the plan more than once")
+        self.refused(change(lambda d, s: s[1].update(findings=["F1", "F1"])), "F1 is in the plan more than once")
+        self.refused(change(lambda d, s: s[1].update(findings=["F1", "F99"])), "F99 is in the plan but not in")
 
-    def test_the_page_shows_start_and_now(self):
+        def uncounted(d, s):   # a defect that nothing measures, once by its own row and once after it was turned into a gap
+            d["engine_model"]["known"], s[1]["findings"] = {}, ["F3"]
+        self.refused(change(uncounted), "F1 is an open defect")
+        self.refused(change(lambda d, s: d["findings"][1].update(evidence="reproduced")), "F2 is an open defect")   # new, and nothing measures it
+        self.refused(change(lambda d, s: (d["board"][1].update(state="running"), s[1].update(cards=[]))), "card #12 is running, but")
+        self.refused(change(lambda d, s: (uncounted(d, s), d["findings"][0].update(kind="gap"))), "F1 is an open defect, makes answers wrong or was in the plan")
+
+    def test_a_count_without_a_finding_is_an_error(self):
+        with self.assertRaisesRegex(ValueError, "no finding in"):
+            metrics.differences({"known": {"import: NEW rrf": 1}})
+
+    def test_the_page_shows_start_and_now_and_what_nobody_measures(self):
         page = metrics.render_plan(data())
-        self.assertIn("**Now:** P1, repair.", page)
-        self.assertIn("10 at the start (then), 7 now (-3). By part: import 5, verify 2.", page)
+        self.assertIn("**Done:** 1 of 4 steps; 0 of 1 findings", page)
+        self.assertIn("**Now:** P1 repair.\n- **Next:** P2 more files.", page)
+        self.assertIn("9 at the start (after #11), 6 now: import 5, verify 1.", page)
+        self.assertIn("| P1 | repair | #12 | 0 of 1 | 10 | 7 | F1 | **now** |", page)
+        self.assertIn("| #10 | 0 | 0 | 9: import 9 |", page)
+        self.assertIn("because they are gaps, tests or questions: F2, F3.", page)
+        d = data()
+        d["engine_model"].update(known={}, wrong={})
+        d["github"]["pull_requests"]["11"]["engine"] = {"wrong": {}, "findings": {}}
+        page = metrics.render_plan(d)
+        self.assertIn("| 0 of 1 | not measured | not measured | F1 (not measured) |", page)
+        self.assertIn("| #10 | 0 | 0 | 0: 0 |", page)
+
+    def test_before_its_own_merge_the_plan_starts_from_now(self):
+        d = data()
+        d["plan"]["start"] = 99
+        step = self.step(d, "P1")
+        self.assertEqual((step["start"], step["left"]), (7, 7))
+
+    def test_a_page_that_is_not_what_the_files_say_is_refused(self):
+        with tempfile.TemporaryDirectory() as root:
+            real, metrics.ROOT = metrics.ROOT, Path(root)
+            load, metrics.load = metrics.load, data
+            try:
+                (Path(root) / "docs").mkdir()
+                self.assertEqual(metrics.main(["write"]), 0)
+                self.assertEqual(metrics.main(["check"]), 0)
+                for name in (metrics.PAGE, metrics.PLAN_PAGE):
+                    text = (Path(root) / name).read_text()
+                    (Path(root) / name).write_text(text + "x")
+                    with redirect_stderr(io.StringIO()) as err:
+                        self.assertEqual(metrics.main(["check"]), 1)
+                    self.assertIn(f"{name} is out of date", err.getvalue())
+                    (Path(root) / name).write_text(text)
+            finally:
+                metrics.ROOT, metrics.load = real, load
 
 
 class Figures(unittest.TestCase):
@@ -306,9 +387,11 @@ class Collect(unittest.TestCase):
                 return {"parents": [{"sha": "c11"}]}
             if url.endswith("?ref=c11"):
                 return {"content": base64.b64encode(Changes.HEAD.encode()).decode()}
+            if "plan.json" in url:
+                raise RuntimeError("gh api x: gh: Not Found (HTTP 404)")
             if "engine_model.json" in url:
                 self.assertTrue(url.endswith("?ref=c12"))
-                return {"content": base64.b64encode(b'{"known": {"import: F1 rrf": 2, "import reports: F1 any": 1, "rewrite lines: F2 any": 4}}').decode()}
+                return {"content": base64.b64encode(b'{"wrong": {"import": 2}, "known": {"import: F1 rrf": 2, "import reports: F1 any": 1, "rewrite lines: F2 any": 4}}').decode()}
             if "/contents/" in url:
                 self.assertTrue(url.endswith("?ref=c12"))
                 return {"content": base64.b64encode(FINDINGS.encode()).decode()}
@@ -325,10 +408,10 @@ class Collect(unittest.TestCase):
         finally:
             metrics.gh = real
         self.assertEqual(list(got["pull_requests"]), ["10", "11", "12"])
-        changed = {"found": ["F1", "F2", "F4", "F5"], "fixed": ["F4"], "differences": {"import": 3, "rewrite": 4}}
+        changed = {"found": ["F1", "F2", "F4", "F5"], "fixed": ["F4"], "engine": {"wrong": {"import": 2}, "findings": {"F1": 3, "F2": 4}}, "plan": None}
         self.assertEqual(got["pull_requests"]["10"], {"kept": True, "open_defects": 1} | changed)
         self.assertEqual(got["pull_requests"]["11"], {"kept": True, "open_defects": 4} | changed)
-        self.assertEqual({k: got["pull_requests"]["12"][k] for k in ("found", "fixed", "differences", "full_checks")},
+        self.assertEqual({k: got["pull_requests"]["12"][k] for k in ("found", "fixed", "engine", "plan", "full_checks")},
                          changed | {"full_checks": {"run": 3, "passed": 1}})
         self.assertEqual(got["pull_requests"]["12"]["open_defects"], 1)
         new = got["pull_requests"]["12"]
@@ -411,8 +494,8 @@ class Problems(unittest.TestCase):
         self.one(lambda d: d["findings"][0].update(state="opne"), "unknown state")
         self.one(lambda d: d["board"][0].update(pr=None), "done without a pull request")
         self.one(lambda d: d["board"][1].update(state="soon"), "unknown state")
-        self.one(lambda d: (d["board"].extend([{"issue": i, "state": "running", "pr": None} for i in (1,)]),
-                            d["plan"]["steps"][1]["cards"].append(1)), "more than one")
+        self.one(lambda d: (d["board"].extend([{"issue": i, "state": "running", "pr": None} for i in (13,)]),
+                            d["plan"]["steps"][1]["cards"].append(13)), "more than one")
         self.one(lambda d: d["board"].append(dict(d["board"][0])), "on the board twice")
         self.one(lambda d: d["findings"][0].update(kind="Defect"), "unknown kind")
         self.one(lambda d: d["cards"].extend({"issue": i, "pr": i} for i in (20, 21)), "lacks #20, #21")

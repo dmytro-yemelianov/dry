@@ -74,9 +74,11 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
 - `docs/metrics/plan.json` holds the steps: a cause, its findings, its cards. `tools/metrics.py write` computes
   [plan.md](plan.md) from it, the findings and the machine model's counts. Nobody types that a step is done.
 - A finding is repaired when it is `fixed` **and** no wrong answer belongs to it any more. CI refuses `fixed` with a count
-  left, an open defect that no step repairs, and a running card that is in no step.
+  left, an open defect that no step repairs, a finding that leaves the plan, and a running card outside the current step.
+  A finding moved to another step still holds back the one it began in.
 - A repair card names the count it will lower. If the count did not fall, the card repaired nothing, whatever its tests say:
-  stop and report. A count of another finding that rose is explained in the pull request.
+  stop and report. A finding that is not measured (P6 before emit is compared) first gets a comparison, or a test that failed
+  before the repair, named in the pull request. A count of another finding that rose is explained in the pull request.
 - Run `tools/metrics.py plan` at the start of a session and after every merge, and give the owner its first lines: what is
   done, what runs now, what is next, and the wrong answers before and after.
 

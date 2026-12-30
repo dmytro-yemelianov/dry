@@ -1,5 +1,5 @@
 {
- "collected_at": "2026-12-30T10:28Z",
+ "collected_at": "2026-12-30T10:41Z",
  "pull_requests": {
   "397": {
    "opened": "2026-12-28T23:46:16Z",
@@ -37,7 +37,8 @@
    "open_defects": 3,
    "found": null,
    "fixed": null,
-   "differences": null
+   "engine": null,
+   "plan": null
   },
   "398": {
    "opened": "2026-12-29T00:48:21Z",
@@ -75,7 +76,8 @@
    "open_defects": 3,
    "found": [],
    "fixed": [],
-   "differences": null
+   "engine": null,
+   "plan": null
   },
   "399": {
    "opened": "2026-12-29T01:23:40Z",
@@ -141,7 +143,8 @@
     "F1",
     "F2"
    ],
-   "differences": null
+   "engine": null,
+   "plan": null
   },
   "400": {
    "opened": "2026-12-29T02:17:10Z",
@@ -202,7 +205,8 @@
    "fixed": [
     "F4"
    ],
-   "differences": null
+   "engine": null,
+   "plan": null
   },
   "401": {
    "opened": "2026-12-29T03:08:59Z",
@@ -262,7 +266,8 @@
    "fixed": [
     "F3"
    ],
-   "differences": null
+   "engine": null,
+   "plan": null
   },
   "404": {
    "opened": "2026-12-29T11:08:53Z",
@@ -306,7 +311,8 @@
    "open_defects": 8,
    "found": [],
    "fixed": [],
-   "differences": null
+   "engine": null,
+   "plan": null
   },
   "405": {
    "opened": "2026-12-29T12:02:13Z",
@@ -365,7 +371,8 @@
     "F39"
    ],
    "fixed": [],
-   "differences": null
+   "engine": null,
+   "plan": null
   },
   "406": {
    "opened": "2026-12-29T12:58:22Z",
@@ -421,7 +428,8 @@
     "F52"
    ],
    "fixed": [],
-   "differences": null
+   "engine": null,
+   "plan": null
   },
   "409": {
    "opened": "2026-12-29T13:13:26Z",
@@ -459,7 +467,8 @@
    ],
    "found": [],
    "fixed": [],
-   "differences": null
+   "engine": null,
+   "plan": null
   },
   "410": {
    "opened": "2026-12-29T16:06:49Z",
@@ -505,7 +514,8 @@
     "F59"
    ],
    "fixed": [],
-   "differences": null
+   "engine": null,
+   "plan": null
   },
   "412": {
    "opened": "2026-12-29T17:40:43Z",
@@ -571,7 +581,8 @@
      "seconds": 281
     }
    ],
-   "differences": null
+   "engine": null,
+   "plan": null
   },
   "415": {
    "opened": "2026-12-29T18:59:24Z",
@@ -615,7 +626,8 @@
      "seconds": 14
     }
    ],
-   "differences": null
+   "engine": null,
+   "plan": null
   },
   "416": {
    "opened": "2026-12-29T20:36:29Z",
@@ -683,7 +695,8 @@
      "seconds": 297
     }
    ],
-   "differences": null
+   "engine": null,
+   "plan": null
   },
   "418": {
    "opened": "2026-12-29T23:37:36Z",
@@ -728,7 +741,8 @@
      "seconds": 28
     }
    ],
-   "differences": null
+   "engine": null,
+   "plan": null
   },
   "420": {
    "opened": "2026-12-30T02:20:22Z",
@@ -795,7 +809,8 @@
      "seconds": 335
     }
    ],
-   "differences": null
+   "engine": null,
+   "plan": null
   },
   "422": {
    "opened": "2026-12-30T08:24:22Z",
@@ -863,10 +878,34 @@
      "seconds": 295
     }
    ],
-   "differences": {
-    "import": 77148,
-    "rewrite": 12702
-   }
+   "engine": {
+    "wrong": null,
+    "findings": {
+     "F32": 5532,
+     "F56": 5,
+     "F57": 36625,
+     "F58": 8490,
+     "F59": 7863,
+     "F6": 905,
+     "F63": 146,
+     "F73": 126,
+     "F75": 1635,
+     "F78": 466,
+     "F81": 2647,
+     "F82": 1698,
+     "F83": 4176,
+     "F84": 344,
+     "F87": 9,
+     "F89": 3419,
+     "F90": 6606,
+     "F91": 1666,
+     "F92": 318,
+     "F93": 6340,
+     "F94": 824,
+     "F95": 10
+    }
+   },
+   "plan": null
   }
  },
  "required_checks": [
