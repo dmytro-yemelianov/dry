@@ -6,6 +6,7 @@ use super::event::*;
 use super::table::{MACRO, NAMES, ROWS, UNKNOWN_COMMAND};
 use super::Value::{Known, Unknown};
 use super::{Firmware, Value};
+use std::collections::{btree_map, BTreeMap};
 
 const EXPRESSION: &str = "the value is an expression";
 /// The name of the row for `T`, and the word for the number behind it.
@@ -154,7 +155,7 @@ struct Spoken {
     name: String,
     /// Of a `T`.
     number: Option<f64>,
-    words: Vec<(String, String)>,
+    words: BTreeMap<String, String>,
     /// `NAME KEY=VALUE`
     extended: bool,
 }
@@ -347,6 +348,19 @@ fn number_length(text: &str, exponents: bool) -> Option<usize> {
     Some(text.len() - left.len())
 }
 
+/// The words, with the first or the last of equal ones. A line may have as many as it is long, so none is compared with all.
+pub(super) fn by_name<K: Ord>(said: Vec<(K, String)>, first_counts: bool) -> BTreeMap<K, String> {
+    let mut words = BTreeMap::new();
+    for (key, value) in said {
+        match words.entry(key) {
+            btree_map::Entry::Occupied(_) if first_counts => {}
+            btree_map::Entry::Occupied(mut old) => drop(old.insert(value)),
+            btree_map::Entry::Vacant(new) => drop(new.insert(value)),
+        }
+    }
+    words
+}
+
 fn cut_short(fault: Fault) -> Command {
     Command {
         events: vec![Guarded {
@@ -358,16 +372,8 @@ fn cut_short(fault: Fault) -> Command {
 }
 
 impl Spoken {
-    /// With the first or the last of equal letters.
     fn new(firmware: Firmware, name: &str, said: Vec<(String, String)>) -> Self {
-        let mut words: Vec<(String, String)> = Vec::new();
-        for (key, value) in said {
-            match words.iter_mut().find(|(known, _)| *known == key) {
-                Some(_) if firmware.rules().first_counts => {}
-                Some((_, old)) => *old = value,
-                None => words.push((key, value)),
-            }
-        }
+        let words = by_name(said, firmware.rules().first_counts);
         let tool = name.strip_prefix(SELECT).filter(|_| entry(name).is_none());
         let tool = tool.filter(|n| {
             let n = n.strip_prefix('-').unwrap_or(n);
@@ -627,8 +633,7 @@ impl Spoken {
         if word == "NAME" {
             return Some(&self.name);
         }
-        let found = self.words.iter().find(|(key, _)| key == word);
-        found.map(|(_, value)| value.as_str())
+        self.words.get(word).map(String::as_str)
     }
 
     /// The number behind a word, `None` if the command does not have it.

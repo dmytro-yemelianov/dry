@@ -54,6 +54,9 @@ pub enum Field {
 pub const NUMBERS: usize = Field::Retracted as usize + 1;
 const OFFSET: usize = Field::Ox as usize;
 const KEPT: usize = Field::Hx as usize;
+/// More tools than a file can mean: Klipper reads 99 extruders from `printer.cfg`, RepRapFirmware has 50 tools.
+pub(super) const TOOLS: usize = 99;
+const TOO_MANY_TOOLS: Reason = "the file names more tools than a printer can have";
 /// Nobody can say whether a line below `if` or `while` runs.
 const IN_BLOCK: Reason = "nobody can say whether a line below `if` or `while` runs";
 const LENGTH: Reason = "the length is configured in the firmware";
@@ -116,16 +119,26 @@ impl PerTool {
     }
 
     pub fn get(&self, tool: f64) -> Value<f64> {
-        let found = self.tools.iter().find(|(number, _)| *number == tool);
-        found.map_or(self.every, |(_, value)| *value)
+        self.at(tool).map_or(self.every, |at| self.tools[at].1)
+    }
+
+    /// Where a tool is, or where it would be.
+    fn at(&self, tool: f64) -> Result<usize, usize> {
+        let tool = tool + 0.0; // -0 is tool 0
+        (self.tools).binary_search_by(|(number, _)| number.total_cmp(&tool))
     }
 
     pub(super) fn set(&mut self, tool: f64, value: Value<f64>) {
-        let tool = tool + 0.0; // -0 is tool 0
-        let at = (self.tools).binary_search_by(|(number, _)| number.total_cmp(&tool));
-        match at {
+        match self.at(tool) {
             Ok(at) => self.tools[at].1 = value,
-            Err(at) => self.tools.insert(at, (tool, value)),
+            Err(at) => self.tools.insert(at, (tool + 0.0, value)),
+        }
+    }
+
+    /// A line costs as much as there are tools, so a file cannot name as many as it likes.
+    fn limit(&mut self) {
+        if self.tools.len() > TOOLS {
+            *self = PerTool::all(Unknown(TOO_MANY_TOOLS));
         }
     }
 
@@ -280,15 +293,14 @@ impl State {
                 }
             }
         }
+        let mut places = [None; 3];
         for (fields, reason) in std::mem::take(&mut step.lost) {
             self.forget(fields, reason);
-            for axis in (0..3).filter(|axis| fields.iter().any(|field| *field as usize == *axis)) {
-                for one in &mut step.moves {
-                    one.start[axis] = Unknown(reason);
-                    one.end[axis] = Unknown(reason);
-                }
+            for field in fields.iter().filter(|field| (**field as usize) < 3) {
+                places[*field as usize] = Some(reason);
             }
         }
+        lose(places, step.moves.iter_mut());
         if within {
             step.perhaps(0, IN_BLOCK);
             self.join(&before, IN_BLOCK);
@@ -609,11 +621,25 @@ impl State {
             }
             either(&mut mine.every, other.every, reason);
             mine.active = None;
+            mine.limit();
+        }
+    }
+}
+
+/// The moves of a line after which nobody knows these axes. In one pass, for a line may have as many moves as it is long.
+fn lose<'a>(places: [Option<Reason>; 3], moves: impl Iterator<Item = &'a mut Move>) {
+    for one in moves {
+        for (axis, reason) in places.iter().enumerate() {
+            if let Some(reason) = reason {
+                one.start[axis] = Unknown(reason);
+                one.end[axis] = Unknown(reason);
+            }
         }
     }
 }
 
 fn set_of(values: &mut PerTool, active: Value<Tool>, whose: Whose, to: Value<f64>) {
+    let of_active = matches!(whose, Whose::Active(_));
     let tool = match (whose, active) {
         (Whose::Every, _) => return *values = PerTool::all(to),
         (Whose::Tool(tool), _) => tool,
@@ -628,10 +654,11 @@ fn set_of(values: &mut PerTool, active: Value<Tool>, whose: Whose, to: Value<f64
             if !active.is_known() {
                 values.active = None; // it may be this one
             }
+            values.limit();
         }
         Unknown(reason) => {
             *values = PerTool::all(Unknown(reason));
-            values.active = Some(to);
+            values.active = of_active.then_some(to); // `T{a}` may name another one
         }
     }
 }

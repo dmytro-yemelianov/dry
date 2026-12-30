@@ -2,10 +2,13 @@
 //! `tools/state_model_diff.py`; the values here come from the sources that `effects.toml` names.
 
 use super::event::{Amount, Event, Guarded, Question, Whose};
-use super::state::{Distance, Feed, Field, NUMBERS};
+use super::read::by_name;
+use super::state::{Distance, Feed, Field, NUMBERS, TOOLS};
 use super::table::{EVERYTHING, NAMES};
 use super::Value::{Known, Unknown};
 use super::*;
+use std::cell::Cell;
+use std::cmp::Ordering;
 
 const STATED: &str = "G21\nG90\nM82\nG92 E0\nG1 X10 Y10 Z0.3 F1200\n";
 
@@ -168,6 +171,78 @@ fn without_a_name_a_line_is_reported_where_the_firmwares_part() {
     assert!(!reported("M106 S1\nM140 S60"));
     let (machine, _, _) = ran(None, &format!("{STATED}M106 S1\nM106 S255"));
     assert_eq!(at(&machine, Field::Fan), Known(1.0));
+}
+
+#[test]
+fn an_expression_may_name_another_tool_than_the_active_one() {
+    let temperature = |program: &str| {
+        let program = format!("{STATED}{program}\nG1 X20 E1");
+        ran(Some(Firmware::RepRapFirmware), &program).1.moves[0].temperature
+    };
+    assert_eq!(temperature("M104 S50"), Known(50.0));
+    assert!(!temperature("M104 T{a} S200").is_known());
+    assert!(!temperature("M104 S50\nM104 T{a} S200").is_known());
+}
+
+/// What a line costs grows with the tools that the state knows, so their number is limited.
+#[test]
+fn a_file_cannot_make_every_line_dearer() {
+    for firmware in Firmware::ALL.map(Some).into_iter().chain([None]) {
+        let mut machine = Machine::start(firmware);
+        let mut most = 0;
+        for tool in 0..3 * TOOLS {
+            machine.line(&format!("M104 T{tool} S200"));
+            machine.line(&format!("M221 T{tool} S50"));
+            let state = machine.state();
+            most = most
+                .max(state.nozzle.tools.len())
+                .max(state.flow.tools.len());
+        }
+        assert!(most > 0 && most <= Firmware::ALL.len() * TOOLS, "{most}");
+    }
+    // Neither can a block, after which two states are joined.
+    let mut machine = Machine::start(Some(Firmware::RepRapFirmware));
+    machine.line("if {a}");
+    for tool in 0..3 * TOOLS {
+        machine.line(&format!("  M98 P\"a\" M104 T{tool} S200"));
+        assert!(machine.state().nozzle.tools.len() <= TOOLS);
+    }
+}
+
+/// A word that counts how often it is compared.
+struct Counted<'a>(usize, &'a Cell<usize>);
+
+impl Ord for Counted<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.1.set(self.1.get() + 1);
+        self.0.cmp(&other.0)
+    }
+}
+
+impl PartialOrd for Counted<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Counted<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for Counted<'_> {}
+
+#[test]
+fn a_word_is_not_compared_with_every_other_word() {
+    let compared = |words: usize| {
+        let count = Cell::new(0);
+        let said = (0..words).map(|n| (Counted(n, &count), String::new()));
+        assert_eq!(by_name(said.collect(), false).len(), words);
+        count.get()
+    };
+    // Each with all before it would be 4 times as many for twice the words.
+    assert!(compared(8_000) < 3 * compared(4_000));
 }
 
 #[test]

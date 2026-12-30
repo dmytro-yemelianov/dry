@@ -533,7 +533,8 @@ def main(argv):
     faults += [f"THE MACHINE STATE IS NOT THE MODEL'S on {number} lines: {what}" for what, number in figures["state"]["by field"].items()]
     faults += [f"NOT NOTICED: {what}" for what in missed]
     number = len(imports.CONTROLS) + len(rewrites.CONTROLS) + 3 * len(rewrites.COPIED) + reviews.CONTROL_NUMBER + tried
-    print(f"{number - len(missed)} of {number} wrong answers were noticed")
+    print(f"{number - len(missed)} of {number} wrong answers were noticed; {tried} of them are for the machine state, "
+          f"{number - tried} for import, rewrite and verify")
     for phase in ("programs", "states", "cells", "CLI"):
         total, waited = (sum(one[n] for one in seconds if one[0] == phase) for n in (1, 2))
         print(f"{phase}: {total:.0f} s over all processes, {waited:.0f} of them in the runner")

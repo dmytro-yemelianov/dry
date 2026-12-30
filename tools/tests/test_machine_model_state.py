@@ -54,6 +54,22 @@ class Tables(unittest.TestCase):
             with mock.patch.object(rust_table, "load", lambda: (other, rows)), self.assertRaises((ValueError, KeyError)):
                 rust_table.rust()
 
+    def test_a_misspelt_key_is_an_error(self):
+        table, _ = load()
+        for key, change in (("mayy", lambda t: t["row"][4]["klipper"].update(mayy=t["row"][4]["klipper"].pop("may", []))),
+                            ("whol", lambda t: t["row"][4]["klipper"].update(whol=["P"])),
+                            ("form", lambda t: t["row"][4].update(form=[])),
+                            ("jobb", lambda t: t["field"][0]["rrf"].update(jobb="x")),
+                            ("iss", lambda t: t["rule"][0]["rrf"].update(iss="x")),
+                            ("whatt", lambda t: next(iter(t["neutral"].values())).update(whatt="x")),
+                            ("rows", lambda t: t["left_out"][0].update(rows="macro")),
+                            ("extra", lambda t: t.update(extra=[]))):
+            other = copy.deepcopy(table)
+            change(other)
+            rows = {name: row for row in other["row"] for name in row["commands"]}
+            with mock.patch.object(rust_table, "load", lambda: (other, rows)), self.assertRaisesRegex(ValueError, f"no such key: {key}"):
+                rust_table.rust()
+
     def test_every_change_of_a_cell_changes_the_tables(self):
         table, _ = load()
         now = rust_table.rust()
@@ -114,6 +130,20 @@ class Unnamed(unittest.TestCase):
     def test_the_active_tool_may_have_a_known_temperature_though_its_number_is_not(self):
         left = unnamed("M104 S50")
         self.assertEqual((left.state["tool"], left.state["nozzle"]["active"], left.state["nozzle"][0]), (tool.DIFFER, 50, tool.DIFFER))
+
+
+class Tools(unittest.TestCase):
+    def test_an_expression_may_name_another_tool_than_the_active_one(self):
+        for program in (["M104 T{a} S200", "G1 X20 E1"], ["M104 S50", "M104 T{a} S200", "G1 X20 E1"], ["T{a}", "M104 T{a} S200", "G1 X20 E1"]):
+            line = tool.machine_for("rrf").run([*STATED, *program])[-1].line
+            self.assertIsInstance(line.moves[0].temperature, Unknown, program)
+        line = tool.machine_for("rrf").run([*STATED, "M104 S50", "G1 X20 E1"])[-1].line
+        self.assertEqual(line.moves[0].temperature, 50)  # of the active one, whichever it is
+
+    def test_a_file_cannot_name_more_tools_than_there_can_be(self):
+        ran = tool.machine_for("rrf").run([f"M104 T{n} S200" for n in range(100)])
+        self.assertEqual(len(ran[98].line.after["nozzle"]), 100)  # and `*`
+        self.assertEqual(ran[99].line.after["nozzle"], {"*": Unknown("the file names more tools than a printer can have")})
 
 
 class Comparison(unittest.TestCase):

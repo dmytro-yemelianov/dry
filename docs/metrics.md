@@ -14,10 +14,10 @@ Full checks: runs of `card.py check`, those that stopped at a cheap step or were
 |---|---|---|---|
 | Known, reproduced, still open defects | 33 (F32, F33, F34, F37, F43, F54, F55, F56, F57, F58, F59, F69, F71, F72, F73, F75, F77, F78, F81, F82, F83, F86, F87, F89, F90, F91, F92, F94, F96, F97, F98, F99, F100) | 0 | **no** |
 | Change of that number over the last 5 cards | +9 | below 0 | **no** |
-| Other open findings (gaps, tests, not reproduced) | 27 |  |  |
-| Fixed findings | 20 |  |  |
+| Other open findings (gaps, tests, not reproduced) | 26 |  |  |
+| Fixed findings | 21 |  |  |
 | Requirements with a test and no open finding, of all | 12 of 45 |  |  |
-| Open core findings not linked to a requirement | 9 (F36, F40, F101, F102, F103, F104, F105, F106, F107) |  |  |
+| Open core findings not linked to a requirement | 8 (F36, F40, F101, F102, F103, F104, F105, F106) |  |  |
 | Slicer files checked | 7 | 20 | **no** |
 | Slicers they come from | 1 (OrcaSlicer) | 3 | **no** |
 | Printers they are for | 2 | 3 | **no** |
@@ -26,7 +26,7 @@ Full checks: runs of `card.py check`, those that stopped at a cheap step or were
 | Machine model: rewrite cells compared | 110 of 1065: 73 agree, 0 honestly unknown, 37 violate a finding |  |  |
 | Machine model: rewrite rules compared | 12 of 69: 5 agree, 0 honestly unknown, 7 violate a finding |  |  |
 | Machine model: verify limits compared | 45 of 45: 0 agree, 3 honestly unknown, 42 violate a finding |  |  |
-| Machine state (ADR 0004, used by no part yet): differences from the machine model | 0 on 367483 lines (klipper 0, marlin 0, rrf 0, unnamed 0) | 0 | yes |
+| Machine state (ADR 0004, used by no part yet): differences from the machine model | 0 on 367897 lines (klipper 0, marlin 0, rrf 0, unnamed 0) | 0 | yes |
 | Machine model: broken limits that Dry judges | 780159: 10326 pass unseen; 20338 false alarms | 0 unseen | **no** |
 | Machine model: limits judged though nobody can know | 640288: 16655 pass with nothing reported up to there | 0 of these | **no** |
 | Machine model: wrong on a line that import reports, so counted as honest | 2888 broken limits pass, 9187 false alarms |  |  |

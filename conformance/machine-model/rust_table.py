@@ -6,13 +6,14 @@
     python3 conformance/machine-model/rust_table.py             fails if it is not what the table says
 
 Every row, rule, start value and name goes over, and the notation is translated here, so the engine parses none of it. What
-is not understood is an error and not left out. tools/tests/test_machine_model.py compares the file in CI, byte for byte: an
+is not understood is an error and not left out. tools/tests/test_machine_model_state.py compares the file in CI, byte for byte: an
 entry too many or changed by hand fails like one that is missing.
 """
 import re
 import sys
 from pathlib import Path
 
+from check import key_errors
 from interpreter import AXES, NUMBER, load, may_parts, parts_of
 
 FILE = Path(__file__).resolve().parents[2] / "crates/core/src/machine/table.rs"
@@ -240,8 +241,21 @@ def start(table, firmware):
     return "\n".join(["    State {", *lines, "        block: None,", "        stopped: Known(None),", "    }"])
 
 
+def misspelt(table):
+    """The keys that nothing reads, and those that are missing."""
+    yield from key_errors("table", table)
+    for kind, entries in (("field", table["field"]), ("rule", table["rule"]), ("row", table["row"]),
+                          ("neutral", table["neutral"].values()), ("left_out", table["left_out"])):
+        for entry in entries:
+            yield from key_errors(kind, entry)
+            if kind in ("field", "rule", "row"):
+                yield from (e for f in FIRMWARES if entry.get(f) != "unknown" for e in key_errors(f"cell of {kind}", entry.get(f)))
+
+
 def rust():
     table, rows = load()
+    if wrong := [*misspelt(table)]:
+        raise ValueError(f"effects.toml: {', '.join(wrong)}")
     translate, ids = Translator(table), {row["commands"][0]: n for n, row in enumerate(table["row"])}
     if {r["id"] for r in table["rule"]} != {*RULES}:
         raise ValueError("the rules of the table are not those of the engine")
