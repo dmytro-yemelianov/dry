@@ -383,6 +383,8 @@ struct SourceState {
     known: Known,
     /// The extruder mode was stated after the distance mode, so no firmware lets the latter decide it.
     e_mode_is_later: bool,
+    /// A `G90` or `G91` that every firmware runs stands before.
+    distance_is_stated: bool,
     /// Extruder coordinate (mm) and feedrate (mm/min) as lifted.
     e: ExtruderCoordinate,
     feedrate: Option<f64>,
@@ -504,6 +506,8 @@ pub(super) struct SourceContext {
     cnc: Option<(usize, String)>,
     prints: bool,
     a_printers: bool,
+    /// Some move has an `E`, so the mode of `E` matters.
+    moves_e: bool,
     flow: ControlFlow,
     states: Vec<SourceState>,
     lines: Vec<LineTraits>,
@@ -787,10 +791,12 @@ impl SourceContext {
         let flow = ControlFlow::scan(lines);
         let cnc = cnc_evidence(lines);
         let extrudes = |line: &ParsedGcodeLine| matches!(line.record, GcodeRecord::Motion(_));
+        let moves_e = (lines.iter()).any(|line| extrudes(line) && word(line, 'E').is_some());
         SourceContext {
             a_printers: cnc.is_none() && uses_an_extruder_or_heater(lines, extrudes),
             cnc,
             prints: printer_evidence(lines),
+            moves_e,
             flow,
             states: vec![SourceState {
                 modes,
@@ -800,7 +806,7 @@ impl SourceContext {
                     Assumed {
                         // An `M83` of the job before may be in force, so until the file states the mode its
                         // moves with `E` are copied, which is right in both.
-                        extrusion: e_is_stated,
+                        extrusion: e_is_stated || !moves_e,
                         ..Assumed::DEFAULT
                     }
                 },
@@ -812,6 +818,7 @@ impl SourceContext {
                     ..Known::NOTHING
                 },
                 e_mode_is_later: false,
+                distance_is_stated: false,
                 e: ExtruderCoordinate::default(),
                 feedrate: None,
                 flow: 1.0,
@@ -848,6 +855,11 @@ impl SourceContext {
     /// the `E` of a move speaks for a printer.
     pub(super) fn is_a_printers(&self) -> bool {
         self.a_printers
+    }
+
+    /// Whether writing or losing a mode of `E` could change what the program does.
+    fn e_mode_matters(&self) -> bool {
+        self.a_printers || self.moves_e
     }
 
     /// Record one line, with the importer's running values after it. `agreed` is given for a line with
@@ -945,13 +957,16 @@ impl SourceContext {
                 states_e && absolute_e && (relative || !known.e || !before.e.is_agreed());
             // The emitter writes an extruding `G0` as `G1`, and `safe` merges it with plain travels.
             let extruding_rapid = states_e && line.state_after.motion == Some(MotionMode::Rapid);
-            // On Marlin the `G90` and `G91` around a span would set a mode of `E` that is unknown.
-            let hides_e_mode = relative && !assumed.extrusion && self.a_printers;
+            // On Marlin the `G90` and `G91` around a span would set a mode of `E` that is unknown. Only
+            // after a `G90` of the source can a span do without.
+            let hides_e_mode = !assumed.extrusion
+                && self.e_mode_matters()
+                && (relative || !before.distance_is_stated);
             traits.plain =
                 !(from_unknown || arc_from_unknown || unclear_e || extruding_rapid || hides_e_mode);
             traits.moves = true;
             traits.resets_feed = states_feed;
-            if !relative {
+            if !(relative || hides_e_mode) {
                 for (known, stated) in known.pos.iter_mut().zip(axis_words) {
                     *known |= stated;
                 }
@@ -1024,9 +1039,13 @@ impl SourceContext {
         }
 
         let mut e_mode_is_later = before.e_mode_is_later;
+        let mut distance_is_stated = before.distance_is_stated;
         for word in &line.words {
             match (word.letter, tenths(word.value)) {
-                ('G', 900 | 910) => e_mode_is_later = false,
+                ('G', 900 | 910) => {
+                    e_mode_is_later = false;
+                    distance_is_stated |= agreed.is_none();
+                }
                 ('M', 820 | 830) => e_mode_is_later = true,
                 _ => {}
             }
@@ -1037,6 +1056,7 @@ impl SourceContext {
             assumed,
             known,
             e_mode_is_later,
+            distance_is_stated,
             e,
             feedrate,
             flow,
@@ -1560,11 +1580,8 @@ impl SpanWriter<'_> {
         // A bead without filament has an `E` word too, and it counts from the coordinate.
         let states_e = !params.relative_e && body.iter().any(|line| line.contains(" E"));
         self.out.push("G21".to_string());
-        // On Marlin `G90` sets the mode of `E` too, so it is left out where that is unknown and `G90` holds.
-        if before.assumed.extrusion
-            || before.modes.distance_mode == DistanceMode::Relative
-            || !self.params.flavor.has_extruder()
-        {
+        // On Marlin `G90` sets the mode of `E` too. Where that is unknown the source has stated `G90` itself.
+        if before.assumed.extrusion || !self.imported.context.e_mode_matters() {
             self.out.push("G90".to_string());
         }
         // `G21`/`G90` are universal; every other line here addresses a filament axis. CNC, laser and
@@ -1659,8 +1676,10 @@ impl SpanWriter<'_> {
             if inches || written != Feedrate(source) {
                 let feed = format_number(if inches { source / 25.4 } else { source });
                 // Printers do not know an `F` without a command.
+                let context = &self.imported.context;
                 let prints = has_extruder
-                    || self.params.flavor.has_extruder() && self.imported.context.a_printers;
+                    || self.params.flavor.has_extruder()
+                        && (context.cnc.is_none() || context.moves_e);
                 self.out.push(match (prints, after.modes.motion) {
                     (false, _) => format!("F{feed}"),
                     (true, Some(MotionMode::Rapid)) => {
