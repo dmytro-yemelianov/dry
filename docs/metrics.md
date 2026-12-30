@@ -14,10 +14,10 @@ Full checks: runs of `card.py check`, those that stopped at a cheap step or were
 |---|---|---|---|
 | Known, reproduced, still open defects | 36 (F32, F33, F34, F37, F43, F54, F55, F56, F57, F58, F59, F69, F71, F72, F73, F75, F77, F78, F79, F81, F82, F83, F86, F87, F89, F90, F91, F92, F93, F94, F95, F96, F97, F98, F99, F100) | 0 | **no** |
 | Change of that number over the last 5 cards | +20 | below 0 | **no** |
-| Other open findings (gaps, tests, not reproduced) | 20 |  |  |
+| Other open findings (gaps, tests, not reproduced) | 21 |  |  |
 | Fixed findings | 17 |  |  |
 | Requirements with a test and no open finding, of all | 12 of 45 |  |  |
-| Open core findings not linked to a requirement | 2 (F36, F40) |  |  |
+| Open core findings not linked to a requirement | 3 (F36, F40, F101) |  |  |
 | Slicer files checked | 7 | 20 | **no** |
 | Slicers they come from | 1 (OrcaSlicer) | 3 | **no** |
 | Printers they are for | 2 | 3 | **no** |
@@ -26,7 +26,7 @@ Full checks: runs of `card.py check`, those that stopped at a cheap step or were
 | Machine model: rewrite cells compared | 110 of 1065: 73 agree, 0 honestly unknown, 37 violate a finding |  |  |
 | Machine model: rewrite rules compared | 13 of 69: 6 agree, 0 honestly unknown, 7 violate a finding |  |  |
 | Machine model: verify limits compared | 45 of 45: 0 agree, 3 honestly unknown, 42 violate a finding |  |  |
-| Machine model: broken limits that Dry judges | 780165: 10326 pass unseen; 20942 false alarms | 0 unseen | **no** |
+| Machine model: broken limits that Dry judges | 780159: 10326 pass unseen; 20942 false alarms | 0 unseen | **no** |
 | Machine model: limits judged though nobody can know | 640288: 16638 pass with nothing reported up to there | 0 of these | **no** |
 | Machine model: wrong on a line that import reports, so counted as honest | 2888 broken limits pass, 9187 false alarms |  |  |
 | Klipper reads the files the same before and after a rewrite, on main | success | success | yes |

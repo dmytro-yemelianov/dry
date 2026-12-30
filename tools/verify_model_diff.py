@@ -71,7 +71,10 @@ RULES = {
 ENDS = {"bounds": [f"{axis} {side}" for axis in "XYZ" for side in ("below", "above")],
         "speed": ["below", "above"], "first-layer-speed": ["below", "above"]}
 UNBREAKABLE = ("continuity",)
-NEVER_OPEN = ("cold-extrusion", "travel-extrudes", "continuity")  # they ask for nothing that a file may leave out
+# No program has to leave these open. `travel-extrudes` asks for nothing. For `cold-extrusion` a missing temperature is an
+# error; it is open only without a named firmware, where firmwares push different amounts, and `cells` counts reviews with
+# one. `continuity` may be open by docs/11, if a place gets lost between two moves, but import never loses one (F32, F57).
+NEVER_OPEN = ("cold-extrusion", "travel-extrudes", "continuity")
 SEVERITY = dict(re.findall(r"^\| `([a-z-]+)` \| \**(error|warning)\** \|",
                            (Path(__file__).resolve().parent.parent / "docs/11-profiles-and-reports.md").read_text(encoding="utf-8"), re.M))
 COMPARED = [rule for rule, how in RULES.items() if how == "compared"]
