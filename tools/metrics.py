@@ -388,6 +388,10 @@ def figures(d):
         said = ", ".join(f"{tally[state]} {word}" for state, word in (
             ("agrees", "agree"), ("unknown", "honestly unknown"), ("violates", "violate a finding")))
         add("Quality", f"Machine model: {part} compared", f"{sum(tally.values()) - tally['not checked']} of {sum(tally.values())}: {said}")
+    state = d["engine_model"]["state"]
+    add("Quality", "Machine state (ADR 0004, used by no part yet): differences from the machine model",
+        f"{sum(state['differences'].values())} on {state['lines']} lines ({parts(state['differences'])})", "0",
+        not any(state["differences"].values()))
     limits = d["engine_model"]["limits"]
     guessed = sum(n for state, n in limits.items() if state.startswith("guessed"))
     silent = limits["guessed: pass, nothing reported"]

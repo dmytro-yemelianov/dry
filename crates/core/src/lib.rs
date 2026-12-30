@@ -27,6 +27,9 @@ pub mod frame;
 pub mod gcode;
 pub mod generate;
 pub mod ir;
+// Nothing uses it before step 5 of ADR 0004. Whoever moves to it first takes the attribute away.
+#[allow(dead_code)]
+mod machine;
 pub mod multi_head;
 pub mod multi_robot;
 pub mod optimize;

@@ -1,13 +1,18 @@
 //! What the engine makes of many G-code programs, in one process: for `tools/engine_model_diff.py`.
 //!
 //! The first line of the input is a profile with the limits of the reviews. Each line after it is `[whether to rewrite it,
-//! whether to review it, program]` in JSON, and is answered with one line, `{"imports": [no firmware named, Klipper,
-//! Marlin, RepRapFirmware], "reviews": [the same four], "rewrites": [the same four]}`. An import is `{"error": text}` or
+//! whether to review it, whether to say the states and nothing else, program]` in JSON, and is answered with one line,
+//! `{"imports": [no firmware named, Klipper, Marlin, RepRapFirmware], "reviews": [the same four], "rewrites": [the same
+//! four]}`. An import is `{"error": text}` or
 //! the public fields of `ImportedGcode`. The CLI has no output with the segments and their lines. A rewrite is `{"safe":
 //! [relative E, absolute E], ...}`, as `dry rewrite-gcode` writes it with a profile that names the firmware and nothing
 //! else. A review is what `dry review-gcode` finds with the limits, `{"findings": {rule: [source lines]}, "unchecked":
 //! {rule: [source lines]}, "severities": [[rule, severity]]}`; the report names only the first move that a rule did not check, and here are all. Null is the
 //! same as without a firmware. The tool compares a part of all this with the CLI.
+//!
+//! The states are what the one machine state (`src/machine`, which nothing uses yet) is after each line, for Klipper,
+//! Marlin, RepRapFirmware and no firmware named: `{"states": {"new": [what a line left], "lines": [the four, each with a
+//! number for every line]}}`. The numbers count what was new, from the first program on.
 
 use dry_core::emit::{FirmwareFlavor, Kinematics};
 use dry_core::{
@@ -15,8 +20,14 @@ use dry_core::{
     ImportedGcode, OptimizeMode, Profile, Report, Toolpath,
 };
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, Write};
+
+// It is no public part of dry-core, so its source is built in here.
+#[path = "../src/machine/mod.rs"]
+#[allow(dead_code)]
+mod machine;
+use machine::{Firmware, Machine, PerTool, Tool, Value as Held};
 
 const FLAVORS: [Option<&str>; 4] = [None, Some("klipper"), Some("marlin"), Some("duet")];
 
@@ -159,13 +170,107 @@ fn rewrite(imported: &ImportedGcode, mode: Mode, absolute_e: bool) -> String {
     lines.expect("what is imported can be rewritten").join("\n") + "\n"
 }
 
+/// A value of the state: itself, or `{"unknown": reason}`.
+fn held<T>(value: &Held<T>, say: impl Fn(&T) -> Value) -> Value {
+    match value {
+        Held::Known(value) => say(value),
+        Held::Unknown(reason) => json!({ "unknown": reason }),
+    }
+}
+
+fn number(value: &Held<f64>) -> Value {
+    held(value, |number| json!(number))
+}
+
+fn word<T: std::fmt::Debug>(value: &Held<T>) -> Value {
+    held(value, |word| json!(format!("{word:?}").to_lowercase()))
+}
+
+fn tool(value: &Held<Tool>) -> Value {
+    held(value, |tool| match tool {
+        Tool::None => json!("none"),
+        Tool::Number(number) => json!(number),
+    })
+}
+
+fn per_tool(values: &PerTool) -> Value {
+    let named = values.tools.iter().map(|(n, value)| (json!(n), value));
+    let others = [
+        (json!("*"), Some(&values.every)),
+        (json!("active"), values.active.as_ref()),
+    ];
+    let others = others
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, value?)));
+    json!(others
+        .chain(named)
+        .map(|(name, value)| (name, number(value)))
+        .collect::<Vec<_>>())
+}
+
+/// What a line leaves behind, in the words of the machine model.
+fn left(machine: &Machine, step: &machine::Step, differs: bool) -> Value {
+    let state = machine.state();
+    let moves = step.moves.iter().map(|one| {
+        json!([
+            word(&Held::Known(one.kind)),
+            one.start.each_ref().map(number),
+            one.end.each_ref().map(number),
+            number(&one.filament),
+            number(&one.feedrate),
+            tool(&one.tool),
+            number(&one.temperature),
+        ])
+    });
+    json!({
+        "numbers": state.numbers.iter().map(number).collect::<Vec<_>>(),
+        "distance": word(&state.distance),
+        "e_mode": word(&state.e_mode),
+        "f_mode": word(&state.f_mode),
+        "plane": word(&state.plane),
+        "tool": tool(&state.tool),
+        "nozzle": per_tool(&state.nozzle),
+        "flow": per_tool(&state.flow),
+        "moves": moves.collect::<Vec<_>>(),
+        "stopped": held(&state.stopped, |stop| json!(stop.as_ref().map(ToString::to_string))),
+        "refused": step.refused,
+        "differs": differs,
+    })
+}
+
+/// What every line of a program leaves behind. `seen` numbers what was said before.
+fn states(program: &str, seen: &mut HashMap<String, usize>) -> Value {
+    let mut new = Vec::new();
+    let [klipper, marlin, rrf] = Firmware::ALL.map(Some);
+    let lines = [klipper, marlin, rrf, None].map(|firmware| {
+        let mut machine = Machine::start(firmware);
+        let lines = program.lines().map(|line| {
+            let (step, differs) = machine.line(line);
+            let left = left(&machine, &step, differs);
+            let next = seen.len();
+            *seen.entry(left.to_string()).or_insert_with(|| {
+                new.push(left);
+                next
+            })
+        });
+        lines.collect::<Vec<_>>()
+    });
+    json!({ "new": new, "lines": lines })
+}
+
 fn main() {
+    let mut seen = HashMap::new();
     let mut out = std::io::stdout().lock();
     let mut input = std::io::stdin().lock().lines();
     let limits = Profile::from_json(&input.next().unwrap().unwrap()).expect("the limits are valid");
     for line in input {
-        let (wanted, reviewed, program): (bool, bool, String) =
+        let (wanted, reviewed, stated, program): (bool, bool, bool, String) =
             serde_json::from_str(&line.unwrap()).unwrap();
+        if stated {
+            writeln!(out, "{}", json!({ "states": states(&program, &mut seen) })).unwrap();
+            out.flush().unwrap();
+            continue;
+        }
         let imports = FLAVORS.map(|flavor| import(&program, flavor));
         let mut answers = imports.each_ref().map(claims);
         for named in 1..answers.len() {

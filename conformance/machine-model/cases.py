@@ -22,6 +22,9 @@ neutral every G and M command that does not touch the state, in the middle of a 
 A program ends with PROBE, two moves that show the modes, factors and coordinates in force; from `print` on the
 print goes on instead, partly with a line that rewrite has to copy (`S1`). A new example in the table, or a new
 starting state here, makes the programs for it.
+
+odd() has more: lines that are hard to split into words, and blocks, for whoever reads them by the rules of a firmware. Only
+tools/state_model_diff.py runs them; they are not in cases(), so that they change no figure of import, rewrite and verify.
 """
 import itertools
 import re
@@ -101,6 +104,79 @@ LIMITS = {
     "arcs clockwise": [*PLAIN, "G1 X70 Y22 Z0.3 F1200", "G2 X70 Y10 I0 J-6", "G1 X20 Y26", "G2 X30 Y26 I5 J0 E1.5",
                        "G1 X30 Y10", "G2 X20 Y10 I-5 J0 E1.5", "G1 X8 Y10", "G2 X8 Y18 I0 J4 E1.2"],
 }
+# In a state of ODD_STARTS each, and PROBE after it.
+ODD = [
+    # comments, quotes, braces
+    'G1 X5 S"Y6;" E1', "G1 X5 {Y6;} E1", 'G1 X5 S"Y6', "G1 X5 {Y6", 'G1 X5 {"}"} E1', 'M104 S"200"', " G1 X5;Y6", ";G1 X5",
+    # line numbers and checksums
+    "N5G1 X5", "N5 G1 X5*0", "N G1 X5", "N-5 G1 X5", "N 5G1 X5", "NM104 S200", "N5", "N5*3 G1 X5", "N1 G1 X5*100", "N1 G1 X5*100 ; a", "N1 G1 X5*100 ; a*b",
+    "N1 G1 X5*0100", "N1 G1 X5*10", "N1 G1 X5*100 a", "N1 G1 X5*", "G1 X5*100", "G1 X5*100 Y6", "n1 g1 x5*68", "n1 g1 x5*100", 'N1 G1 X5 S"a*b" Y6',
+    # names
+    "G001 X5", "G1.0 X5", "G29.0", "G29.01", "G92.1 X5", "G 92 X5", "G", "G.1", "T01", "T 1", "T-01", "T.5", "T1.5", "T T1", "TT1", "T{a}",
+    "T1T0", "M", "M-104 S200", "m104 s200", "G1X5Y6", "G1  X 5 Y6", "X5 G1 X6", "?G1 X5", "_G1 X5", "GG1 X5", "M1040 S5", "M117G1 X5", "M23 G1 X5",
+    "M117 100% done", "M32 a G1 X5", "M118 G1 X5", "M117 G91 M83", "g91 m83",
+    # numbers
+    "G1 X.5 Y5. Z+3", "G1 X-.5 Y--1 Z1", "G1 X1.2.3", "G1 X.", "G1 X+", "G1 X5a", "G1 X1E1", "G1 X1E", "G1 X1E+1", "G1 X1E-1 E1", "G1 X1 E1 E2",
+    "G1 X1e1", "G1 Y5 X", "G1 X5 Ya Z6", "G1 X5 E", "G1 F", "G1 X{a} Y5", "G1 E{a}", "G1 F{a}", "G92 X{a} Y", "G92 E{a}", "M206 X{a}",
+    # what no number behind a word, or an expression, does to a condition
+    "M104 S{a}", "M104 T{a} S200", "M104 T S200", "M104 T1.0 S200", "M104 T+1 S200", "M104 S200 T1 T0", "M104 S200 F", "M104 I1 S200", "M109 T{a} S200",
+    "M109 T-1 S", "M109 T1", "M109 S", "M109 R{a}", "M140 P{a} S60", "M140 P{a} S", "M140 S", "M140 I1 S60", "M190 P{a} S60", "M190 S{a}",
+    "M106 P{a} S255", "M106 P{a} S", "M106 S{a}", "M106 S.5", "M106 S1.5", "M106 S51.7", "M107 P{a}", "M220 S{a}", "M220 S80.7", "M220 S99999",
+    "M221 S{a}", "M221 S-5", "M221 S95.5", "M221 T300 S90", "M221 T-1 S90", "M221 D{a} S95", "M200 S{a} D1", "M200 D{a}", "G10 L{a} P1 S200",
+    "G10 L1 P{a} S200", "G10 P0 S{a}", "G10 S200", "G29 S{a}", "G29 S", "G28 X{a}", "G28 XY", "G28 Y5", "G1 X5 H{a}", "G1 X5 R{a}", "G1 X5 H-1",
+    "M290 Z", "M290 S{a}", "M568 P1 S", "M568 S5 A", "M42 S", "M42 S5", "M600 R", "M600 R{a}",
+    # arcs without or with half a centre
+    "G2 X5 I0 J0", "G2 X5 I1", "G2 X5 J1", "G2 X5 K1", "G2 X5 I", "G2 X5 I1 J", "G2 X5 J K1", "G2 X5 K", "G2 X5 I{a}", "G2 X5 R", "G2 X5 R{a}",
+    "G3 X5 Y I1", "G2 X5 J1 F", "G2 X5 J1 F{a}",
+    # NAME KEY=VALUE of Klipper
+    "set_gcode_offset x=1", "n5 set_gcode_offset x=1", "SET_GCODE_OFFSET X=' 1'", "SET_GCODE_OFFSET X='1'", 'SET_GCODE_OFFSET X="1" Y=2', "SET_GCODE_OFFSET X='1", "SET_GCODE_OFFSET X=\\1",
+    "SET_GCODE_OFFSET X=1\\", 'SET_GCODE_OFFSET X="\\"1"', 'SET_GCODE_OFFSET X="\\1"', "SET_GCODE_OFFSET X=1;Y=2", "SET_GCODE_OFFSET X=1#Y=2",
+    "SET_GCODE_OFFSET X", "SET_GCODE_OFFSET X = 1", "SET_GCODE_OFFSET X=' 1' MOVE=' 1'", "SET_GCODE_OFFSET X=1 X=2", "SET_GCODE_OFFSET X==1",
+    "SET_GCODE_OFFSET ''", "SET_GCODE_OFFSET X=", "SET_GCODE_OFFSET X=1 MOVE=0", "SET_GCODE_OFFSET X=1 MOVE=+1", "SET_GCODE_OFFSET X=1 MOVE=",
+    "SET_GCODE_OFFSET X=1 X_ADJUST=2", "N5 SET_GCODE_OFFSET X=1 *", "SET_GCODE_OFFSET\tX=1", "SET_GCODE_OFFSETX=1", "XSET_GCODE_OFFSET X=1",
+    "ACTIVATE_EXTRUDER EXTRUDER=extruder0", "ACTIVATE_EXTRUDER EXTRUDER=extruder01", "ACTIVATE_EXTRUDER EXTRUDER=extruder1a",
+    "ACTIVATE_EXTRUDER EXTRUDER=EXTRUDER1", "ACTIVATE_EXTRUDER EXTRUDER=' extruder1'", "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=a",
+    # the 95 characters of Marlin
+    "G1 X5 " + " " * 87 + "Y67", "G1 X5 " + " " * 88 + "Y6", "G1 X5 " + " " * 89 + "Y6", "N1 G1 X5 " + " " * 87 + "Y67",
+    # control flow
+    "IF {a}", "iffy", "if", "echo G1 X5", "set x = 1", "abort", "skip", "break",
+]
+ODD_STARTS = ("nothing stated", "stated", "all relative", "plane", "F is a time", "tool 1", "no tool", "lost")
+# Blocks, and what several lines do to the tool whose number nobody knows. After STATED and T1.
+ODD_PROGRAMS = {
+    "a block": ["if {a}", "  G1 X20 E1", "  G91", "G1 X30 E1"],
+    "a block ends": ["if {a}", "  G91", "M83", "  G1 X20 E1"],
+    "a block within": ["if {a}", "  if {b}", "    G1 X20", "  M106 S255", "G1 X30 E1"],
+    "tabs": ["if {a}", "\tG91", "  \tM83", "G1 X30"],
+    "tabs and spaces": ["  if {a}", "\tG1 X20", "  G1 X30", " \t G1 X31"],
+    "a tab goes to the next stop": ["    if {a}", " \tG91", "G1 X30"],
+    "every mode in a block": ["if {a}", "  G18", "  G93", "  G20", "  G91", "  M82", "  G1 F5", "G1 X30 E1"],
+    "a comment does not end a block": ["if {a}", "; no", "  G91", "", "  M83"],
+    "a block that stops": ["if {a}", "  M0", "G1 X20 E1"],
+    "a block that aborts": ["if {a}", "  abort", "  G1 X20", "G1 X20 E1"],
+    "a block in which nothing changes": ["if {a}", "  G90", "  M104 T1 S0", "  M104 T1 S0", "G1 X20 E1"],
+    "heaters in a block": ["if {a}", "  M104 T2 S50", "  M104 T1 S60", "  M221 S50", "  M82", "G1 X20 E1", "T2", "G1 X30 E2"],
+    "a tool in a block": ["if {a}", "  T2", "M104 S50", "M221 S50", "G1 X20 E1", "T1", "G1 X30 E2"],
+    "a loop": ["while true", "  G91", "  G1 X20", "G1 X30"],
+    "else": ["if {a}", "  G91", "else", "  M83", "G1 X30 E1"],
+    "a block after the end": ["M0", "if {a}", "  G91", "G90"],
+    "a line behind if": ["if {a} G91", "G1 X5"],
+    "move in a block that loses": ["if {a}", "  G53 G1 X5", "G1 X20 E1"],
+    "the active tool": ["M98 Pa", "M104 S50", "G1 X20 E1", "M104 T1 S70", "G1 X30 E2", "T1", "G1 X40 E3"],
+    "the active tool, then every tool": ["M98 Pa", "M104 S50", "M221 S50", "G1 X20 E1", "START_PRINT", "G1 X30 E2"],
+    "a tool by an expression": ["T{a}", "M221 S50", "M104 S50", "G1 X20 E1", "T{a}", "G1 X30 E1", "M104 T{b} S60", "G1 X40 E1"],
+    "a tool by its number": ["M104 T0 S50", "M104 T2 S60", "T2", "G1 X20 E1", "T0", "G1 X30 E1", "T5", "G1 X40 E1"],
+    "inches and offsets": ["G20", "M206 X1", "G92 X1 Y1", "G1 X2 Y2 E1 F10", "G21", "G1 X3 E1"],
+    "an offset twice": ["SET_GCODE_OFFSET X=1", "SET_GCODE_OFFSET X=3 X_ADJUST=2", "G28 X", "G1 X5", "G92 X0", "G28", "G1 X5 Y5 Z5"],
+    "withdrawn": ["G1 E-5", "G1 E2", "G10", "G1 E5", "G11", "M221 S50", "G1 E-5"],
+    "a time": ["G93", "G1 X5 F2", "M120", "M121", "G1 X6 F2", "G94", "G1 X7 F200"],
+    "a time, unknown": ["G93", "M121", "G1 X5 F{a}", "G1 X6"],
+    "a time, unknown, and a rate": ["G93", "M121", "G1 X6 F2", "G1 X7", "G1 X8 F0"],
+    "a plane nobody knows": ["M121", "G2 X5 I1", "G2 X6 K1", "G2 X7 I1 J1", "G2 X8", "G17", "G2 X9 I1"],
+    "an arc, relative": ["G91", "G2 X5 I1", "G90", "G2 X6 I1"],
+    "an arc where nobody knows the mode": ["START_PRINT", "G2 X5 I1", "G1 X6"],
+    "the end": ["M112", "G1 X5", "M104 S0"],
+}
 AFTER = {"print": TAIL, "G92 E0": ["G92 E0", "G1 X40 E1"], "end": []}
 
 
@@ -148,6 +224,25 @@ def cases(table=None, harness=False):
     for name in neutral(table) if not harness else ():
         for text in (name, f"{name} E50"):
             yield f"neutral: {text}", ["M82", *HEAD, text, *TAIL]
+
+
+# From the start. Before the last line the firmwares differ in one thing that its filament comes from: no new difference.
+ODD_DIFFERENCES = {
+    "only the flow differs": ["G92 E0", "G93.1", "if {a}", "M18", "  M83", "G21", "M221 S50 T0", "G1 X8 E3 F900"],
+    "only the tool differs": ["T1", "T{a}", "M405", "  M83", "G1 E2"],
+    "only the distance differs": ["M420 S1", "M93", "G90", "G91", "M601", 'M98 P"wipe.g"', "G21", "G1 X10E2"],
+    "only the mode of E differs": ["M83", "G93.1", "G92 E1", "G21", "G1 F600", "T{a}", "if {a}", "G1 E2"],
+}
+
+
+def odd():
+    """(name, lines) of the programs of ODD, ODD_PROGRAMS and ODD_DIFFERENCES."""
+    for start, line in itertools.product(ODD_STARTS, ODD):
+        yield f"odd: {start}: {line}", [*STARTS[start], line, *PROBE]
+    for name, program in ODD_PROGRAMS.items():
+        yield f"odd: {name}", [*STATED, "M83", "T1", *program]
+    for name, program in ODD_DIFFERENCES.items():
+        yield f"odd: {name}", program
 
 
 def count(harness=False):
