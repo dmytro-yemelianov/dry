@@ -150,7 +150,8 @@ reports how many motion lines it kept.
 - **Copied lines run in their own units and modes.** `G20`, `G91`, `M82`/`M83`, the extruder coordinate,
   the flow factor, the feedrate and the motion command are put back after each rewritten span.
 - **A file that changes from `M83` to `M82` without `G92 E` means two amounts.** RepRapFirmware does not count relative `E` in the
-  coordinate, Klipper and Marlin do. Import reports the first absolute `E` and takes the larger amount; the lines are copied.
+  coordinate, Klipper and Marlin do. Import reports the first absolute `E`, the CLI checks limits with both amounts, and the lines
+  are copied. Metrics, and `verify` on the imported IR, have the larger amount (F85).
 - **Modes changed inside a macro or subprogram stay unknown.** After an unknown `M` or `T` command Dry
   forgets positions but still assumes the units, distance mode and plane the file last stated. The same
   holds for a called subprogram in another file that changes `G93`, `G68`, `G90.1` or `G41`. Macros

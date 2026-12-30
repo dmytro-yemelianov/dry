@@ -283,6 +283,10 @@ the id of the rule, then gives the number of moves and the value; `segment` is t
 [Warning] not-checked seg 7: max-flow was not checked on 12 moves, this is the first: its start X is unknown
 ```
 
+In a review of G-code there is one more case. After a change from `M83` to `M82` without `G92 E`, RepRapFirmware pushes another
+amount than Klipper and Marlin. A limit is an error if both amounts break it. If only one does, it is `not-checked`, and the
+message names the firmware and what is wrong there.
+
 It is a warning, because it says nothing against the program: `ok` and the exit code stay as they are. As with
 any warning, `upload --print` stops on it.
 
