@@ -26,6 +26,12 @@ repaired where it is.
 
 **Decided on 2026-12-30: questions 2 and 4** below, as recommended.
 
+**2026-12-30: the rest of step 3 was tried and not merged** (#431). Today's import forgot the position and feedrate there,
+and F32 and F56 were 0. But a move that import leaves out has no place in `Toolpath`, so nothing about it was judged any
+more: 2,411 correct alarms of the generated programs became a warning, routes that judge only the toolpath lost them
+without a word, and the firmware reached import only through a second import. F32, F56 and the position part of F57 are
+therefore repaired with step 7. Step 4 is taken in two cards: `read` and `step` first (#434), `events_of` with step 5.
+
 **Open:**
 
 1. **When do emitted programs state modes and heaters by default?** Both need new vectors. Recommended: units and modes
