@@ -136,20 +136,25 @@ def enough_files(corpus):
 
 
 def baseline(d):
-    """What the plan started from: the wrong answers after the merge of its own pull request, and the step of each finding.
-    `collect` saves both and never changes them. Before that merge it is what the files say now."""
-    saved = d["github"]["pull_requests"].get(str(d["plan"]["start"]))
+    """What the plan started from -> (pull request, wrong answers, steps): the first merge that had a plan, as `collect`
+    saved it for good. Before that merge it is what the files say now."""
+    saved = [(p["merged"], int(n)) for n, p in d["github"]["pull_requests"].items() if p.get("plan")]
     if saved:
-        return saved["engine"], saved["plan"]
-    return engine_of(d["engine_model"]), step_of(d["plan"])
+        first = min(saved)[1]
+        return first, d["github"]["pull_requests"][str(first)]["engine"], d["github"]["pull_requests"][str(first)]["plan"]
+    return None, engine_of(d["engine_model"]), outline(d["plan"])
 
 
 def engine_of(model):
     return {"wrong": model.get("wrong"), "findings": dict(sorted(differences(model).items()))}
 
 
+def outline(steps):
+    return [{k: s[k] for k in ("id", "kind", "findings")} for s in steps["steps"]]
+
+
 def step_of(steps):
-    return {f: s["id"] for s in steps["steps"] for f in s["findings"]}
+    return {f: s["id"] for s in steps for f in s["findings"]}
 
 
 def plan(d):
@@ -157,17 +162,18 @@ def plan(d):
     state = {f["id"]: f["state"] for f in d["findings"]}
     on_board = {c["issue"]: c["state"] == "done" for c in d["board"]}   # an old card may have left it, its record stays
     merged = {c["issue"] for c in d["cards"] if on_board.get(c["issue"], True)} | {i for i, done in on_board.items() if done}
-    left, (start, began_in) = differences(d["engine_model"]), baseline(d)
+    left, (_, start, began) = differences(d["engine_model"]), baseline(d)
+    began_in = step_of(began)
     out, now = [], False
     for step in d["plan"]["steps"]:
         ids = step["findings"] + [f for f, s in began_in.items() if s == step["id"] and f not in step["findings"]]   # moved away: still its work
         still = [f for f in ids if state.get(f) != "fixed" or left[f]]
         cards = [c for c in step["cards"] if c in merged]
-        done = {"repair": bool(ids) and not still, "measure": True, "corpus": enough_files(d["corpus"]), "later": False}[step["kind"]]
-        done = done and bool(cards) and len(cards) == len(step["cards"])
-        measured = [f for f in ids if f in start["findings"] or left[f]]
+        done = {"repair": bool(ids), "measure": True, "corpus": enough_files(d["corpus"]), "later": False}[step["kind"]]
+        done = done and not still and bool(cards) and len(cards) == len(step["cards"])
+        first, measured = [f for f in ids if f in start["findings"]], [f for f in ids if f in start["findings"] or left[f]]
         out.append({**step, "all": ids, "still": still, "merged": cards, "done": done, "state": "done" if done else "next" if now else "**now**",
-                    "start": sum(start["findings"].get(f, 0) for f in ids) if measured else None,
+                    "start": sum(start["findings"].get(f, 0) for f in ids) if first else None,
                     "left": sum(left[f] for f in ids) if measured else None, "unmeasured": [f for f in ids if f not in measured]})
         now = now or not done
     return out
@@ -176,10 +182,15 @@ def plan(d):
 def plan_problems(d):
     out, steps, left = [], d["plan"]["steps"], differences(d["engine_model"])
     state = {f["id"]: f["state"] for f in d["findings"]}
-    began_in = baseline(d)[1]
+    began = baseline(d)[2]
+    began_in, now_in = step_of(began), {s["id"]: s["kind"] for s in steps}
+    out += [f"step {s['id']} was in the plan as '{s['kind']}' and is '{now_in.get(s['id'], 'gone')}'" for s in began if now_in.get(s["id"]) != s["kind"]]
+    ours = {c["pr"] for c in d["cards"] if c["issue"] in {i for s in steps if s["kind"] == "repair" for i in s["cards"]}}
+    out += [f"{f['id']} is in the plan and '{f['note']}', but that is not the pull request of a repair of the plan" for f in d["findings"]
+            if f["state"] == "fixed" and f["id"] in step_of(steps) and not ours & {int(n) for n in re.findall(r"#(\d+)", f["note"])}]
     out += [f"{i} is marked fixed, but {left[i]} answers of the engine are still wrong because of it ({ENGINE_MODEL})"
             for i in state if state[i] == "fixed" and left[i]]
-    for what, listed in (("", [f for s in steps for f in s["findings"]]), ("card #", [c for s in steps for c in s["cards"]])):
+    for what, listed in (("step ", [s["id"] for s in steps]), ("", [f for s in steps for f in s["findings"]]), ("card #", [c for s in steps for c in s["cards"]])):
         out += [f"{what}{x} is in the plan more than once" for x in sorted({x for x in listed if listed.count(x) > 1})]
     placed = {f for s in steps for f in s["findings"]}
     out += [f"{f} is in the plan but not in {FINDINGS}" for f in sorted(placed - set(state))]
@@ -205,10 +216,11 @@ def parts(wrong):
 
 
 def render_plan(d):
-    steps, (start, began_in), model = plan(d), baseline(d), engine_of(d["engine_model"])
+    steps, (since, start, began), model = plan(d), baseline(d), engine_of(d["engine_model"])
+    began_in = step_of(began)
     ids, open_ = set(began_in) | {f for s in steps for f in s["findings"]}, {f for s in steps for f in s["still"]}
     todo = [s for s in steps if not s["done"]] + 2 * [{"id": "", "what": "nothing"}]
-    placed = step_of(d["plan"])
+    placed = step_of(d["plan"]["steps"])
     moved = [f"{f} from {s} to {placed.get(f)}" for f, s in began_in.items() if placed.get(f) != s]
     outside = [f["id"] for f in d["findings"] if f["state"] == "open" and f["id"] not in ids]
     prs = d["github"]["pull_requests"]
@@ -217,13 +229,13 @@ def render_plan(d):
              f"- **Done:** {sum(s['done'] for s in steps)} of {len(steps)} steps; {len(ids - open_)} of {len(ids)} findings of the plan repaired.",
              f"- **Now:** {todo[0]['id']} {todo[0]['what']}.",
              f"- **Next:** {todo[1]['id']} {todo[1]['what']}.",
-             f"- **Wrong answers of the engine:** {total(start['wrong'])} at the start (after #{d['plan']['start']}), {total(model['wrong'])} now: "
+             f"- **Wrong answers of the engine:** {total(start['wrong'])} at the start ({f'after #{since}' if since else 'now'}), {total(model['wrong'])} now: "
              f"{parts(model['wrong'])}.", "",
              "| Step | What | Cards | Repaired | Share of the wrong answers, start | Now | Still open | State |", "|---|---|---|---|---|---|---|---|"]
     for s in steps:
         cards = ", ".join(f"#{c}" + (" done" if c in s["merged"] else "") for c in s["cards"]) or "none yet"
         none = "not measured" if s["kind"] == "repair" else ""
-        first, last = (none, none) if s["start"] is None else (s["start"], s["left"])
+        first, last = (none if s[k] is None else s[k] for k in ("start", "left"))
         still = ", ".join(f + (" (not measured)" if f in s["unmeasured"] else "") for f in s["still"])
         lines.append(f"| {s['id']} | {s['what']} | {cards} | {len(s['all']) - len(s['still'])} of {len(s['all'])} | {first} | {last} | {still} | {s['state']} |")
     lines += ["", "A wrong answer: import, rewrite or verify says or writes for a generated program, on one firmware, something that the",
@@ -470,7 +482,7 @@ def log_at(commit):
 
 
 def saved_at(commit):
-    """The wrong answers and the step of each finding after a merge, or None before they were recorded."""
+    """The wrong answers and the steps of the plan after a merge, or None before they were recorded."""
     def file(name):
         try:
             return json.loads(base64.b64decode(gh("api", f"{API}/contents/{name}?ref={commit}")["content"]))
@@ -480,7 +492,7 @@ def saved_at(commit):
             return None
 
     model, steps = file(ENGINE_MODEL), file(PLAN)
-    return {"engine": model and engine_of(model), "plan": steps and step_of(steps)}
+    return {"engine": model and engine_of(model), "plan": steps and outline(steps)}
 
 
 def defect_changes(commit):
