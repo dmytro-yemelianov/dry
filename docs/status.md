@@ -28,7 +28,8 @@ slicer files from 3 slicers.
 | #421 | Import and rewrite run against the machine model on three firmwares | done, #422 |
 | #423 | Verify runs against the machine model on three firmwares | done, #427 |
 | #428 | A plan of the repairs by cause, whose progress is computed | done, #429 |
-| #424 | F93: a rewrite with a firmware profile keeps the filament of a file that states no `E` mode | next |
+| #424 | F93: a rewrite with a firmware profile keeps the filament of a file that states no `E` mode | done, #430 |
+| - | P2, first card: import forgets the position and other values where the effects table says so (F32, F56, F63, part of F57) | next |
 | #391 | Follow-ups from the rewrite review | waits |
 
 **The order of the work is [plan.md](plan.md)**: steps by cause, not defect by defect, with what each has repaired. The owner
