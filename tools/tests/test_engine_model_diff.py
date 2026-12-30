@@ -253,7 +253,7 @@ class Findings(unittest.TestCase):
     def test_only_open_findings_explain(self):
         log = (ROOT / "docs/findings.md").read_text(encoding="utf-8")
         state = {row.split("|")[1].strip(): row.rsplit("|", 2)[1].strip() for row in re.findall(r"^\| F\d+ .*\|$", log, re.M)}
-        for finding in {*reviews.KNOWN, *imports.KNOWN, *imports.SILENT, *rewrites.KNOWN, *rewrites.ADDED, *rewrites.LOST}:
+        for finding in {*reviews.KNOWN, *imports.KNOWN, *imports.SILENT, *rewrites.KNOWN, *rewrites.LOST}:
             self.assertTrue(state.get(finding, "").startswith("open"), f"{finding}: {state.get(finding)}")
 
     def test_a_new_and_a_stale_one_are_faults(self):
@@ -261,7 +261,7 @@ class Findings(unittest.TestCase):
                   for finding, on in module.KNOWN.items() for firmware in on}
         listed |= dict.fromkeys([f"import reports: {f} any" for f in imports.SILENT]
                                 + [f"verify MISSED: {f} rrf" for f in reviews.KNOWN]
-                                + [f"rewrite lines: {f} any" for f in (*rewrites.ADDED, *rewrites.LOST)], 1)
+                                + [f"rewrite lines: {f} any" for f in rewrites.LOST], 1)
         self.assertEqual([*tool.unexplained_or_stale(listed)], [])
         del listed["import: F32 rrf"], listed["import reports: F75 any"], listed["verify MISSED: F96 rrf"]
         listed["import: NEW rrf"] = 2

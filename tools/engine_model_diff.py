@@ -424,7 +424,7 @@ def unexplained_or_stale(listed):
     for finding in reviews.KNOWN:
         if not any(one.startswith("verify") and one.split()[-2] == finding for one in listed):
             yield f"verify: {finding} explains nothing, so its entry in KNOWN must go"
-    for part, lines in (("import reports", imports.SILENT), ("rewrite lines", rewrites.ADDED | rewrites.LOST)):
+    for part, lines in (("import reports", imports.SILENT), ("rewrite lines", rewrites.LOST)):
         yield from (f"{part}: {finding} explains nothing, so its entry must go" for finding in lines
                     if f"{part}: {finding} any" not in listed)
 

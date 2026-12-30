@@ -62,7 +62,6 @@ KNOWN = {
     "F6": {"klipper": Reading(flow_pushes=True), "marlin": Reading(flow_pushes=True),
            "rrf": Reading(flow_pushes=True, rule={"factors": "every move"})},
     "F77": dict.fromkeys(FIRMWARES, Reading(needs="M117", rule={"commands": "every one", "text_commands": []})),
-    "F79": {"marlin": Reading(needs=r"[GMT]\d.*M8[23]", rows={"G90": ["distance = absolute"]})},
     "F86": dict.fromkeys(("klipper", "marlin"), Reading(needs=r"G9[3-7]|G4[0139]|G64|M[3-9]\b", rule={"commands": "every one"})),
     "F58": {"marlin": Reading(rows={"G90": ["distance = absolute"]})},
     "F63": {"rrf": Reading(rows={"M121": []})},
@@ -75,7 +74,6 @@ KNOWN = {
     "F92": {"rrf": Reading(rows=dict.fromkeys(("G0", "G1"), ["when F > 0: feedrate = F * units", "move"]))},
     "F94": dict.fromkeys(FIRMWARES, Reading(modal=True)),
 }
-ADDED = {"F95": re.compile(r"F[\d.]+")}  # lines that rewrite writes and no firmware reads
 LOST = {"F94": re.compile("X.*")}  # lines that rewrite takes for motion, though no firmware does
 
 
@@ -343,8 +341,7 @@ def other_lines(program, rewritten):
     for line in rewritten:
         mark = MARK.search(line)
         if mark and int(mark[1]) <= last or not mark and not WRITTEN.fullmatch(line):
-            why = tuple(finding for finding, added in ADDED.items() if added.fullmatch(line))
-            out = [(f"{line} is added", why or None)]
+            out = [(f"{line} is added", None)]
             break
         last = int(mark[1]) if mark else last
     copied = {int(mark[1]): line[:mark.start()] for line in rewritten if (mark := MARK.search(line))}
