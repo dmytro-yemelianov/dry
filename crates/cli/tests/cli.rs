@@ -354,6 +354,135 @@ fn upload_and_print(name: &str, gcode: &str) -> (Option<i32>, Vec<String>, Strin
     (out.status.code(), paths, stderr)
 }
 
+/// Programs whose last move breaks a limit on one kind of firmware only, because an absolute `E` comes after
+/// relative ones (F80): name, program, limit, rule, and whether it is Klipper and Marlin that break it.
+const TWO_AMOUNTS: [(&str, &str, &str, &str, bool); 6] = [
+    (
+        "flow",
+        "M104 S200\nM83\nG1 X10 Y10 Z0.3 F1200\nG1 E-5\nM82\nG1 X20 E6\n",
+        r#""material": {"max_volumetric_flow_mm3_s": 40}"#,
+        "max-flow",
+        true,
+    ),
+    (
+        "flow_duet",
+        "M104 S200\nM83\nG1 X10 Y10 Z0.3 F1200\nG1 X60 E2\nM82\nG1 X61 E2.04\n",
+        r#""material": {"max_volumetric_flow_mm3_s": 15}"#,
+        "max-flow",
+        false,
+    ),
+    (
+        "retraction",
+        "M104 S200\nM82\nG1 X10 Y10 Z0.3 F1200\nM83\nG1 X60 E5\nM82\nG1 E0\n",
+        r#""process": {"max_retraction_distance": 3}"#,
+        "retraction-distance",
+        true,
+    ),
+    (
+        "retraction_duet",
+        "M104 S200\nM82\nG1 X10 Y10 Z0.3 F1200\nG1 X60 E10\nM83\nG1 E-5\nM82\nG1 E2\n",
+        r#""process": {"max_retraction_distance": 5}"#,
+        "retraction-distance",
+        false,
+    ),
+    (
+        "cold",
+        "M104 S100\nM83\nG1 X10 Y10 Z0.3 F1200\nG1 E-5\nM82\nG1 X61 E-1\n",
+        r#""material": {"min_temp": 180}"#,
+        "cold-extrusion",
+        true,
+    ),
+    (
+        "cold_duet",
+        "M104 S200\nM83\nG1 X10 Y10 Z0.3 F1200\nG1 X60 E5\nM104 S100\nM82\nG1 X61 E3\n",
+        r#""material": {"min_temp": 180}"#,
+        "cold-extrusion",
+        false,
+    ),
+];
+
+/// A profile with `limit`, for `flavor` or for no firmware in particular.
+fn limiting_profile(name: &str, flavor: &str, limit: &str) -> PathBuf {
+    let path = temp_path(&format!("two_amounts_{name}_{flavor}.json"));
+    let firmware = match flavor {
+        "none" => String::new(),
+        _ => format!(r#""firmware": {{"flavor": "{flavor}"}}, "#),
+    };
+    std::fs::write(&path, format!(r#"{{"version": 1, {firmware}{limit}}}"#)).unwrap();
+    path
+}
+
+/// With a printer's profile a limit is judged as that firmware counts, and otherwise as each does.
+#[test]
+fn a_review_judges_the_filament_of_the_firmware_in_the_profile() {
+    for (name, gcode, limit, rule, klipper_breaks) in TWO_AMOUNTS {
+        let file = temp_path(&format!("two_amounts_{name}.gcode"));
+        std::fs::write(&file, gcode).unwrap();
+        for flavor in ["klipper", "marlin", "duet", "none", "rs274"] {
+            let profile = limiting_profile(name, flavor, limit);
+            let named = ["klipper", "marlin", "duet"].contains(&flavor);
+            let breaks = named && (flavor != "duet") == klipper_breaks;
+            for command in ["review-gcode", "review-batch", "explain"] {
+                let out = Command::new(bin())
+                    .args([command, file.to_str().unwrap()])
+                    .args(["--json", "--profile", profile.to_str().unwrap()])
+                    .output()
+                    .unwrap();
+                let text = String::from_utf8_lossy(&out.stdout).into_owned();
+                let context = format!("{command} {name} {flavor}\n{text}");
+                if command != "explain" {
+                    assert_eq!(out.status.code(), Some(i32::from(breaks)), "{context}");
+                }
+                let error = text.contains(&format!(r#""rule": "{rule}""#));
+                assert_eq!(error, breaks, "{context}");
+                let not_checked = text.contains(&format!("{rule} was not checked"));
+                assert_eq!(not_checked, !named, "{context}");
+                let reason = text.contains("state the coordinate with G92 E");
+                assert_eq!(reason, !named, "{context}");
+            }
+            std::fs::remove_file(profile).unwrap();
+        }
+        std::fs::remove_file(&file).unwrap();
+    }
+}
+
+/// `upload` sends to Klipper only, so a limit that Klipper breaks stops it and one that only RepRapFirmware
+/// breaks does not, whatever the profile says. Port 9 is closed: a network error means that the gate let it pass.
+#[cfg(debug_assertions)]
+#[cfg(feature = "moonraker")]
+#[test]
+fn upload_judges_the_filament_as_klipper_counts_it() {
+    for (name, gcode, limit, _, klipper_breaks) in TWO_AMOUNTS {
+        let file = temp_path(&format!("two_amounts_upload_{name}.gcode"));
+        std::fs::write(&file, gcode).unwrap();
+        for flavor in ["klipper", "marlin", "duet", "none"] {
+            let profile = limiting_profile(name, flavor, limit);
+            for rewrite in [&[][..], &["--rewrite", "safe"]] {
+                let out = Command::new(bin())
+                    .args(["upload", file.to_str().unwrap()])
+                    .args(["--moonraker", "http://127.0.0.1:9"])
+                    .args(["--profile", profile.to_str().unwrap()])
+                    .args(rewrite)
+                    .env("DRY_LICENSE", team_token().trim())
+                    .env("DRY_LICENSE_ALLOW_TEST_KEY", "1")
+                    .output()
+                    .unwrap();
+                let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+                let context = format!("{name} {flavor} {rewrite:?}\n{stderr}");
+                let stopped = stderr.contains("upload blocked by 1 error finding(s)");
+                assert_eq!(stopped, klipper_breaks, "{context}");
+                let sent = stderr.contains("network error");
+                assert_eq!(sent, !klipper_breaks, "{context}");
+                assert!(!stderr.contains("was not checked on"), "{context}");
+                let told = stderr.contains("checked as Klipper counts it");
+                assert_eq!(told, ["marlin", "duet"].contains(&flavor), "{context}");
+            }
+            std::fs::remove_file(&profile).unwrap();
+        }
+        std::fs::remove_file(&file).unwrap();
+    }
+}
+
 /// The first moves of a file state its axes one after another. That is no missing check, so a clean file
 /// starts: one as a slicer writes it, and one that Dry wrote (#411).
 #[cfg(feature = "moonraker")]

@@ -2371,8 +2371,12 @@ fn run(cli: Cli) -> ExitCode {
                 line_width,
                 layer_height,
             );
-            let imported = import_gcode_reader_with_map(input, &params)
-                .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
+            let imported = import_gcode_as(
+                input,
+                &params,
+                profile.as_ref().and_then(Profile::stated_flavor),
+            )
+            .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
             warn_unmodeled(&imported);
             let json = imported.toolpath.to_json();
             match out {
@@ -2411,8 +2415,12 @@ fn run(cli: Cli) -> ExitCode {
                 line_width,
                 layer_height,
             );
-            let imported = import_gcode_reader_with_map(input, &params)
-                .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
+            let imported = import_gcode_as(
+                input,
+                &params,
+                profile.as_ref().and_then(Profile::stated_flavor),
+            )
+            .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
             let metrics = simulate(&imported.toolpath);
             let contracts = contracts_from_inputs(
                 profile.as_ref(),
@@ -2431,7 +2439,7 @@ fn run(cli: Cli) -> ExitCode {
                     junction_velocity,
                 },
             );
-            let report = verify(&imported.toolpath, &contracts);
+            let report = imported.verify(&contracts);
             let mut review = dry_core::ReviewReport::build(
                 Some(file.clone()),
                 profile_label(profile.as_ref()),
@@ -2705,8 +2713,12 @@ fn run(cli: Cli) -> ExitCode {
                 line_width,
                 layer_height,
             );
-            let imported = import_gcode_reader_with_map(input, &params)
-                .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
+            let imported = import_gcode_as(
+                input,
+                &params,
+                profile.as_ref().and_then(Profile::stated_flavor),
+            )
+            .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
             let source_lines: Vec<_> = imported
                 .segment_source_lines
                 .iter()
@@ -2785,12 +2797,16 @@ fn run(cli: Cli) -> ExitCode {
                 let result = (|| -> Result<BatchFileResult, String> {
                     let input =
                         fs::File::open(path).map_err(|e| format!("cannot read {path}: {e}"))?;
-                    let imported = import_gcode_reader_with_map(input, &params)
-                        .map_err(|e| format!("cannot import {path}: {e}"))?;
+                    let imported = import_gcode_as(
+                        input,
+                        &params,
+                        profile.as_ref().and_then(Profile::stated_flavor),
+                    )
+                    .map_err(|e| format!("cannot import {path}: {e}"))?;
                     let contracts =
                         contracts_from_inputs(profile.as_ref(), ContractOverrides::default());
                     let metrics = simulate(&imported.toolpath);
-                    let verify_report = verify(&imported.toolpath, &contracts);
+                    let verify_report = imported.verify(&contracts);
                     let mut review = dry_core::ReviewReport::build(
                         Some(path.clone()),
                         profile_label.clone(),
@@ -2849,8 +2865,12 @@ fn run(cli: Cli) -> ExitCode {
                 line_width,
                 layer_height,
             );
-            let imported = import_gcode_reader_with_map(input, &params)
-                .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
+            let imported = import_gcode_as(
+                input,
+                &params,
+                profile.as_ref().and_then(Profile::stated_flavor),
+            )
+            .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
             let report = dry_core::forensics_analyze(&imported);
             if json {
                 println!("{}", serde_json::to_string_pretty(&report).unwrap());
@@ -3100,8 +3120,12 @@ fn run(cli: Cli) -> ExitCode {
                 line_width,
                 layer_height,
             );
-            let imported = import_gcode_reader_with_map(input, &params)
-                .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
+            let imported = import_gcode_as(
+                input,
+                &params,
+                profile.as_ref().and_then(Profile::stated_flavor),
+            )
+            .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
             // cnc_frame is intentionally left None (not wired from `profile`) here: this path calls
             // `emit_source_preserving_spans`, which splices motion between source lines and never
             // writes a program frame. The source keeps its own preamble and postamble.
@@ -3663,6 +3687,17 @@ fn profile_label(profile: Option<&Profile>) -> Option<String> {
     })
 }
 
+/// Import G-code as the firmware `flavor` runs it. Without one a review checks how each may.
+fn import_gcode_as(
+    input: impl std::io::Read,
+    params: &GcodeImportParams,
+    flavor: Option<FirmwareFlavor>,
+) -> Result<dry_core::ImportedGcode, dry_core::GcodeImportError> {
+    let mut imported = import_gcode_reader_with_map(input, params)?;
+    imported.read_as(flavor);
+    Ok(imported)
+}
+
 fn gcode_import_params(
     profile: Option<&Profile>,
     filament_diameter: Option<f64>,
@@ -3919,8 +3954,12 @@ fn assemble_explain(
         line_width,
         layer_height,
     );
-    let imported = import_gcode_reader_with_map(input, &params)
-        .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
+    let imported = import_gcode_as(
+        input,
+        &params,
+        profile.as_ref().and_then(Profile::stated_flavor),
+    )
+    .unwrap_or_else(|e| die(format!("cannot import {file}: {e}")));
 
     // verify against the profile's contracts (+ any CLI overrides).
     let metrics = simulate(&imported.toolpath);
@@ -3936,7 +3975,7 @@ fn assemble_explain(
             ..ContractOverrides::default()
         },
     );
-    let report = verify(&imported.toolpath, &contracts);
+    let report = imported.verify(&contracts);
     let label = profile_label(profile.as_ref());
     let mut review = dry_core::ReviewReport::build(
         Some(file.to_string()),
@@ -4238,6 +4277,15 @@ fn run_upload(args: UploadArgs, license: &LicenseResolution) -> std::process::Ex
              (no flow/bounds/speed contracts); the gate will accept most files"
         );
     }
+    // Moonraker belongs to Klipper, whatever the profile says.
+    let flavor = Some(FirmwareFlavor::Klipper);
+    let stated = profile.as_ref().and_then(Profile::stated_flavor);
+    if stated.is_some() && stated != flavor {
+        eprintln!(
+            "note: the profile names another firmware than Klipper, but Moonraker sends the file to \
+             Klipper, so its filament is checked as Klipper counts it"
+        );
+    }
     let params = gcode_review_params(
         profile.as_ref(),
         args.filament_diameter,
@@ -4262,7 +4310,7 @@ fn run_upload(args: UploadArgs, license: &LicenseResolution) -> std::process::Ex
         let mode = OptimizeMode::from(modearg);
         let input = fs::File::open(&args.file)
             .unwrap_or_else(|e| die(format!("cannot read {}: {e}", args.file)));
-        let imported = import_gcode_reader_with_map(input, &params)
+        let imported = import_gcode_as(input, &params, flavor)
             .unwrap_or_else(|e| die(format!("cannot import {}: {e}", args.file)));
         // cnc_frame is intentionally left None here for the same reason as the `RewriteGcode` arm:
         // the source keeps its own preamble and postamble.
@@ -4303,10 +4351,10 @@ fn run_upload(args: UploadArgs, license: &LicenseResolution) -> std::process::Ex
     };
 
     // Gate on exactly the bytes we will upload (re-import so findings + source lines match the upload).
-    let gate = import_gcode_reader_with_map(Cursor::new(bytes_to_upload.as_slice()), &params)
+    let gate = import_gcode_as(Cursor::new(bytes_to_upload.as_slice()), &params, flavor)
         .unwrap_or_else(|e| die(format!("cannot import g-code for verification: {e}")));
     let metrics = simulate(&gate.toolpath);
-    let report = verify(&gate.toolpath, &contracts);
+    let report = gate.verify(&contracts);
     let mut review = dry_core::ReviewReport::build(
         Some(args.file.clone()),
         profile_label(profile.as_ref()),

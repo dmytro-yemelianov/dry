@@ -8,7 +8,7 @@ use crate::engine::{simulate, Metrics};
 use crate::gcode::ImportedGcode;
 use crate::ir::Toolpath;
 use crate::trace::TraceSummary;
-use crate::verify::{Contracts, Finding, Report, RuleId, Severity};
+use crate::verify::{Finding, Report, RuleId, Severity};
 use serde::{Deserialize, Serialize};
 
 /// A [`Finding`] resolved to its original source line (when the toolpath came from imported G-code).
@@ -83,9 +83,6 @@ pub struct ReviewReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
     pub license: Option<LicenseStamp>,
-    /// What the findings were made against, for [`ReviewReport::add_unmodeled_gcode`].
-    #[serde(skip)]
-    contracts: Contracts,
 }
 
 impl ReviewReport {
@@ -116,27 +113,13 @@ impl ReviewReport {
             segments_inspected: report.segments_inspected,
             rules_evaluated: report.rules_evaluated.clone(),
             license: None,
-            contracts: report.contracts.clone(),
         }
     }
 
     /// Add source-located warnings for commands preserved by the G-code importer but not modeled by
     /// the verifier. These warnings are intentionally non-fatal for review, while machine-start
     /// workflows can choose to fail closed on any warning.
-    ///
-    /// Where the filament of a move depends on the firmware, the findings are replaced by those of
-    /// [`ImportedGcode::verify`], because one toolpath has room for one amount.
     pub fn add_unmodeled_gcode(&mut self, imported: &ImportedGcode) {
-        if imported.has_two_amounts() {
-            let report = imported.verify(&self.contracts);
-            self.error_count = report.error_count();
-            self.findings = (report.findings.iter())
-                .map(|finding| {
-                    let line = |segment| imported.source_line_for_segment(segment);
-                    LocatedFinding::new(finding, finding.segment.and_then(line))
-                })
-                .collect();
-        }
         self.findings.extend(
             imported
                 .unmodeled_commands
@@ -149,7 +132,9 @@ impl ReviewReport {
                     message: format!(
                         "{} is preserved but not semantically verified{}: {}",
                         command.command,
-                        (command.reason).map_or(String::new(), |why| format!(" ({why})")),
+                        imported
+                            .unclear_amount(command.source_line)
+                            .map_or(String::new(), |why| format!(" ({why})")),
                         command.raw
                     ),
                 }),
@@ -394,6 +379,7 @@ impl RewriteReport {
 mod tests {
     use super::*;
     use crate::engine::Metrics;
+    use crate::verify::Contracts;
 
     fn located(rule: &str, severity: Severity) -> LocatedFinding {
         LocatedFinding {
@@ -420,24 +406,30 @@ mod tests {
             segments_inspected: 3,
             rules_evaluated: Vec::new(),
             license: None,
-            contracts: Contracts::default(),
         }
     }
 
     /// The findings of a program as `(rule, line)`, and its messages.
     fn reviewed(source: &str, contracts: Contracts) -> (Vec<(String, usize)>, String, usize) {
-        let imported = crate::import_gcode_with_map(source, &Default::default()).unwrap();
+        let imported = crate::import_gcode_with_map(
+            source,
+            &crate::GcodeImportParams {
+                line_width: Some(0.45),
+                layer_height: Some(0.2),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let mut review = ReviewReport::build(
             None,
             None,
             imported.toolpath.segments.len(),
             Metrics::default(),
-            &crate::verify::verify(&imported.toolpath, &contracts),
+            &imported.verify(&contracts),
             |segment| imported.source_line_for_segment(segment),
         );
         review.add_unmodeled_gcode(&imported);
         let found = (review.findings.iter())
-            .filter(|finding| finding.rule != "bead")
             .map(|finding| (finding.rule.clone(), finding.source_line.unwrap()))
             .collect();
         let text = (review.findings.iter()).map(|finding| finding.message.clone());
@@ -446,10 +438,8 @@ mod tests {
             .iter()
             .filter(|f| f.severity == Severity::Error);
         assert_eq!(review.error_count, errors.count());
-        let limits = (review.findings.iter())
-            .filter(|f| f.severity == Severity::Error && f.rule != "bead")
-            .count();
-        (found, text.collect::<Vec<_>>().join("\n"), limits)
+        let text = text.collect::<Vec<_>>().join("\n");
+        (found, text, review.error_count)
     }
 
     /// An absolute `E` after a relative one has two amounts, and a limit is broken only if both break it (F80).
@@ -530,6 +520,18 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("depends on the firmware"), "{text}");
+        // Where this move is in Y is unknown on each, and its flow matters on one: both checks are named.
+        let nowhere = "M83\nG1 E5 F1200\nM82\nG1 X20 E4\n";
+        let limits = Contracts {
+            max_flow: Some(15.0),
+            bounds: Some([[0.0, 100.0]; 3]),
+            ..Contracts::default()
+        };
+        let (_, text, _) = reviewed(nowhere, limits);
+        for rule in ["max-flow", "bounds"] {
+            let named = format!("{rule} was not checked on 1 move");
+            assert!(text.contains(&named), "{rule}: {text}");
+        }
     }
 
     /// Each firmware breaks the limit, but not on the same move.
