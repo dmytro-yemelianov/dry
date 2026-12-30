@@ -25,11 +25,12 @@ slicer files from 3 slicers.
 | #413 | Import: loses no command when a line holds several | done, #416 |
 | #417 | A machine model: what each command does on three firmwares, checked against Klipper | done, #418 |
 | #419 | F80: a rewritten file with absolute `E` pushes the right amount on RepRapFirmware too | done, #420 |
+| #421 | Import and rewrite run against the machine model on three firmwares | done, #422 |
 | #391 | Follow-ups from the rewrite review | waits |
 
 **Next, decided by the owner (2026-12-29), in this order; issues not opened yet:**
 
-1. Import, verify, rewrite and emit run against the [machine model](../conformance/machine-model/README.md).
+1. Verify and emit run against the [machine model](../conformance/machine-model/README.md).
 2. The position in import: F32, the position part of F57, and F56, see [ADR 0004](adr/0004-program-ir.md).
 3. F69: a bead without a width or height is "not checked". The golden `structural` may change for it.
 4. Slicer files from Cura and PrusaSlicer.
