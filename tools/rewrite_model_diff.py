@@ -52,7 +52,6 @@ class Reading(NamedTuple):
     rule: dict = {}
     as_elsewhere: bool = False
     flow_pushes: bool = False
-    e_mode: str | None = None  # at the start
     modal: bool = False  # a line without a command is a move
     needs: str = ""  # a line of the program that it takes
 
@@ -74,7 +73,6 @@ KNOWN = {
     "F84": {"klipper": Reading(as_elsewhere=True), "marlin": Reading(as_elsewhere=True),
             "rrf": Reading(as_elsewhere=True)},
     "F92": {"rrf": Reading(rows=dict.fromkeys(("G0", "G1"), ["when F > 0: feedrate = F * units", "move"]))},
-    "F93": {"klipper": Reading(e_mode="relative"), "rrf": Reading(e_mode="relative")},
     "F94": dict.fromkeys(FIRMWARES, Reading(modal=True)),
 }
 ADDED = {"F95": re.compile(r"F[\d.]+")}  # lines that rewrite writes and no firmware reads
@@ -92,8 +90,6 @@ class Machine(AnyMachine):
         self.flow_pushes = any(reading.flow_pushes for reading in readings)
         for reading in readings:
             self.modal = self.modal or reading.modal
-            if reading.e_mode:
-                self.set("e_mode", reading.e_mode)
             self.rule |= reading.rule
             self.rows |= {name: {firmware: {"do": do}} for name, do in reading.rows.items()}
 
@@ -359,9 +355,9 @@ def other_lines(program, rewritten):
     return out
 
 
-def findings(source, rewritten, firmware, mode, compare, named):
+def findings(source, rewritten, firmware, mode, compare):
     """The entries of KNOWN that together explain a difference, as few as possible, or None."""
-    here = [finding for finding, on in KNOWN.items() if firmware in on and (named or finding != "F93")
+    here = [finding for finding, on in KNOWN.items() if firmware in on
             and any(re.search(on[firmware].needs, line) for line in source)]
     for number in (1, 2, 3):
         for some in itertools.combinations(here, number):
@@ -370,7 +366,7 @@ def findings(source, rewritten, firmware, mode, compare, named):
     return None
 
 
-def judge(program, rewrites, firmwares=FIRMWARES, named=False):
+def judge(program, rewrites, firmwares=FIRMWARES):
     """[(aspect, mode, absolute E, firmware, what, findings or None)] for one program. Whether a line is there has no
     firmware."""
     source = marked(program)
@@ -384,7 +380,7 @@ def judge(program, rewrites, firmwares=FIRMWARES, named=False):
                 for (name, compare), f in itertools.product(ASPECTS.items(), firmwares):
                     what = compare(run(source, f), run(lines, f), mode)
                     if what:
-                        seen[key].append((name, f, what, findings(source, lines, f, mode, compare, named)))
+                        seen[key].append((name, f, what, findings(source, lines, f, mode, compare)))
             found += [(name, mode, bool(absolute_e), *rest) for name, *rest in seen[key]]
     return found
 

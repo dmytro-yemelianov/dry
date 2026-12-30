@@ -130,11 +130,11 @@ class Rewrite(unittest.TestCase):
             (what, why), *_ = rewrites.other_lines(program, wrong)
             self.assertIsNone(why, what)
 
-    def test_the_mode_of_e_that_a_profile_assumes_is_f93_and_only_with_a_profile(self):
+    def test_a_rewrite_that_makes_an_unstated_mode_of_e_relative_is_a_new_defect(self):
         program = ["G92 E0", "G1 X0 Y0 Z0 F600", "G1 X10 E1", "G1 X20 E2", "G1 X30 E3"]
         rewrite = {"safe": ["G92 E0 ;@0\nM83\nG1 X0 Y0 Z0 F600\nG1 X10 E1\nG1 X20 E2\nG1 X30 E3\n"]}
-        for named, why in ((True, ("F93",)), (False, None)):
-            self.assertEqual({one[5] for one in rewrites.judge(program, rewrite, ("klipper",), named)}, {why})
+        self.assertEqual({one[5] for one in rewrites.judge(program, rewrite, ("klipper",))}, {None})
+
     def test_every_wrong_rewrite_is_noticed(self):
         self.assertEqual([*rewrites.missed_controls()], [])
 

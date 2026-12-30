@@ -80,7 +80,6 @@ KNOWN = {
     "F90": everywhere(SEVERAL, does=("several commands",)),
     "F91": {"rrf": Reading("M10[49]|M221", does=("tool 0",))},
     "F92": {"klipper": Reading("F0", rows=ALL_MOVES)},
-    "F93": {"klipper": Reading("E", does=("relative E first",)), "rrf": Reading("E", does=("relative E first",))},
     "F94": everywhere(r"^X", does=("modal moves",)),
 }
 
@@ -113,8 +112,6 @@ class Import(Machine):
         self.mill = is_mill(program)
         self.each = {}  # the commands of a line, whatever the firmware runs
         self.unread = False  # the line has a command that does not count, so no error on it ends the print
-        if "relative E first" in self.does:
-            self.set("e_mode", "relative")
         self.modal = "modal moves" in self.does
         if "tool 0" in self.does:
             self.set("tool", 0)
@@ -286,6 +283,7 @@ RESULT = {
     "unmodeled_commands": "`unreported` for what is missing, `result` for the text",
     "two_amounts": "not public: by the filament, once each firmware is named",
     "unclear_lines": "not public: by the lines reported, once each firmware is named",
+    "unstated_e": "not public: said on stderr only, crates/cli/tests/cli.rs",
     "context": "not public: by the rewrite",
 }
 
@@ -410,10 +408,9 @@ def machine_for(firmware, some=(), program=()):
     return machines[key]
 
 
-def findings(program, imported, firmware, named=True):
+def findings(program, imported, firmware):
     """The entries of KNOWN that together explain what is wrong, none of them needless, or None."""
-    needed = [f for f, on in KNOWN.items() if firmware in on and (named or f != "F93")
-              and any(re.search(on[firmware].needs, line) for line in program)]
+    needed = [f for f, on in KNOWN.items() if firmware in on and any(re.search(on[firmware].needs, line) for line in program)]
 
     def explain(some):
         return not wrong(compare(program, imported, machine_for(firmware, tuple(some), program)))
