@@ -34,7 +34,7 @@ show parts of points 2 and 3 today: the open defects, the wrong answers and the 
 | #424 | F93: a rewrite with a firmware profile keeps the filament of a file that states no `E` mode | done, #430 |
 | #432 | The product is a check of printer G-code before printing; ADR 0004 accepted | done, #433 |
 | #431 | Import forgets what a command may change (F32, F56, part of F57). Reviewed and not merged: its repair comes with the move of import | waits |
-| #434 | One machine state: `read` and `step`, compared with the machine model after every line (ADR 0004, step 4) | running |
+| #434 | One machine state: `read` and `step`, compared with the machine model after every line (ADR 0004, step 4) | done, #435 |
 | #391 | Follow-ups from the rewrite review | waits |
 
 **The order of the work** (owner, 2026-12-30): the machine state of [ADR 0004](adr/0004-program-ir.md), compared with the
