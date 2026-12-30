@@ -18,6 +18,7 @@ known, a value that all tools have is that of the active one.
 """
 import math
 import re
+from functools import lru_cache
 from typing import NamedTuple
 
 from interpreter import AXES, NUMBER, Move, Printer, Refuse, Stop, Unknown, known, lift, load
@@ -280,7 +281,7 @@ NOT_COMPARED = {"dwell_s": "the table has no time"}
 RESULT = {
     "toolpath": "`compare` for the segments, `result` for the rest",
     "source_lines": "`result`", "segment_source_lines": "`compare`", "source_line_segments": "`result`",
-    "unmodeled_commands": "`compare` for the line, `result` for the text",
+    "unmodeled_commands": "`unreported` for what is missing, `result` for the text",
     "two_amounts": "not public: by the filament, once each firmware is named",
     "unclear_lines": "not public: by the lines reported, once each firmware is named",
     "context": "not public: by the rewrite",
@@ -304,6 +305,41 @@ def result(program, imported):
             yield left["source_line"], "unmodeled_commands", (left["command"], left["raw"]), text
     for segment, line in zip(path["segments"], imported["segment_source_lines"]):
         yield from ((line, field, segment[field], None) for field in NEVER_CLAIMED if segment.get(field) is not None)
+
+
+# The commands that import applies, with the words that it may leave without a report, because `compare` holds what they
+# do. A line with anything else must be reported, so a command that is new to the programs must be too.
+NUMBER_WORD = r"\s*[-+]?(\d+\.?\d*|\.\d+)\s*"
+APPLIED = {"G0*[01]": "XYZEF", "G0*[23]": "XYZEFIJR", "G20|G21|G90|G91|M82|M83": "", "G92": "XYZE", "M106": "SPTR", "M107": "P",
+           "M10[49](?=.*[SR])": "SRTF", "M221(?=.*S)": "S", r"T-?\d+": ""}
+APPLIED_LINE = re.compile(r"\s*(N\d+\s*)?((%s)\s*)+(\*\d+\s*)?" % "|".join(
+    rf"({name})(?!\d)\s*" + (f"([{words}]{NUMBER_WORD})*" if words else "") for name, words in APPLIED.items()), re.I)
+# The open findings by which import neither applies a line nor reports it, the first that fits: {finding: which lines}
+SILENT = {
+    "F81": lambda line, mill: re.search(r"\*\d+\s*\S", line),
+    "F82": lambda line, mill: re.search(r"M221.*D\d", line, re.I),
+    "F94": lambda line, mill: re.match(r"\s*X", line),
+    "F78": lambda line, mill: mill and len(re.findall(r"[GMT]\d+", line, re.I)) > 1,
+    "F75": lambda line, mill: re.search(r"[A-Z](?![-+.\d])", line, re.I) and re.match(r"\s*(N\d+\s*)?[GMT]\d", line, re.I) and all(
+        re.fullmatch(r"G0*[0-3]|G2[01]|G9[0-2]|M8[23]|M10[4679]|M221|T\d+", name) for name in re.findall(r"[GMT]\d+", line.upper())),
+}
+
+
+@lru_cache(None)
+def silent(text, mill):
+    """None if import may take this line without a report, else the findings by which it does, which may be none."""
+    line = text.split(";")[0]
+    if not line.strip() or APPLIED_LINE.fullmatch(line):
+        return None
+    return next(((finding,) for finding, fits in SILENT.items() if fits(line, mill)), ())
+
+
+def unreported(program, imported):
+    """(line, its text, findings) of every line that import neither applies nor reports."""
+    mill, reported = is_mill(program), {left["source_line"] for left in imported["unmodeled_commands"]}
+    for number, text in enumerate(program, 1):
+        if number not in reported and (why := silent(text, mill)) is not None:
+            yield number, text, why
 
 
 def judge(claim, value):
@@ -432,6 +468,7 @@ CONTROLS = {
     "the centre of an arc is 50 mm off": change(14, "centre", [60.0, 5.0]),
     "a move has a width that nobody said": change(9, "width", 0.4),
     "a source line is another one": lambda i: {**i, "source_lines": [*i["source_lines"][:-1], "M400"]},
+    "a report is missing": lambda i: {**i, "unmodeled_commands": i["unmodeled_commands"][1:]},
     "a line leads to another segment": lambda i: {**i, "source_line_segments": [0, *i["source_line_segments"][1:]]},
 }
 
@@ -441,14 +478,14 @@ def missed_controls(imported):
     def truth(line, **values):
         right["toolpath"]["segments"][right["segment_source_lines"].index(line)] |= values
     right = {**imported, "toolpath": {**imported["toolpath"], "segments": [dict(s) for s in imported["toolpath"]["segments"]]},
-             "unmodeled_commands": []}
+             "unmodeled_commands": [{"source_line": n, "command": BASE[n - 1].split()[0], "raw": BASE[n - 1]} for n in (10, 12)]}
     truth(9, start=[10.0, 10.0, 0.3], end=[26.0, 10.0, 0.3], length=16.0)
     truth(11, start=[None] * 3, end=[None] * 3, length=0.0)
     truth(13, start=[None] * 3, end=[5.0, 5.0, 5.0], speed=600.0, length=0.0)
     truth(14, speed=600.0)
 
     def noticed(said):
-        return wrong(compare(BASE, said, machine_for("marlin"))) or next(result(BASE, said), None)
+        return wrong(compare(BASE, said, machine_for("marlin"))) or next(result(BASE, said), None) or next(unreported(BASE, said), None)
     if noticed(right):
         yield f"the truth is not right: {noticed(right)}"
     for what, control in CONTROLS.items():

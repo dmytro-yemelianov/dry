@@ -62,6 +62,14 @@ class Import(unittest.TestCase):
         self.assertEqual(imports.wrong(found(program, engine, "klipper"))[:3], (4, "the end", "wrong"))
         self.assertEqual(imports.findings(program, engine, "klipper"), ("F83",))
 
+    def test_only_what_import_is_known_to_apply_goes_without_a_report(self):
+        for line in ("G1 X1 E.5 F600", "N3 g01x1y-2*7", "G92", "M106", "M104 T1 S0 G90", "T-1", " ; M9999", "G1 X1 ; M9999"):
+            self.assertIsNone(imports.silent(line, False), line)
+        for line in ("M204 S500", "M9999", "M104", "M104 T1", "M221", "G1 X1 H1", "G28", "START_PRINT", "G4 P1", "M1040 S1", "G90 M9999"):
+            self.assertEqual(imports.silent(line, False), (), line)
+        self.assertEqual([*imports.unreported(["G21", "M204 S5"], {"unmodeled_commands": []})], [(2, "M204 S5", ())])
+        self.assertEqual([*imports.unreported(["G21", "M204 S5"], {"unmodeled_commands": [{"source_line": 2}]})], [])
+
     def test_a_remembered_machine_does_what_a_new_one_does(self):
         machine = Remembered(imports.Import("marlin"))
         for program in (START, [*START, "G28", "G1 X1 E1"], [*START, "M600", "G1 X1 E1"], [*START, "G28", "G1 X1 E1"]):
@@ -112,6 +120,14 @@ class Rewrite(unittest.TestCase):
             (what, why), = rewrites.other_lines(program, wrong)
             self.assertIsNone(why, what)
 
+    def test_a_rewrite_adds_only_what_it_writes_and_copies_a_line_once_and_in_its_place(self):
+        program = ["M83", "M400", "M105", "G1 X10 E1"]
+        right = ["M83 ;@0", "M400 ;@1", "M105 ;@2", "G21", "G90", "G92 E0.5", "M221 S95", "G1 F600 X10 E1"]
+        self.assertEqual(rewrites.other_lines(program, right), [])
+        for wrong in ([*right, "M84"], [*right, "M105 ;@2"], [right[0], right[2], right[1], *right[3:]], [*right, "G28"]):
+            (what, why), *_ = rewrites.other_lines(program, wrong)
+            self.assertIsNone(why, what)
+
     def test_the_mode_of_e_that_a_profile_assumes_is_f93_and_only_with_a_profile(self):
         program = ["G92 E0", "G1 X0 Y0 Z0 F600", "G1 X10 E1", "G1 X20 E2", "G1 X30 E3"]
         rewrite = {"safe": ["G92 E0 ;@0\nM83\nG1 X0 Y0 Z0 F600\nG1 X10 E1\nG1 X20 E2\nG1 X30 E3\n"]}
@@ -137,16 +153,18 @@ class Findings(unittest.TestCase):
     def test_only_open_findings_explain(self):
         log = (ROOT / "docs/findings.md").read_text(encoding="utf-8")
         state = {row.split("|")[1].strip(): row.rsplit("|", 2)[1].strip() for row in re.findall(r"^\| F\d+ .*\|$", log, re.M)}
-        for finding in {*imports.KNOWN, *rewrites.KNOWN}:
+        for finding in {*imports.KNOWN, *imports.SILENT, *rewrites.KNOWN, *rewrites.ADDED, *rewrites.LOST}:
             self.assertTrue(state.get(finding, "").startswith("open"), f"{finding}: {state.get(finding)}")
 
     def test_a_new_and_a_stale_one_are_faults(self):
         listed = {f"{part}: {finding} {firmware}": 1 for part, module in (("import", imports), ("rewrite filament", rewrites))
                   for finding, on in module.KNOWN.items() for firmware in on}
+        listed |= dict.fromkeys([f"import reports: {f} any" for f in imports.SILENT]
+                                + [f"rewrite lines: {f} any" for f in (*rewrites.ADDED, *rewrites.LOST)], 1)
         self.assertEqual([*tool.unexplained_or_stale(listed)], [])
-        del listed["import: F32 rrf"]
+        del listed["import: F32 rrf"], listed["import reports: F75 any"]
         listed["import: NEW rrf"] = 2
-        self.assertEqual(len([*tool.unexplained_or_stale(listed)]), 2)
+        self.assertEqual(len([*tool.unexplained_or_stale(listed)]), 3)
 
 
 class Cells(unittest.TestCase):

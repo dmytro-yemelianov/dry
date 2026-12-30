@@ -32,6 +32,7 @@ FIRMWARES = ("klipper", "marlin", "rrf")
 MODES = {"plain": [], "optimize": ["--optimize"], "safe": ["--mode", "safe"], "balanced": ["--mode", "balanced"],
          "max": ["--mode", "max"]}
 PLAIN = re.compile(r"\s*(N\d+\s*)?G0*[0-3](\s*[XYZEFIJ]\s*[-+.\d]+)*\s*(\*\d+)?", re.I)  # motion that a rewrite may write otherwise
+WRITTEN = re.compile(r"G[0-3]( [XYZEFIJ]-?[\d.]+)*|G2[01]|G9[01]|M8[23]|G92 E-?[\d.]+|M221 S[\d.]+")  # what a rewrite adds
 KINDS = ("print: ", "e: ", "beside: ", "neutral: ")
 MARK = re.compile(r" ;@(\d+)$")
 FILAMENT = 2e-6  # mm, of one word; rewrite writes six decimals
@@ -72,6 +73,7 @@ KNOWN = {
     "F93": {"klipper": Reading(e_mode="relative"), "rrf": Reading(e_mode="relative")},
     "F94": dict.fromkeys(FIRMWARES, Reading(modal=True)),
 }
+ADDED = {"F95": re.compile(r"F[\d.]+")}  # lines that rewrite writes and no firmware reads
 LOST = {"F94": re.compile("X.*")}  # lines that rewrite takes for motion, though no firmware does
 
 
@@ -335,13 +337,22 @@ ASPECTS = {"filament": difference, "other": other_difference}
 
 
 def other_lines(program, rewritten):
-    """[(what, findings or None)] of the first line that is not plain motion and does not stand in the rewrite as it was."""
+    """[(what, findings or None)] of the first line that is not plain motion and does not stand in the rewrite as it was,
+    and of the first that the rewrite adds or copies again or elsewhere."""
+    out, last = [], -1
+    for line in rewritten:
+        mark = MARK.search(line)
+        if mark and int(mark[1]) <= last or not mark and not WRITTEN.fullmatch(line):
+            why = tuple(finding for finding, added in ADDED.items() if added.fullmatch(line))
+            out = [(f"{line} is added", why or None)]
+            break
+        last = int(mark[1]) if mark else last
     copied = {int(mark[1]): line[:mark.start()] for line in rewritten if (mark := MARK.search(line))}
     for n, line in enumerate(program):
         if copied.get(n, line if PLAIN.fullmatch(line) else None) != line:
             why = tuple(finding for finding, lost in LOST.items() if n not in copied and lost.fullmatch(line))
-            return [(f"line {n}: {copied.get(n, 'nothing')} instead of {line}", why or None)]
-    return []
+            return [*out, (f"line {n}: {copied.get(n, 'nothing')} instead of {line}", why or None)]
+    return out
 
 
 def findings(source, rewritten, firmware, mode, compare, named):
@@ -409,10 +420,17 @@ CONTROLS = {
 }
 
 
+COPIED = ("M204 S500", "M400", "M73 P5", "M117 hi", "G4 P500", "M105")  # each is lost, copied twice and added
+
+
 def missed_controls():
-    for command in ("M204 S500", "M400", "M73 P5", "M117 hi", "G4 P500", "M105"):
+    for command in COPIED:
         if not other_lines(["M83", command, "G1 X10 E1"], ["M83 ;@0", "G1 X10 E1"]):
             yield f"{command} is lost"
+        if not other_lines(["M83", command, "G1 X10 E1"], ["M83 ;@0", f"{command} ;@1", f"{command} ;@1", "G1 X10 E1"]):
+            yield f"{command} is copied twice"
+        if not other_lines(["M83", "G1 X10 E1"], ["M83 ;@0", command, "G1 X10 E1"]):
+            yield f"{command} is added"
     for what, (lines, wrong, mode, aspect) in CONTROLS.items():
         source = marked(lines)
         if not any(ASPECTS[aspect](run(source, f), run(wrong, f), mode) for f in FIRMWARES):

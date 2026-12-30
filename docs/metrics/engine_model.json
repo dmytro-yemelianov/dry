@@ -1,6 +1,7 @@
 {
  "compared": {
   "import: files refused": 12290,
+  "import: lines reported": 38483,
   "import: values reported": 88288,
   "import: values right": 5834585,
   "import: values unknown": 210593,
@@ -10,6 +11,11 @@
   "rewrite: rewrites refused": 6800
  },
  "known": {
+  "import reports: F75 any": 580,
+  "import reports: F78 any": 87,
+  "import reports: F81 any": 129,
+  "import reports: F82 any": 32,
+  "import reports: F94 any": 31,
   "import without a name: F32 klipper": 4,
   "import without a name: F32 rrf": 4,
   "import without a name: F56 klipper": 1,
@@ -113,6 +119,7 @@
   "rewrite filament: F94 rrf": 98,
   "rewrite lines with a profile: F94 any": 20,
   "rewrite lines: F94 any": 100,
+  "rewrite lines: F95 any": 10,
   "rewrite other with a profile: F63 rrf": 2,
   "rewrite other with a profile: F81 klipper": 8,
   "rewrite other with a profile: F81 rrf": 16,

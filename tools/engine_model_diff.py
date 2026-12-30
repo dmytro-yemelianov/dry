@@ -7,7 +7,7 @@
     tools/engine_model_diff.py RUNNER DRY --table     everything, and every cell of the table with its state
     tools/engine_model_diff.py RUNNER DRY --write     the same, and writes the figures into docs/metrics/engine_model.json
 
-RUNNER is target/debug/examples/run_programs (`cargo build -p dry-core --example run_programs`), which imports and rewrites
+RUNNER is target/release/examples/run_programs (`cargo build --release -p dry-core --example run_programs`), which imports and rewrites
 all programs in one process; DRY is the dry binary, and what it says of every SAMPLE-th program must be the same, with a
 profile too for some of them and for programs of which the profile changes the answer.
 
@@ -36,9 +36,10 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -63,16 +64,27 @@ class Engine:
 
     def __init__(self, runner):
         self.process = subprocess.Popen([runner], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.seconds = 0  # that it took to answer
 
     def __call__(self, lines, rewrite):
+        began = time.perf_counter()
         self.process.stdin.write(json.dumps([rewrite, "\n".join(lines) + "\n"]) + "\n")
         self.process.stdin.flush()
-        return json.loads(self.process.stdout.readline())
+        answer = self.process.stdout.readline()
+        self.seconds += time.perf_counter() - began
+        return json.loads(answer)
 
 
 def start(runner):
     global engine
     engine = Engine(runner)
+
+
+def timed(work, job):
+    """The result of the work, the seconds it took, and how many of them the engine took."""
+    began, waited = time.perf_counter(), engine.seconds
+    result = work(job)
+    return result, time.perf_counter() - began, engine.seconds - waited
 
 
 def judge(job):
@@ -89,6 +101,9 @@ def judge(job):
         for imported in filter(None, (unnamed, *named)):
             for line, field, claim, truth in imports.result(text, imported):
                 found.append(("import result", "any", f"line {line}: {field} is {claim}, not {truth}", None))
+            counts["import: lines reported"] += len(imported["unmodeled_commands"])
+            for line, what, why in imports.unreported(text, imported):
+                found.append(("import reports", "any", f"line {line} is not applied and not reported: {what}", why or None))
         for firmware, own in zip(FIRMWARES, named):
             for how, imported in (("", own or unnamed), (" without a name", own and unnamed)):
                 if not imported:
@@ -341,8 +356,8 @@ def differs_from_cli(dry, ask, programs, profile=True, flavors=("", "klipper", "
     return None
 
 
-def all_cli_faults(dry, runner, programs):
-    ask, faults = Engine(runner), []
+def all_cli_faults(dry, programs):
+    ask, faults = engine, []
     chosen = told_by_the_profile(ask, programs)
     wrong = differs_from_cli(dry, ask, programs[::SAMPLE], flavors=("",)) or differs_from_cli(
         dry, ask, [*programs[::SAMPLE * 10], *chosen.values()])
@@ -365,6 +380,9 @@ def unexplained_or_stale(listed):
             for firmware in on:
                 if not any(one.startswith(part) and one.endswith(f": {finding} {firmware}") for one in listed):
                     yield f"{part}: {finding} explains nothing on {firmware}, so its entry in KNOWN must go"
+    for part, lines in (("import reports", imports.SILENT), ("rewrite lines", rewrites.ADDED | rewrites.LOST)):
+        yield from (f"{part}: {finding} explains nothing, so its entry must go" for finding in lines
+                    if f"{part}: {finding} any" not in listed)
 
 
 def show(name, program):
@@ -393,19 +411,25 @@ def main(argv):
     if wanted:
         start(runner)
         return show(*programs[0])
-    faults, counts, listed, shown = [], Counter(), Counter(), 0
+    faults, counts, listed, shown, seconds, began = [], Counter(), Counter(), 0, [], time.perf_counter()
     with ProcessPoolExecutor(min(4, os.cpu_count() or 1), initializer=start, initargs=(runner,)) as pool:
-        cli = pool.submit(all_cli_faults, dry, runner, programs)
-        judged_cells = pool.map(judge_cells, cell_jobs(programs))
-        for (name, _), (number, found) in zip(programs, pool.map(judge, programs, chunksize=256)):
-            counts += number
+        cli = pool.submit(timed, partial(all_cli_faults, dry), programs)
+        judged_cells = pool.map(partial(timed, judge_cells), cell_jobs(programs))
+        for (name, _), ((number, found), *took) in zip(programs, pool.map(partial(timed, judge), programs, chunksize=256)):
+            seconds.append(("programs", *took))
+            counts.update(number)
             for part, firmware, what, why in found:
                 listed.update(f"{part}: {finding} {firmware}" for finding in why or ["NEW"])
                 if not why and shown < SHOWN:
                     shown += 1
                     print(f"DIFFERENT: {name}: {part}: {firmware}: {what}")
-        states = [cell for some in judged_cells for cell in some]
-        faults += cli.result()
+        states = []
+        for some, *took in judged_cells:
+            seconds.append(("cells", *took))
+            states += some
+        wrong, *took = cli.result()
+        seconds.append(("CLI", *took))
+        faults += wrong
     figures = {"compared": dict(sorted(counts.items())), "known": dict(sorted(listed.items())), "cells": {}}
     for part in ("import", "rewrite"):
         for kind, name in (("cell", "cells"), ("rule", "rules")):
@@ -422,8 +446,12 @@ def main(argv):
         faults.append(f"IMPORT REFUSES the program of its controls: {base['error']}")
     missed = [*(imports.CONTROLS if "error" in base else imports.missed_controls(base)), *rewrites.missed_controls()]
     faults += [f"NOT NOTICED: {what}" for what in missed]
-    number = len(imports.CONTROLS) + len(rewrites.CONTROLS)
+    number = len(imports.CONTROLS) + len(rewrites.CONTROLS) + 3 * len(rewrites.COPIED)
     print(f"{number - len(missed)} of {number} wrong answers were noticed")
+    for phase in ("programs", "cells", "CLI"):
+        total, waited = (sum(one[n] for one in seconds if one[0] == phase) for n in (1, 2))
+        print(f"{phase}: {total:.0f} s over all processes, {waited:.0f} of them in the runner")
+    print(f"{time.perf_counter() - began:.0f} s in all")
     if "--write" in options and not faults:
         FIGURES.write_text(json.dumps(figures, indent=1) + "\n")
     elif not FIGURES.is_file() or json.loads(FIGURES.read_text()) != figures:
