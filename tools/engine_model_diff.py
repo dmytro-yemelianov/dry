@@ -479,7 +479,7 @@ def main(argv):
     counts = Counter({what: number for what, number in counts.items() if what not in verified})
     limits = {state: sum(n for (_, _, is_), n in verified.items() if is_.split(":")[0] == state)
               for state in ("broken", "kept", "honest", *reviews.WRONG)}
-    figures = {"compared": dict(sorted(counts.items())), "limits": limits, "wrong": dict(sorted(wrong_answers.items())),
+    figures = {"programs": len(programs), "compared": dict(sorted(counts.items())), "limits": limits, "wrong": dict(sorted(wrong_answers.items())),
                "known": dict(sorted(listed.items())), "cells": {}}
     for part in ("import", "rewrite"):
         for kind, name in (("cell", "cells"), ("rule", "rules")):

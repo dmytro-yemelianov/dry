@@ -4,6 +4,7 @@ import copy
 import base64
 import importlib.util
 import io
+import json
 import tempfile
 import unittest
 from contextlib import redirect_stderr
@@ -45,7 +46,7 @@ def data():
         "corpus": [{"slicer": "OrcaSlicer 2.4", "printer_profile": "A"}, {"slicer": "OrcaSlicer 2.5", "printer_profile": "B"}],
         "engine_model": {"cells": {"import cells": {"violates": 2, "unknown": 3, "agrees": 4, "not checked": 5}},
                          "limits": {"broken": 7, "kept": 9, "honest": 1, "MISSED": 2, "false": 3, "guessed": 4},
-                         "wrong": {"import": 5, "verify": 1}, "known": {"import: F1 klipper": 5, "verify MISSED: F1 rrf": 2}},
+                         "programs": 50, "wrong": {"import": 5, "verify": 1}, "known": {"import: F1 klipper": 5, "verify MISSED: F1 rrf": 2}},
         "plan": {"first_card": 12,
                  "steps": [{"id": "P0", "what": "measure", "kind": "measure", "cards": [10], "findings": []},
                            {"id": "P1", "what": "repair", "kind": "repair", "cards": [12], "findings": ["F1"]},
@@ -56,7 +57,7 @@ def data():
                    "main_ci": {"commit": "a", "jobs": {"core": "success", "klipper (x)": "success", "z": "skipped"}},
                    "pull_requests": {"11": {"opened": "2026-12-29T01:00:00Z", "merged": "2026-12-29T01:25:00Z",
                                             "first_commit": "2026-12-29T00:45:00Z", "added": 10, "removed": 5, "open_defects": 2,
-                                            "engine": {"wrong": {"import": 9}, "findings": {"F1": 10}}, 
+                                            "engine": {"programs": 40, "wrong": {"import": 9}, "findings": {"F1": 10}}, 
                                             "plan": [{"id": "P0", "kind": "measure", "findings": []}, {"id": "P1", "kind": "repair", "findings": ["F1"]}],
                                             "runs": [run("CI", 5), run("image", 22)]}}}}
 
@@ -108,6 +109,18 @@ class Plan(unittest.TestCase):
         d["plan"]["steps"][1]["kind"] = "measure"
         d["board"][1].update(state="done", pr=13)
         self.assertFalse(self.step(d, "P1")["done"])
+
+    def test_a_file_that_a_merge_did_not_have_is_not_an_error_and_any_other_failure_is(self):
+        real = metrics.gh
+        self.addCleanup(setattr, metrics, "gh", real)
+        for code, fails in (("404", False), ("500", True)):
+            def gh(*args):
+                raise RuntimeError(f"gh api x: gh: no (HTTP {code})")
+            metrics.gh = gh
+            if fails:
+                self.assertRaises(RuntimeError, metrics.saved_at, "m")
+            else:
+                self.assertEqual(metrics.saved_at("m"), {"engine": None, "plan": None})
 
     def test_only_one_step_is_now(self):
         d = data()
@@ -178,6 +191,9 @@ class Plan(unittest.TestCase):
         self.refused(change(lost), "step P1 was in the plan as 'repair' and is 'gone'")
         self.refused(change(lambda d, s: s[1].update(id="P1a")), "step P1 was in the plan")
         self.refused(change(lambda d, s: s[1].update(kind="measure")), "and is 'measure'")
+        self.refused(change(lambda d, s: s.append(s[0] | {"id": "P9", "cards": [12]})), "P9: a step that measures cannot be added")
+        self.refused(change(lambda d, s: (s[1]["findings"].append("F4"), d["findings"][3].update(note="fixed, #1, see #13"), d["cards"].append({"issue": 12, "pr": 13}))),
+                     "F4 is in the plan and 'fixed, #1, see #13'")
         self.refused(change(lambda d, s: s[2].update(id="P1")), "step P1 is in the plan more than once")
         self.refused(change(lambda d, s: s[1]["findings"].append("F4")), "F4 is in the plan and 'fixed, #11; see F1', but")   # #11 only measured
 
@@ -196,13 +212,14 @@ class Plan(unittest.TestCase):
         page = metrics.render_plan(data())
         self.assertIn("**Done:** 1 of 4 steps; 0 of 1 findings", page)
         self.assertIn("**Now:** P1 repair.\n- **Next:** P2 more files.", page)
-        self.assertIn("9 at the start (after #11), 6 now: import 5, verify 1.", page)
+        self.assertIn("9 at the start (after #11), 6 now.", page)
+        self.assertIn("| the start | 40 | import 9 |\n| now | 50 | import 5, verify 1 |", page)
         self.assertIn("| P1 | repair | #12 | 0 of 1 | 10 | 7 | F1 | **now** |", page)
         self.assertIn("| #10 | 0 | 0 | 9: import 9 |", page)
         self.assertIn("because they are gaps, tests or questions: F2, F3.", page)
         d = data()
         d["engine_model"].update(known={}, wrong={})
-        d["github"]["pull_requests"]["11"]["engine"] = {"wrong": {}, "findings": {}}
+        d["github"]["pull_requests"]["11"]["engine"] = {"programs": 40, "wrong": {}, "findings": {}}
         page = metrics.render_plan(d)
         self.assertIn("| 0 of 1 | not measured | not measured | F1 (not measured) |", page)
         self.assertIn("| #10 | 0 | 0 | 0: 0 |", page)
@@ -419,10 +436,12 @@ class Collect(unittest.TestCase):
             if url.endswith("?ref=c11"):
                 return {"content": base64.b64encode(Changes.HEAD.encode()).decode()}
             if "plan.json" in url:
-                raise RuntimeError("gh api x: gh: Not Found (HTTP 404)")
+                self.assertTrue(url.endswith("?ref=c12"))
+                return {"content": base64.b64encode(json.dumps({"first_card": 1, "steps": [{"id": "P1", "what": "x", "kind": "repair", "cards": [2],
+                                                                                            "findings": ["F1"]}]}).encode()).decode()}
             if "engine_model.json" in url:
                 self.assertTrue(url.endswith("?ref=c12"))
-                return {"content": base64.b64encode(b'{"wrong": {"import": 2}, "known": {"import: F1 rrf": 2, "import reports: F1 any": 1, "rewrite lines: F2 any": 4}}').decode()}
+                return {"content": base64.b64encode(b'{"programs": 7, "wrong": {"import": 2}, "known": {"import: F1 rrf": 2, "import reports: F1 any": 1, "rewrite lines: F2 any": 4}}').decode()}
             if "/contents/" in url:
                 self.assertTrue(url.endswith("?ref=c12"))
                 return {"content": base64.b64encode(FINDINGS.encode()).decode()}
@@ -439,7 +458,8 @@ class Collect(unittest.TestCase):
         finally:
             metrics.gh = real
         self.assertEqual(list(got["pull_requests"]), ["10", "11", "12"])
-        changed = {"found": ["F1", "F2", "F4", "F5"], "fixed": ["F4"], "engine": {"wrong": {"import": 2}, "findings": {"F1": 3, "F2": 4}}, "plan": None}
+        changed = {"found": ["F1", "F2", "F4", "F5"], "fixed": ["F4"], "engine": {"programs": 7, "wrong": {"import": 2}, "findings": {"F1": 3, "F2": 4}},
+                   "plan": [{"id": "P1", "kind": "repair", "findings": ["F1"]}]}
         self.assertEqual(got["pull_requests"]["10"], {"kept": True, "open_defects": 1} | changed)
         self.assertEqual(got["pull_requests"]["11"], changed | {"kept": True, "open_defects": 4, "engine": "saved", "plan": "saved"})
         self.assertEqual({k: got["pull_requests"]["12"][k] for k in ("found", "fixed", "engine", "plan", "full_checks")},

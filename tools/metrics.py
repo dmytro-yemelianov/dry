@@ -146,7 +146,7 @@ def baseline(d):
 
 
 def engine_of(model):
-    return {"wrong": model.get("wrong"), "findings": dict(sorted(differences(model).items()))}
+    return {"programs": model.get("programs"), "wrong": model.get("wrong"), "findings": dict(sorted(differences(model).items()))}
 
 
 def outline(steps):
@@ -185,9 +185,10 @@ def plan_problems(d):
     began = baseline(d)[2]
     began_in, now_in = step_of(began), {s["id"]: s["kind"] for s in steps}
     out += [f"step {s['id']} was in the plan as '{s['kind']}' and is '{now_in.get(s['id'], 'gone')}'" for s in began if now_in.get(s["id"]) != s["kind"]]
+    out += [f"step {s['id']}: a step that measures cannot be added to the plan" for s in steps if s["kind"] == "measure" and s["id"] not in {b["id"] for b in began}]
     ours = {c["pr"] for c in d["cards"] if c["issue"] in {i for s in steps if s["kind"] == "repair" for i in s["cards"]}}
     out += [f"{f['id']} is in the plan and '{f['note']}', but that is not the pull request of a repair of the plan" for f in d["findings"]
-            if f["state"] == "fixed" and f["id"] in step_of(steps) and not ours & {int(n) for n in re.findall(r"#(\d+)", f["note"])}]
+            if f["state"] == "fixed" and f["id"] in step_of(steps) and not ours & {int(n) for n in re.findall(r"#(\d+)", f["note"])[:1]}]
     out += [f"{i} is marked fixed, but {left[i]} answers of the engine are still wrong because of it ({ENGINE_MODEL})"
             for i in state if state[i] == "fixed" and left[i]]
     for what, listed in (("step ", [s["id"] for s in steps]), ("", [f for s in steps for f in s["findings"]]), ("card #", [c for s in steps for c in s["cards"]])):
@@ -229,8 +230,12 @@ def render_plan(d):
              f"- **Done:** {sum(s['done'] for s in steps)} of {len(steps)} steps; {len(ids - open_)} of {len(ids)} findings of the plan repaired.",
              f"- **Now:** {todo[0]['id']} {todo[0]['what']}.",
              f"- **Next:** {todo[1]['id']} {todo[1]['what']}.",
-             f"- **Wrong answers of the engine:** {total(start['wrong'])} at the start ({f'after #{since}' if since else 'now'}), {total(model['wrong'])} now: "
-             f"{parts(model['wrong'])}.", "",
+             f"- **Wrong answers of the engine:** {total(start['wrong'])} at the start ({f'after #{since}' if since else 'now'}), {total(model['wrong'])} now.",
+             "",
+             "| Compared on | Programs | Wrong answers by part |", "|---|---|---|",
+             f"| the start | {start['programs']} | {parts(start['wrong'])} |", f"| now | {model['programs']} | {parts(model['wrong'])} |", "",
+             "Compare the two only for the same number of programs and the same parts: more programs, or a part or finding that was not",
+             "measured before, raise the number without a new defect, and fewer programs lower it without a repair.", "",
              "| Step | What | Cards | Repaired | Share of the wrong answers, start | Now | Still open | State |", "|---|---|---|---|---|---|---|---|"]
     for s in steps:
         cards = ", ".join(f"#{c}" + (" done" if c in s["merged"] else "") for c in s["cards"]) or "none yet"
