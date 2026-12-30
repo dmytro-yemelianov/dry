@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FINDINGS, STATUS, PAGE = "docs/findings.md", "docs/status.md", "docs/metrics.md"
 SYSTEM = "docs/system.md"
 RECORDS, GITHUB = "docs/metrics/records.json", "docs/metrics/github.json"
+ENGINE_MODEL = "docs/metrics/engine_model.json"  # written by tools/engine_model_diff.py --write
 CORPUS = "conformance/slicer-corpus/MANIFEST.json"
 LAST = 5   # pace and review are read over the latest cards, so that an old habit does not hide a change
 GH_TIMEOUT = 60   # seconds for one call
@@ -103,7 +104,7 @@ def load(root=ROOT):
             + [f"{SYSTEM}: {x}" for x in unread(system, ITEM)],
             "requirements": requirements(system),
             "corpus": json.loads(read(CORPUS))["files"], "cards": json.loads(read(RECORDS))["cards"],
-            "github": json.loads(read(GITHUB))}
+            "github": json.loads(read(GITHUB)), "engine_model": json.loads(read(ENGINE_MODEL))}
 
 
 def rounds(card, github):
@@ -236,6 +237,10 @@ def figures(d):
     add("Quality", "Slicer files checked", str(len(files)), "20", len(files) >= 20)
     add("Quality", "Slicers they come from", f"{len(slicers)} ({', '.join(slicers)})", "3", len(slicers) >= 3)
     add("Quality", "Printers they are for", f"{len(printers)}", "3", len(printers) >= 3)
+    for part, tally in d["engine_model"]["cells"].items():
+        said = ", ".join(f"{tally[state]} {word}" for state, word in (
+            ("agrees", "agree"), ("unknown", "honestly unknown"), ("violates", "violate a finding")))
+        add("Quality", f"Machine model: {part} compared", f"{sum(tally.values()) - tally['not checked']} of {sum(tally.values())}: {said}")
     jobs = gh["main_ci"]["jobs"]
     klipper = [c for n, c in sorted(jobs.items()) if n.startswith("klipper")]
     add("Quality", "Klipper reads the files the same before and after a rewrite, on main",

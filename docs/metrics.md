@@ -12,15 +12,19 @@ Full checks: runs of `card.py check`, those that stopped at a cheap step or were
 
 | Figure | Now | Target | Met |
 |---|---|---|---|
-| Known, reproduced, still open defects | 24 (F32, F33, F34, F37, F43, F54, F55, F56, F57, F58, F59, F69, F71, F72, F73, F75, F77, F78, F79, F81, F82, F83, F86, F87) | 0 | **no** |
-| Change of that number over the last 5 cards | +15 | below 0 | **no** |
+| Known, reproduced, still open defects | 29 (F32, F33, F34, F37, F43, F54, F55, F56, F57, F58, F59, F69, F71, F72, F73, F75, F77, F78, F79, F81, F82, F83, F86, F87, F89, F90, F91, F92, F93) | 0 | **no** |
+| Change of that number over the last 5 cards | +20 | below 0 | **no** |
 | Other open findings (gaps, tests, not reproduced) | 20 |  |  |
 | Fixed findings | 17 |  |  |
-| Requirements with a test and no open finding, of all | 13 of 44 |  |  |
+| Requirements with a test and no open finding, of all | 12 of 44 |  |  |
 | Open core findings not linked to a requirement | 2 (F36, F40) |  |  |
 | Slicer files checked | 7 | 20 | **no** |
 | Slicers they come from | 1 (OrcaSlicer) | 3 | **no** |
 | Printers they are for | 2 | 3 | **no** |
+| Machine model: import cells compared | 632 of 1065: 104 agree, 94 honestly unknown, 434 violate a finding |  |  |
+| Machine model: import rules compared | 32 of 69: 12 agree, 3 honestly unknown, 17 violate a finding |  |  |
+| Machine model: rewrite cells compared | 102 of 1065: 67 agree, 0 honestly unknown, 35 violate a finding |  |  |
+| Machine model: rewrite rules compared | 12 of 69: 6 agree, 0 honestly unknown, 6 violate a finding |  |  |
 | Klipper reads the files the same before and after a rewrite, on main | success | success | yes |
 | Jobs of ci.yml that do not block a merge | 0 | 0 | yes |
 | Cards accepted in the first review, last 5 cards | 0 of 5 |  |  |

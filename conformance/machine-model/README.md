@@ -17,7 +17,7 @@ derived from it, so the engine can be checked against it.
 python3 conformance/machine-model/check.py [SOURCES [-v]]       # with SOURCES it also looks up every cited line
 python3 conformance/machine-model/interpreter.py marlin FILE.gcode
 python3 conformance/machine-model/cases.py                      # how many programs; with a name, that program
-tools/rewrite_filament_diff.py target/debug/dry                 # does a rewrite push the filament of its source?
+tools/engine_model_diff.py target/debug/examples/run_programs target/debug/dry   # import and rewrite against the table
 tools/klipper_state_diff.py                                     # against the real Klipper; Linux only
 tools/klipper_state_diff.py --local KLIPPER_SOURCE              # against Klipper's files with stand-ins for the machine
 ```
@@ -76,7 +76,7 @@ two examples on two lines and on one line, in both orders; every three lines out
 factor or the tool; every three of 6 commands on one line; and every two of the 14 with a dozen ordinary lines between them.
 Two moves at the end show what is in force. The kinds `print`, `e`, `beside` (a move that
 pushes next to other commands on its line) and `neutral` (a command without effect on the state) go on with a print
-instead, and `tools/rewrite_filament_diff.py` puts them through `dry rewrite-gcode`. A test holds that every statement of the table is reached, and every condition
+instead. `tools/engine_model_diff.py` puts all of them through import and those four kinds through rewrite. A test holds that every statement of the table is reached, and every condition
 met and not met.
 **A missing case goes into the table or into `cases.py`, not into a script of one's own.**
 
