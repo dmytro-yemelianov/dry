@@ -68,7 +68,8 @@ and in every SDK. Do not run programs that earlier versions made with them (#386
   another amount there than Klipper and Marlin. `review-gcode`, `review-batch` and `explain` check limits with the amount of the
   firmware that the profile names, and `upload` with Klipper's, because it sends to Moonraker; it says so if the profile names
   another firmware. Without a named firmware both are checked: an error of only one is `not-checked`, unless the other firmware
-  has an error too. Rewrite keeps the line. An `M82` or `M83` beside a move with `E` is reported in CNC programs as well.
+  has an error too. So a file that breaks a limit in one reading only now exits 0 without a named firmware, where it exited 1
+  if that was the reading of Klipper and Marlin. A profile with a `flavor` avoids that. Rewrite keeps the line. An `M82` or `M83` beside a move with `E` is reported in CNC programs as well.
 - **`verify` and `review-gcode` no longer miss two unsafe moves.** An extruding `G0` below the minimum
   nozzle temperature is now a `cold-extrusion` error, as it already was for `G1`, so such a file now fails.
   The flow of a move cannot be checked against `--max-flow` when its start position is unknown, such as on

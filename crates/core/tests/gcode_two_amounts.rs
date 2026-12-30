@@ -179,15 +179,27 @@ fn errors_of_different_rules_on_each_firmware_stay_errors() {
         max_flow: None,
         ..contracts()
     };
-    let imported = import_gcode_with_map(source, &GcodeImportParams::default()).unwrap();
-    let report = imported.verify(&limits);
-    let messages: Vec<_> = (report.findings.iter())
-        .filter(|finding| finding.severity == Severity::Error)
-        .map(|finding| (finding.rule.as_str(), finding.message.as_str()))
-        .collect();
-    assert_eq!(messages.len(), 2, "{messages:?}");
-    assert_eq!(messages[0].0, "cold-extrusion");
-    assert!(messages[0].1.ends_with("(on Klipper and Marlin)"));
-    assert_eq!(messages[1].0, "retraction-distance");
-    assert!(messages[1].1.ends_with("(on RepRapFirmware)"));
+    // Both firmwares warn of a `G0` that pushes. That is no error that they agree on.
+    let warned = source
+        .replace("M104 S100", "M104 S200")
+        .replace("G0 X60", "G0 X60 E1\nM104 S100");
+    for (source, warnings) in [(source.to_string(), 0), (warned, 1)] {
+        let imported = import_gcode_with_map(&source, &GcodeImportParams::default()).unwrap();
+        let report = imported.verify(&limits);
+        let (errors, others): (Vec<_>, Vec<_>) = (report.findings.iter())
+            .map(|finding| {
+                (
+                    finding.severity,
+                    finding.rule.as_str(),
+                    finding.message.as_str(),
+                )
+            })
+            .partition(|(severity, ..)| *severity == Severity::Error);
+        assert_eq!(others.len(), warnings, "{others:?}");
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert_eq!(errors[0].1, "cold-extrusion");
+        assert!(errors[0].2.ends_with("(on Klipper and Marlin)"));
+        assert_eq!(errors[1].1, "retraction-distance");
+        assert!(errors[1].2.ends_with("(on RepRapFirmware)"));
+    }
 }

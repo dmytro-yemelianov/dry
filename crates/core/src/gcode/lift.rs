@@ -1693,6 +1693,8 @@ mod tests {
         }
         let wipe = "M82\nG1 X10 E5\nM83\nG1 E-.8\nG1 X20 E.7999\nM82\nG1 X30 E6\n";
         assert_eq!(reported(wipe).0, g1(7));
+        // One unit of the last decimal is the same amount, two are not.
+        assert_eq!(reported(&wipe.replace(".7999", ".79998")).0, g1(7));
         // The line has no `G`, so it is named by its `E`.
         let bare = "M83\nG1 X10 E5\nM82\nX20 E6\n";
         assert_eq!(reported(bare).0, vec![(4, "E6".to_string())]);

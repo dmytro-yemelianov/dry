@@ -446,6 +446,56 @@ fn a_review_judges_the_filament_of_the_firmware_in_the_profile() {
     }
 }
 
+/// The IR of `import-gcode` and the metrics of `rewrite-gcode` have the filament of the firmware in the profile.
+#[test]
+fn import_and_rewrite_count_the_filament_of_the_firmware_in_the_profile() {
+    let (name, gcode, limit, ..) = TWO_AMOUNTS[1];
+    let file = temp_path("two_amounts_import.gcode");
+    let rewritten = temp_path("two_amounts_import_rewritten.gcode");
+    std::fs::write(&file, gcode).unwrap();
+    // The last move pushes 0.04 mm on Klipper and Marlin and 2.04 mm on RepRapFirmware, after 2 mm.
+    for (flavor, last) in [
+        ("klipper", 0.04),
+        ("marlin", 0.04),
+        ("duet", 2.04),
+        ("none", 0.04),
+    ] {
+        let profile = limiting_profile(name, flavor, limit);
+        let run = |args: &[&str]| {
+            let out = Command::new(bin())
+                .args(args)
+                .args(["--profile", profile.to_str().unwrap()])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{flavor}: {out:?}");
+            let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            (json, String::from_utf8_lossy(&out.stderr).into_owned())
+        };
+        let is = |value: &serde_json::Value, expected: f64| {
+            let value = value.as_f64().unwrap();
+            assert!((value - expected).abs() < 1e-9, "{flavor}: {value}");
+        };
+        let (ir, stderr) = run(&["import-gcode", file.to_str().unwrap()]);
+        is(&ir["segments"][2]["filament"], last);
+        assert_eq!(stderr.contains("line 6: G1"), flavor == "none", "{stderr}");
+        let (report, _) = run(&[
+            "rewrite-gcode",
+            file.to_str().unwrap(),
+            "--mode",
+            "safe",
+            "--json",
+            "--out",
+            rewritten.to_str().unwrap(),
+        ]);
+        for metrics in ["metrics_before", "metrics_after"] {
+            is(&report[metrics]["filament_length"], 2.0 + last);
+        }
+        std::fs::remove_file(profile).unwrap();
+    }
+    std::fs::remove_file(file).unwrap();
+    std::fs::remove_file(rewritten).unwrap();
+}
+
 /// `upload` sends to Klipper only, so a limit that Klipper breaks stops it and one that only RepRapFirmware
 /// breaks does not, whatever the profile says. Port 9 is closed: a network error means that the gate let it pass.
 #[cfg(debug_assertions)]
