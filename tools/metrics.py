@@ -241,6 +241,10 @@ def figures(d):
         said = ", ".join(f"{tally[state]} {word}" for state, word in (
             ("agrees", "agree"), ("unknown", "honestly unknown"), ("violates", "violate a finding")))
         add("Quality", f"Machine model: {part} compared", f"{sum(tally.values()) - tally['not checked']} of {sum(tally.values())}: {said}")
+    limits = d["engine_model"]["limits"]
+    add("Quality", "Machine model: broken limits that Dry judges", f"{limits['broken'] + limits['MISSED']}: "
+        f"{limits['MISSED']} pass unseen; {limits['false']} false alarms, {limits['guessed']} judged though nobody can know", "0 unseen",
+        not limits["MISSED"])
     jobs = gh["main_ci"]["jobs"]
     klipper = [c for n, c in sorted(jobs.items()) if n.startswith("klipper")]
     add("Quality", "Klipper reads the files the same before and after a rewrite, on main",

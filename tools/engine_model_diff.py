@@ -12,10 +12,11 @@ all programs in one process; DRY is the dry binary, and what it says of every SA
 profile too for some of them and for programs of which the profile changes the answer.
 
 The programs of conformance/machine-model/cases.py go through import (tools/import_model_diff.py), with and without a
-profile that names the firmware, and those of KINDS through rewrite in every mode (tools/rewrite_model_diff.py), with a
-profile where that changes the rewrite. Both say what is compared.
+profile that names the firmware, and through verify with a limit for every rule (tools/verify_model_diff.py), and those of
+KINDS through rewrite in every mode (tools/rewrite_model_diff.py), with a
+profile where that changes the rewrite. Each says what is compared.
 
-Every difference must belong to an open finding: the two files have for each a reading, a change of the model that makes
+Every difference must belong to an open finding: the files have for each a reading, a change of the model that makes
 it what the engine takes it for, and there must be no difference to the model with the readings of some findings. The number
 of differences of each is in docs/metrics/engine_model.json. Another number is a fault: more may be a new defect under
 an old name, fewer a finding that is gone.
@@ -27,7 +28,10 @@ field keeps its value, or a command without effect becomes an unknown one. Less 
 or what the model has there; else it is unknown if it changes what import does not know or reports; else it agrees. A
 rule counts as checked if every other value that another firmware has for it is noticed, on RULE_PROGRAMS.
 
-Each run also compares wrong answers on purpose (CONTROLS of both files) and fails if one is not noticed.
+For verify a cell is a rule on a firmware. It counts as checked if some move breaks the limit and some keeps it, and Dry
+says so of both; it violates if Dry says otherwise of any line, and else is unknown if Dry leaves any open.
+
+Each run also compares wrong answers on purpose (CONTROLS of the files) and fails if one is not noticed.
 Exit: 0 every difference is known, 1 a difference, another figure or a control not seen, 2 a fault of the setup.
 """
 import json
@@ -46,6 +50,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "conformance/machine-model"), str(ROOT / "tools")]
 import import_model_diff as imports  # noqa: E402
 import rewrite_model_diff as rewrites  # noqa: E402
+import verify_model_diff as reviews  # noqa: E402
 from cases import cases, lines as lines_of, neutral  # noqa: E402
 from interpreter import known, load  # noqa: E402
 from model_machine import Remembered  # noqa: E402
@@ -64,11 +69,12 @@ class Engine:
 
     def __init__(self, runner):
         self.process = subprocess.Popen([runner], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.process.stdin.write(json.dumps(reviews.LIMITS) + "\n")
         self.seconds = 0  # that it took to answer
 
-    def __call__(self, lines, rewrite):
+    def __call__(self, lines, rewrite, review=False):
         began = time.perf_counter()
-        self.process.stdin.write(json.dumps([rewrite, "\n".join(lines) + "\n"]) + "\n")
+        self.process.stdin.write(json.dumps([rewrite, review, "\n".join(lines) + "\n"]) + "\n")
         self.process.stdin.flush()
         answer = self.process.stdout.readline()
         self.seconds += time.perf_counter() - began
@@ -93,7 +99,7 @@ def judge(job):
     counts, found = Counter(), []
     has_rewrite = name.startswith(rewrites.KINDS)
     text = rewrites.marked(program) if has_rewrite else program
-    answer = engine(text, has_rewrite)
+    answer = engine(text, has_rewrite, True)
     unnamed, *named = answer["imports"]
     if "error" in unnamed:
         counts["import: files refused"] += 1
@@ -104,6 +110,7 @@ def judge(job):
             counts["import: lines reported"] += len(imported["unmodeled_commands"])
             for line, what, why in imports.unreported(text, imported):
                 found.append(("import reports", "any", f"line {line} is not applied and not reported: {what}", why or None))
+        of_import = {}
         for firmware, own in zip(FIRMWARES, named):
             for how, imported in (("", own or unnamed), (" without a name", own and unnamed)):
                 if not imported:
@@ -113,8 +120,19 @@ def judge(job):
                 wrong = imports.wrong(claims)
                 if wrong:
                     line, field, _, claim, value = wrong
+                    of_import[firmware, how] = imports.findings(program, imported, firmware, not how)
                     found.append((f"import{how}", firmware, f"line {line}: {field} is {claim}, the model has {value}",
-                                  imports.findings(program, imported, firmware, not how)))
+                                  of_import[firmware, how]))
+        for number, firmware in enumerate(FIRMWARES, 1):
+            of, limits = answer["imports"], answer["reviews"]
+            for how in ("", " without a name")[:1 + bool(limits[number])]:
+                imported, review = (of[0], limits[0]) if how else (of[number] or of[0], limits[number] or limits[0])
+                states = reviews.compare(program, imports.machine_for(firmware), imported, review)
+                if not how:
+                    counts.update((rule, firmware, state) for _, rule, state in states)
+                for state, line, rule, why in reviews.explained(program, imported, review, firmware, states, not how,
+                                                                of_import.get((firmware, how)) or ()):
+                    found.append((f"verify {state}{how}", firmware, f"line {line}: {rule}", why))
     if has_rewrite:
         unnamed, *named = answer["rewrites"]
         counts["rewrite: rewrites compared" if unnamed else "rewrite: rewrites refused"] += 2 * len(rewrites.MODES)
@@ -322,9 +340,14 @@ def told_by_the_profile(ask, programs):
     return chosen
 
 
-def differs_from_cli(dry, ask, programs, profile=True, flavors=("", "klipper", "marlin", "duet")):
+def in_the_report(review):
+    """A review as a report has it, {rule: lines} and the first line that each rule did not check."""
+    return review["findings"], {rule: min(lines) for rule, lines in review["unchecked"].items()}
+
+
+def differs_from_cli(dry, ask, programs, profile=True, flavors=("", "klipper", "marlin", "duet"), limits=reviews.LIMITS):
     """The first program of which the CLI says something else than the runner, or None. `profile`: whether it is given
-    the one that names the firmware."""
+    the one that names the firmware; `limits`: those it is given."""
     with tempfile.TemporaryDirectory() as folder:
         file = Path(folder) / "program.gcode"
 
@@ -332,11 +355,14 @@ def differs_from_cli(dry, ask, programs, profile=True, flavors=("", "klipper", "
             named = ["--profile", f"{folder}/{flavor}"] if flavor and profile else []
             return subprocess.run([dry, command, str(file), *named, *args], capture_output=True, text=True)
 
-        for flavor in FLAVORS[1:]:
-            (Path(folder) / flavor).write_text(json.dumps({"firmware": {"flavor": flavor}}))
+        for flavor in FLAVORS:
+            named = {"firmware": {"flavor": flavor}} if flavor and profile else {}
+            (Path(folder) / f"{flavor} limits").write_text(json.dumps({**limits, **named}))
+            if flavor:
+                (Path(folder) / flavor).write_text(json.dumps(named))
         for name, program in programs:
             file.write_text("\n".join(program) + "\n")
-            answer = ask(program, name.startswith(rewrites.KINDS))
+            answer = ask(program, name.startswith(rewrites.KINDS), True)
             for flavor in flavors:
                 n = FLAVORS.index(flavor)
                 said, rewritten = (answer[part][n] or answer[part][0] for part in ("imports", "rewrites"))
@@ -349,6 +375,17 @@ def differs_from_cli(dry, ask, programs, profile=True, flavors=("", "klipper", "
                 reported = [f["source_line"] for f in report["findings"] if f["rule"] == "unmodeled-gcode"]
                 if json.loads(done.stdout) != said["toolpath"] or reported != [u["source_line"] for u in said["unmodeled_commands"]]:
                     return f"{name}: import-gcode or review-gcode {flavor}"
+                limited = subprocess.run([dry, "review-gcode", str(file), "--json", "--profile", f"{folder}/{flavor} limits"],
+                                         capture_output=True, text=True)
+                review = {"findings": {}, "unchecked": {}}
+                for f in json.loads(limited.stdout)["findings"]:
+                    unchecked = f["rule"] == "not-checked"
+                    if f["rule"] != "unmodeled-gcode":
+                        lines = review["unchecked" if unchecked else "findings"].setdefault(
+                            f["message"].split()[0] if unchecked else f["rule"], [])
+                        lines += {f["source_line"]} - {*lines}
+                if in_the_report(review) != in_the_report(answer["reviews"][n] or answer["reviews"][0]):
+                    return f"{name}: review-gcode {flavor} with limits"
                 for mode, texts in (rewritten or {}).items():
                     for text, absolute in zip(texts, ([], ["--absolute-e"])):
                         if cli("rewrite-gcode", flavor, *rewrites.MODES[mode], *absolute).stdout != text:
@@ -366,6 +403,8 @@ def all_cli_faults(dry, programs):
     for (flavor, stated), program in chosen.items():
         if not differs_from_cli(dry, ask, [program], profile=False, flavors=(flavor,)):
             faults.append(f"NOT NOTICED: a CLI that ignores a {flavor} profile, in {program[0]}")
+    if chosen and not differs_from_cli(dry, ask, [[*chosen.values()][0]], flavors=("",), limits={}):
+        faults.append("NOT NOTICED: a CLI that ignores the limits of a profile")
     if {flavor for flavor, _ in chosen} != {*FLAVORS[1:]}:
         faults.append(f"no program for the profile of every firmware: {[*chosen]}")
     return faults
@@ -380,6 +419,9 @@ def unexplained_or_stale(listed):
             for firmware in on:
                 if not any(one.startswith(part) and one.endswith(f": {finding} {firmware}") for one in listed):
                     yield f"{part}: {finding} explains nothing on {firmware}, so its entry in KNOWN must go"
+    for finding in reviews.KNOWN:
+        if not any(one.startswith("verify") and one.split()[-2] == finding for one in listed):
+            yield f"verify: {finding} explains nothing, so its entry in KNOWN must go"
     for part, lines in (("import reports", imports.SILENT), ("rewrite lines", rewrites.ADDED | rewrites.LOST)):
         yield from (f"{part}: {finding} explains nothing, so its entry must go" for finding in lines
                     if f"{part}: {finding} any" not in listed)
@@ -430,23 +472,34 @@ def main(argv):
         wrong, *took = cli.result()
         seconds.append(("CLI", *took))
         faults += wrong
-    figures = {"compared": dict(sorted(counts.items())), "known": dict(sorted(listed.items())), "cells": {}}
+    verified = Counter({what: number for what, number in counts.items() if isinstance(what, tuple)})
+    states += [("verify", "cell", rule, firmware, "limit", state) for rule, firmware, state in reviews.cells(verified)]
+    counts = Counter({what: number for what, number in counts.items() if what not in verified})
+    limits = {state: sum(n for (_, _, is_), n in verified.items() if is_ == state)
+              for state in ("broken", "kept", "honest", *reviews.WRONG)}
+    figures = {"compared": dict(sorted(counts.items())), "limits": limits, "known": dict(sorted(listed.items())), "cells": {}}
     for part in ("import", "rewrite"):
         for kind, name in (("cell", "cells"), ("rule", "rules")):
             tally = Counter(cell[5] for cell in states if cell[0] == part and (cell[1] == "rule") == (kind == "rule"))
             figures["cells"][f"{part} {name}"] = {state: tally[state] for state in WORST}
+    figures["cells"]["verify limits"] = {state: sum(cell[0] == "verify" and cell[5] == state for cell in states) for state in WORST}
     if "--table" in options:
+        for (rule, firmware, state), number in sorted(verified.items()):
+            print(f"verify: {rule}: {firmware}: {number} lines {state}")
         for part, kind, name, firmware, field, state in states:
             print(f"{part}: {kind} {name}: {firmware}: {field}: {state}")
     print(json.dumps(figures, indent=1))
 
     faults += unexplained_or_stale(listed)
+    faults += [f"no program breaks and keeps {cell[2]} on {cell[3]}, seen by Dry" for cell in states
+               if cell[0] == "verify" and cell[5] == "not checked"]
     base = Engine(runner)(imports.BASE, False)["imports"][0]
     if "error" in base:
         faults.append(f"IMPORT REFUSES the program of its controls: {base['error']}")
-    missed = [*(imports.CONTROLS if "error" in base else imports.missed_controls(base)), *rewrites.missed_controls()]
+    missed = [*(imports.CONTROLS if "error" in base else imports.missed_controls(base)), *rewrites.missed_controls(),
+              *reviews.missed_controls()]
     faults += [f"NOT NOTICED: {what}" for what in missed]
-    number = len(imports.CONTROLS) + len(rewrites.CONTROLS) + 3 * len(rewrites.COPIED)
+    number = len(imports.CONTROLS) + len(rewrites.CONTROLS) + 3 * len(rewrites.COPIED) + reviews.CONTROL_NUMBER
     print(f"{number - len(missed)} of {number} wrong answers were noticed")
     for phase in ("programs", "cells", "CLI"):
         total, waited = (sum(one[n] for one in seconds if one[0] == phase) for n in (1, 2))

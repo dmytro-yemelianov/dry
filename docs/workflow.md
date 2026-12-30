@@ -40,7 +40,7 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
 - A test that Dry reads its own output correctly does not show that a machine will. A change to import,
   rewrite or emit is compared with a program we did not write: LinuxCNC for RS-274
   (`tools/linuxcnc_motion_diff.py`), and Klipper for printers (`tools/klipper_motion_diff.py`). What
-  import says and what a rewrite does is compared on all three firmwares with the machine model
+  import and verify say and what a rewrite does is compared on all three firmwares with the machine model
   (`tools/engine_model_diff.py`).
 - What a printer firmware does with a command is looked up in the [machine model](../conformance/machine-model/README.md), not
   argued. A card that touches import, verify, rewrite or emit names the rows of its table that it changes or relies on.

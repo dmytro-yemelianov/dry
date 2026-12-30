@@ -3,6 +3,7 @@
 import re
 import sys
 import unittest
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -10,6 +11,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import engine_model_diff as tool  # noqa: E402
 import import_model_diff as imports  # noqa: E402
 import rewrite_model_diff as rewrites  # noqa: E402
+import verify_model_diff as reviews  # noqa: E402
 from interpreter import known, lift  # noqa: E402
 from model_machine import Remembered  # noqa: E402
 
@@ -149,22 +151,92 @@ class Rewrite(unittest.TestCase):
         self.assertIsNone(rewrites.other_difference(*runs, "safe"))
 
 
+class Verify(unittest.TestCase):
+    NOTHING = {"toolpath": {"segments": []}, "segment_source_lines": [], "unmodeled_commands": []}
+
+    def verdict(self, rule, *lines, firmware="klipper"):
+        """What the oracle says of the last of these lines."""
+        machine, program = imports.machine_for(firmware), [*reviews.BEFORE, *lines]
+        of, _ = reviews.verdicts(machine.run(program), machine, self.NOTHING)
+        return of[rule].get(len(reviews.BEFORE) + len(lines), False)
+
+    def test_every_rule_of_verify_is_compared_or_named(self):
+        source = (ROOT / "crates/core/src/verify.rs").read_text(encoding="utf-8")
+        ids = dict(re.findall(r'^ +RuleId::(\w+) => "([a-z-]+)",$', source, re.M))
+        self.assertEqual(sorted(ids), sorted(re.findall(r"^    (\w+),$", re.search(r"^pub enum RuleId \{(.*?)^\}", source, re.M | re.S)[1], re.M)))
+        self.assertEqual(sorted(reviews.RULES), sorted(ids.values()))
+        self.assertEqual([*reviews.CONTROLS], [*reviews.COMPARED])
+
+    def test_there_is_a_limit_for_every_contract_of_a_printer(self):
+        given = {name for part in reviews.LIMITS.values() for name in part} | {*reviews.LIMITS["machine"]["kinematics"]}
+        mill = {"travel_must_be_dark"}
+        for struct in ("Material", "Process", "MachineKinematics"):
+            path = ROOT / "crates/core/src/profile/mod.rs"
+            body = re.search(rf"^pub struct {struct}\w* \{{\n(.*?)^\}}", path.read_text(encoding="utf-8"), re.M | re.S)
+            limits = re.findall(r"^    pub ((?:max|min|first_layer|monotonic|travel_must|bead_volume)\w*):", body[1], re.M) if body else []
+            self.assertTrue(limits, struct)
+            self.assertLessEqual({*limits} - mill, given, struct)
+
+    def test_every_wrong_review_is_noticed(self):
+        self.assertEqual([*reviews.missed_controls()], [])
+
+    def test_a_line_that_import_names_or_verify_left_open_is_no_error(self):
+        program = [*reviews.BEFORE, "G1 X80 E7"]
+        machine = imports.machine_for("marlin")
+        def state(reported=(), unchecked=()):
+            imported = {**self.NOTHING, "unmodeled_commands": [{"source_line": n} for n in reported]}
+            review = {"findings": {}, "unchecked": {"bounds": [*unchecked]}}
+            return {line: is_ for line, rule, is_ in reviews.compare(program, machine, imported, review) if rule == "bounds"}[6]
+        self.assertEqual([state(), state(reported=[6]), state(unchecked=[6]), state(reported=[5])], ["MISSED", "honest", "honest", "MISSED"])
+
+    def test_a_firmware_is_judged_by_what_it_does(self):
+        self.assertTrue(self.verdict("speed", "M220 S50", "G1 X20 E1"))
+        self.assertTrue(self.verdict("bounds", "G92 X0", "G1 X70 E6"))
+        self.assertFalse(self.verdict("max-flow", "G1 E9 F6000"))
+        self.assertIsNone(self.verdict("max-flow", "G28", "G1 X20 E1"))
+        self.assertTrue(self.verdict("bounds", "G1 X70 E6", "G3 X70 Y22 I0 J6 E1"))  # by the way of the arc, not by its ends
+        self.assertFalse(self.verdict("junction-velocity", "G1 X20 E1 F1200", "G1 X20 Y10 E0.1", "G1 Y20 E1"))
+
+    def test_a_rule_counts_only_if_it_was_seen_broken_and_kept(self):
+        def state(**lines):
+            tally = Counter({("speed", "rrf", name): number for name, number in lines.items()})
+            return {cell[:2]: cell[2] for cell in reviews.cells(tally)}["speed", "rrf"]
+        self.assertEqual([state(kept=5), state(broken=5, MISSED=1), state(broken=1, kept=1), state(broken=1, kept=1, honest=1),
+                          state(broken=1, kept=1, guessed=1)], ["not checked", "not checked", "agrees", "unknown", "violates"])
+
+    def test_a_difference_belongs_to_its_finding_only(self):
+        program = [*reviews.BEFORE, "M220 S300", "G1 X30 E5"]
+        machine = imports.machine_for("marlin", ("F89",), program)
+        imported = said(program, imports.Import("marlin", [imports.KNOWN["F89"]["marlin"]], program))
+        of, _ = reviews.verdicts(machine.run(program), machine, imported)
+        review = {part: {rule: [n for n, is_ in lines.items() if is_ is verdict] for rule, lines in of.items()}
+                  for part, verdict in (("findings", True), ("unchecked", None))}
+
+        def why():
+            states = reviews.compare(program, imports.machine_for("marlin"), imported, review)
+            return {state: why for state, _, _, why in reviews.explained(program, imported, review, "marlin", states)}
+        self.assertEqual(why(), {"MISSED": ("F89",)})
+        self.assertEqual(review["findings"].pop("bead-volume"), [7])  # Dry misses what the reading does not explain
+        self.assertEqual(why(), {"MISSED": None})
+
+
 class Findings(unittest.TestCase):
     def test_only_open_findings_explain(self):
         log = (ROOT / "docs/findings.md").read_text(encoding="utf-8")
         state = {row.split("|")[1].strip(): row.rsplit("|", 2)[1].strip() for row in re.findall(r"^\| F\d+ .*\|$", log, re.M)}
-        for finding in {*imports.KNOWN, *imports.SILENT, *rewrites.KNOWN, *rewrites.ADDED, *rewrites.LOST}:
+        for finding in {*reviews.KNOWN, *imports.KNOWN, *imports.SILENT, *rewrites.KNOWN, *rewrites.ADDED, *rewrites.LOST}:
             self.assertTrue(state.get(finding, "").startswith("open"), f"{finding}: {state.get(finding)}")
 
     def test_a_new_and_a_stale_one_are_faults(self):
         listed = {f"{part}: {finding} {firmware}": 1 for part, module in (("import", imports), ("rewrite filament", rewrites))
                   for finding, on in module.KNOWN.items() for firmware in on}
         listed |= dict.fromkeys([f"import reports: {f} any" for f in imports.SILENT]
+                                + [f"verify MISSED: {f} rrf" for f in reviews.KNOWN]
                                 + [f"rewrite lines: {f} any" for f in (*rewrites.ADDED, *rewrites.LOST)], 1)
         self.assertEqual([*tool.unexplained_or_stale(listed)], [])
-        del listed["import: F32 rrf"], listed["import reports: F75 any"]
+        del listed["import: F32 rrf"], listed["import reports: F75 any"], listed["verify MISSED: F96 rrf"]
         listed["import: NEW rrf"] = 2
-        self.assertEqual(len([*tool.unexplained_or_stale(listed)]), 3)
+        self.assertEqual(len([*tool.unexplained_or_stale(listed)]), 4)
 
 
 class Cells(unittest.TestCase):
