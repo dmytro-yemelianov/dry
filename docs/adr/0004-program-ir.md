@@ -20,8 +20,9 @@ then 6, then 9. Emit (step 6) serves designs written in Dry, which come later, a
 The slicer files from Cura and PrusaSlicer come after step 4 and before step 5, so that they are read through the new
 state and compared with Klipper there. This replaces the end of the order of 2026-12-29, which had F69 and the slicer
 files before the move to `Program`. F69 stays in its step of the [plan](../plan.md), and the leave to change the golden
-`structural` for it stands. After the card that is next now (issue #431), a finding that comes from a part's own state is
-repaired by these steps. A finding that this ADR does not close is repaired where it is.
+`structural` for it stands. After the card that was next on that day (issue #431), a finding that comes from a part's own
+state is repaired by these steps. Only a finding that does not come from a part's own state (F33 and F37, for example) is
+repaired where it is.
 
 **Decided on 2026-12-30: questions 2 and 4** below, as recommended.
 
