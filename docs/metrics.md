@@ -23,7 +23,7 @@ Full checks: runs of `card.py check`, those that stopped at a cheap step or were
 | Printers they are for | 2 | 3 | **no** |
 | Machine model: import cells compared | 651 of 1065: 102 agree, 105 honestly unknown, 444 violate a finding |  |  |
 | Machine model: import rules compared | 32 of 69: 11 agree, 3 honestly unknown, 18 violate a finding |  |  |
-| Machine model: rewrite cells compared | 111 of 1065: 74 agree, 0 honestly unknown, 37 violate a finding |  |  |
+| Machine model: rewrite cells compared | 110 of 1065: 73 agree, 0 honestly unknown, 37 violate a finding |  |  |
 | Machine model: rewrite rules compared | 12 of 69: 5 agree, 0 honestly unknown, 7 violate a finding |  |  |
 | Machine model: verify limits compared | 45 of 45: 0 agree, 3 honestly unknown, 42 violate a finding |  |  |
 | Machine model: broken limits that Dry judges | 780159: 10326 pass unseen; 20338 false alarms | 0 unseen | **no** |
