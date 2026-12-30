@@ -43,6 +43,7 @@ def data():
         "findings": metrics.findings(FINDINGS), "board": metrics.board(BOARD), "status_lines": 30, "unread": [],
         "requirements": metrics.requirements(SYSTEM),
         "corpus": [{"slicer": "OrcaSlicer 2.4", "printer_profile": "A"}, {"slicer": "OrcaSlicer 2.5", "printer_profile": "B"}],
+        "engine_model": {"cells": {"import cells": {"violates": 2, "unknown": 3, "agrees": 4, "not checked": 5}}},
         "cards": [{"issue": 10, "pr": 11, "review_rounds": 2, "escaped": []}],
         "github": {"collected_at": "2026-12-29T10:00Z", "required_checks": ["core"],
                    "main_ci": {"commit": "a", "jobs": {"core": "success", "klipper (x)": "success", "z": "skipped"}},
