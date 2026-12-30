@@ -417,7 +417,10 @@ def main(argv):
     print(json.dumps(figures, indent=1))
 
     faults += unexplained_or_stale(listed)
-    missed = [*imports.missed_controls(Engine(runner)(imports.BASE, False)["imports"][0]), *rewrites.missed_controls()]
+    base = Engine(runner)(imports.BASE, False)["imports"][0]
+    if "error" in base:
+        faults.append(f"IMPORT REFUSES the program of its controls: {base['error']}")
+    missed = [*(imports.CONTROLS if "error" in base else imports.missed_controls(base)), *rewrites.missed_controls()]
     faults += [f"NOT NOTICED: {what}" for what in missed]
     number = len(imports.CONTROLS) + len(rewrites.CONTROLS)
     print(f"{number - len(missed)} of {number} wrong answers were noticed")
