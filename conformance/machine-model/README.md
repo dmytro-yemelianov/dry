@@ -85,9 +85,9 @@ that every statement of the table is reached, and every condition met and not me
 Not generated: more than three commands on a line, a tool above 5, and combinations of three commands other than those above.
 **A missing case goes into the table or into `cases.py`, not into a script of one's own.**
 
-`odd()` in `cases.py` makes 1,636 more, only for the machine state of the engine: lines that are hard to split into words, blocks,
-and a tool that nobody knows, in eight starting states. They are apart because import and rewrite have open findings
-there, whose numbers would move.
+`odd()` in `cases.py` makes 2,387 more, only for the machine state of the engine: lines that are hard to split into words, in
+eight starting states, blocks, a tool that nobody knows, and every command of the table by its name alone. They are apart because
+import and rewrite have open findings there, whose numbers would move.
 
 ## The machine state of the engine
 

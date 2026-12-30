@@ -310,8 +310,8 @@
   "verify guessed: F99 rrf": 38
  },
  "state": {
-  "programs": 46571,
-  "lines": 359207,
+  "programs": 47322,
+  "lines": 367483,
   "fields": 23,
   "differences": {
    "klipper": 0,

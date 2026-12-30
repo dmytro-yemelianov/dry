@@ -125,6 +125,9 @@ ODD = [
     "M221 S{a}", "M221 S-5", "M221 S95.5", "M221 T300 S90", "M221 T-1 S90", "M221 D{a} S95", "M200 S{a} D1", "M200 D{a}", "G10 L{a} P1 S200",
     "G10 L1 P{a} S200", "G10 P0 S{a}", "G10 S200", "G29 S{a}", "G29 S", "G28 X{a}", "G28 XY", "G28 Y5", "G1 X5 H{a}", "G1 X5 R{a}", "G1 X5 H-1",
     "M290 Z", "M290 S{a}", "M568 P1 S", "M568 S5 A", "M42 S", "M42 S5", "M600 R", "M600 R{a}",
+    # small numbers, next to a limit
+    "M220 S5", "M220 S1", "M220 S0.5", "M221 S5", "M221 S1", "M221 S0.5", "G1 X5 F5", "G1 X5 F0.5", "G2 X15 Y10 I2.5 J0 F5", "G2 X15 Y10 I2.5 J0 F0.5",
+    "M109 T1.5 S200", "M104 T1.5 S200", "M140 S-100", "SET_HEATER_TEMPERATURE HEATER=heater_bed", "SET_HEATER_TEMPERATURE HEATER=extruder",
     # arcs without or with half a centre
     "G2 X5 I0 J0", "G2 X5 I1", "G2 X5 J1", "G2 X5 K1", "G2 X5 I", "G2 X5 I1 J", "G2 X5 J K1", "G2 X5 K", "G2 X5 I{a}", "G2 X5 R", "G2 X5 R{a}",
     "G3 X5 Y I1", "G2 X5 J1 F", "G2 X5 J1 F{a}",
@@ -236,13 +239,18 @@ ODD_DIFFERENCES = {
 
 
 def odd():
-    """(name, lines) of the programs of ODD, ODD_PROGRAMS and ODD_DIFFERENCES."""
+    """(name, lines) of the programs of ODD, ODD_PROGRAMS and ODD_DIFFERENCES, and of each command of the table by its name alone."""
     for start, line in itertools.product(ODD_STARTS, ODD):
         yield f"odd: {start}: {line}", [*STARTS[start], line, *PROBE]
     for name, program in ODD_PROGRAMS.items():
         yield f"odd: {name}", [*STATED, "M83", "T1", *program]
     for name, program in ODD_DIFFERENCES.items():
         yield f"odd: {name}", program
+    table = load()[0]
+    for group in (*table["row"], *table["left_out"]):
+        for command in group["commands"]:
+            if command.isupper():  # the others are the names of rows for lines without a name
+                yield f"odd: by its name: {command}", [*STATED, command, *PROBE]
 
 
 def count(harness=False):

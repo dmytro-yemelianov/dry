@@ -26,7 +26,7 @@ Full checks: runs of `card.py check`, those that stopped at a cheap step or were
 | Machine model: rewrite cells compared | 110 of 1065: 73 agree, 0 honestly unknown, 37 violate a finding |  |  |
 | Machine model: rewrite rules compared | 12 of 69: 5 agree, 0 honestly unknown, 7 violate a finding |  |  |
 | Machine model: verify limits compared | 45 of 45: 0 agree, 3 honestly unknown, 42 violate a finding |  |  |
-| Machine state (ADR 0004, used by no part yet): differences from the machine model | 0 on 359207 lines (klipper 0, marlin 0, rrf 0, unnamed 0) | 0 | yes |
+| Machine state (ADR 0004, used by no part yet): differences from the machine model | 0 on 367483 lines (klipper 0, marlin 0, rrf 0, unnamed 0) | 0 | yes |
 | Machine model: broken limits that Dry judges | 780159: 10326 pass unseen; 20338 false alarms | 0 unseen | **no** |
 | Machine model: limits judged though nobody can know | 640288: 16655 pass with nothing reported up to there | 0 of these | **no** |
 | Machine model: wrong on a line that import reports, so counted as honest | 2888 broken limits pass, 9187 false alarms |  |  |
