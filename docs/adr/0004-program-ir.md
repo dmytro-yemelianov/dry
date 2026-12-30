@@ -32,6 +32,36 @@ more: 2,411 correct alarms of the generated programs became a warning, routes th
 without a word, and the firmware reached import only through a second import. F32, F56 and the position part of F57 are
 therefore repaired with step 7. Step 4 is taken in two cards: `read` and `step` first (#434), `events_of` with step 5.
 
+**2026-12-30: #434 built `read` and `step`.** The decisions below are unchanged. What they do stands in the effects table of the
+machine model, and the state is equal to that of the model after every line, for each firmware and for none named.
+
+*As built.* The events are those [below](#decision), with these changes:
+
+- `SetHeater` is two events, `SetNozzle` and `SetBed`, because only the nozzle has a value for each tool. Neither says whether
+  the printer waits: the table does not have it.
+- `Dwell` is left out, because the table has no times: a pause changes no field of the state.
+- Added for fields that had no event: `SetFeedrate` and `SetSpeed` (`F`, `M220`), `SetE` (`G92 E`, which moves no offset).
+- Added for the offset that homing keeps (`M206`, `SET_GCODE_OFFSET`): `SetOffset` to a value, `ShiftOffset` by one.
+- Added for the end of a command or of the print: `Ignore` (the rest of the command does not count), `Stop` (the firmware ends
+  the print) and `Fault` (a word that it cannot read). Whether they happen may depend on the state, so `read` cannot apply them.
+- Added: `Retract`, firmware retraction, whose length and speed only the configuration knows.
+- Added: `OpaqueLine`, an `Opaque` that also holds for the other commands of its line: with `G1 H1` on RepRapFirmware nobody
+  knows where they move.
+- An event may carry questions about the state (is `F` a time, is there a tool). `step` answers them; if nobody can, only
+  what holds with and without the event stays known.
+- A state holds the values of at most 99 tools, so that a file cannot make every line dearer than the last. Beyond that
+  the values of all tools are unknown.
+
+*Left for the card before any part uses the state:*
+
+- `start()` with the power-on modes of [change 4](#changes-to-the-design-as-first-proposed). #434 starts as the machine model
+  does, with nothing stated, so that the two can be compared.
+- The line since which a value is unknown, and for a move the field and the line behind an unknown value. The reason "changed
+  by line N" stands; today a reason is a text without a line.
+- The place of an event in its line, the text of an opaque command and the name of a command. Import needs them.
+- The centre, radius and direction of an arc, `G0` against `G1`, and the time of a dwell.
+- Numbers that are not finite, such as `F1E999`. They count as known today.
+
 **Open:**
 
 1. **When do emitted programs state modes and heaters by default?** Both need new vectors. Recommended: units and modes
