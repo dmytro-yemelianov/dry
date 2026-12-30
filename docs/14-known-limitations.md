@@ -157,6 +157,13 @@ reports how many motion lines it kept.
   forgets positions but still assumes the units, distance mode and plane the file last stated. The same
   holds for a called subprogram in another file that changes `G93`, `G68`, `G90.1` or `G41`. Macros
   with named parameters (`PRINT_START BED=60`) are refused at import.
+- **An `M83` outside the file is not seen.** All three firmwares have absolute `E` from power-on, so a file
+  that never states `M82` or `M83` is read that way, with any profile. An `M83` in `config.g`, in a start macro
+  or, on Klipper, of the job before stays in force. Where that would change the filament, the commands that read
+  G-code print a `note:` with the first such line on stderr. It is no finding: reports, exit codes and
+  `upload --print` stay as they are, and JSON reports and the SDKs do not have it. If your printer has `M83` in
+  force, write `M83` at the top of the file. `dry emit` writes relative `E` without stating it (F43), so its
+  output needs that too.
 - **`G90`/`G91` are read as not affecting `E`.** Marlin 2 lets them switch the extruder mode too. A file
   that relies on that, stating `G90` after `M83` and then absolute `E` values, is misread.
 - **`--mode max` and `--optimize --reorder-travel` refuse CNC programs.** Their z-hop pass raises every

@@ -193,7 +193,8 @@ dry import-gcode examples/part.gcode --line-width 0.45 --layer-height 0.2
 ```
 Pass `--profile P.json` to supply import defaults; `-o FILE` to write. Commands the IR has no place for
 (`M8`, a canned cycle, a tool offset) are listed on stderr: a program emitted from the IR
-[lacks them](14-known-limitations.md#emitting-an-imported-program).
+[lacks them](14-known-limitations.md#emitting-an-imported-program). A `note:` there names the first line whose
+filament rests on a [mode of `E` that the file does not state](14-known-limitations.md#rewriting-an-existing-program).
 
 ### `review-gcode` — metrics + safety findings with source lines
 ```sh
