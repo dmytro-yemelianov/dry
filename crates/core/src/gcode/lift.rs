@@ -8,6 +8,7 @@ use super::{
 use crate::emit::Kinematics;
 use crate::ir::{Meta, Segment, SegmentKind, Toolpath};
 use crate::units::{Angle, Area, Feedrate, Length, Volume};
+use crate::verify::{verify, Contracts, Report};
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 use std::io::Read;
@@ -92,6 +93,8 @@ pub struct ImportedGcode {
     pub source_line_segments: Vec<Option<usize>>,
     /// Explicit G/M commands the importer preserves but does not model or verify.
     pub unmodeled_commands: Vec<UnmodeledGcode>,
+    /// The segments whose filament depends on the firmware. `toolpath` has the larger amount.
+    two_amounts: Vec<(usize, TwoAmounts)>,
     /// What the source establishes about the machine around each line, for the rewrite.
     pub(super) context: SourceContext,
 }
@@ -102,7 +105,26 @@ pub struct UnmodeledGcode {
     pub source_line: usize,
     pub command: String,
     pub raw: String,
+    /// Why the import cannot tell what the command does, where that is not plain from the command.
+    pub reason: Option<&'static str>,
 }
+
+/// What a move pushes (or withdraws, negative) and deposits.
+type Amount = (Length, Volume);
+
+/// A move whose amount depends on the firmware.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TwoAmounts {
+    /// Klipper and Marlin.
+    counting: Amount,
+    /// RepRapFirmware.
+    resting: Amount,
+}
+
+/// The reason of a report on such a move.
+const TWO_AMOUNTS: &str = "a relative E before it moved the E coordinate on Klipper and Marlin, but not on \
+                           RepRapFirmware, so this absolute E moves another amount there; state the \
+                           coordinate with G92 E before it";
 
 /// A contiguous source block containing only imported motion records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,6 +142,31 @@ impl GcodeMotionSpan {
 }
 
 impl ImportedGcode {
+    /// [`verify`](crate::verify()) the toolpath. Where the filament of a move depends on the firmware, it is
+    /// verified with the amounts of each: what is wrong on one of them only is `not-checked`.
+    pub fn verify(&self, contracts: &Contracts) -> Report {
+        if self.two_amounts.is_empty() {
+            return verify(&self.toolpath, contracts);
+        }
+        let with = |amount: fn(&TwoAmounts) -> Amount| {
+            let mut toolpath = self.toolpath.clone();
+            for (segment, amounts) in &self.two_amounts {
+                let segment = &mut toolpath.segments[*segment];
+                (segment.filament, segment.volume) = amount(amounts);
+            }
+            verify(&toolpath, contracts)
+        };
+        Report::of_either(
+            ("Klipper and Marlin", with(|amounts| amounts.counting)),
+            ("RepRapFirmware", with(|amounts| amounts.resting)),
+        )
+    }
+
+    /// Whether some move has another amount of filament on RepRapFirmware than on Klipper and Marlin.
+    pub(crate) fn has_two_amounts(&self) -> bool {
+        !self.two_amounts.is_empty()
+    }
+
     pub fn source_line_for_segment(&self, segment: usize) -> Option<usize> {
         self.segment_source_lines.get(segment).copied()
     }
@@ -246,7 +293,7 @@ pub(super) struct ExtruderCoordinate {
 }
 
 impl ExtruderCoordinate {
-    fn at(value: f64) -> Self {
+    pub(super) fn at(value: f64) -> Self {
         ExtruderCoordinate {
             counting: value,
             resting: value,
@@ -434,6 +481,7 @@ where
     let mut segment_source_lines = Vec::new();
     let mut source_line_segments = Vec::new();
     let mut unmodeled_commands = Vec::new();
+    let mut two_amounts = Vec::new();
     let lines: Vec<ParsedGcodeLine> = lines.into_iter().collect();
     let mut context = SourceContext::new(initial_state(params), &lines);
 
@@ -458,7 +506,10 @@ where
             *slot = Some(segments.len());
         }
         segment_source_lines.extend(lifted.iter().map(|_| line.source_line));
-        segments.extend(lifted);
+        for Lifted { segment, amounts } in lifted {
+            two_amounts.extend(amounts.map(|amounts| (segments.len(), amounts)));
+            segments.push(segment);
+        }
         unmodeled_commands.extend(left_out);
         context.push(&line, state.e, state.feedrate, state.flow, agreed);
     }
@@ -478,6 +529,7 @@ where
         segment_source_lines,
         source_line_segments,
         unmodeled_commands,
+        two_amounts,
         context,
     })
 }
@@ -490,17 +542,23 @@ struct Shape {
     kinematics: Option<Kinematics>,
 }
 
+/// The segment of a move, and the amounts of each firmware if they differ.
+#[derive(Debug, Clone, PartialEq)]
+struct Lifted {
+    segment: Segment,
+    amounts: Option<TwoAmounts>,
+}
+
 /// Apply one command to `state`. Gives its segment, and the command itself if the IR does not carry it all.
 fn run_command(
     line: &ParsedGcodeLine,
     foreign_arc: bool,
     shape: &Shape,
     state: &mut LiftState,
-) -> Result<(Option<Segment>, Option<UnmodeledGcode>), GcodeImportError> {
+) -> Result<(Option<Lifted>, Option<UnmodeledGcode>), GcodeImportError> {
     let mut lifted = None;
     let mut left_out = None;
-    let unclear =
-        matches!(&line.record, GcodeRecord::Motion(motion) if has_two_amounts(motion, state));
+    let mut unclear = false;
     match &line.record {
         // An arc in another plane, or about an absolute centre, has no form in the IR. It is
         // reported below; the gap it leaves is a `continuity` error, which a wrong arc would hide.
@@ -513,7 +571,7 @@ fn run_command(
             for (axis, value) in [motion.x, motion.y, motion.z].into_iter().enumerate() {
                 state.pos[axis] = apply_axis(state.pos[axis], value, mode, factor);
             }
-            extrusion_delta(motion, state, factor);
+            unclear = extrusion(motion, state, factor).differ();
             let code = if motion.mode == MotionMode::ClockwiseArc {
                 2.0
             } else {
@@ -523,6 +581,13 @@ fn run_command(
         }
         GcodeRecord::Motion(motion) => {
             lifted = lift_motion(motion, shape, state)?;
+            unclear = matches!(
+                lifted,
+                Some(Lifted {
+                    amounts: Some(_),
+                    ..
+                })
+            );
             if lifted.is_none() {
                 // A dwell whose time is not in `S` or `P` (`G4 X2`).
                 left_out = Some(unmodeled(line, 'G', 4.0));
@@ -545,6 +610,9 @@ fn run_command(
             code.or_else(|| line.words.iter().find(|word| word.letter == 'E'))
                 .map(|word| unmodeled(line, word.letter, word.value))
         });
+        if let Some(command) = &mut left_out {
+            command.reason = Some(TWO_AMOUNTS);
+        }
     }
     if let Some(f) = standalone_feedrate(line) {
         let factor = unit_factor(line.state_after.units);
@@ -566,7 +634,7 @@ fn run_several(
     context: &SourceContext,
     shape: &Shape,
     state: &mut LiftState,
-) -> Result<(Vec<Segment>, Option<UnmodeledGcode>, Agreed), GcodeImportError> {
+) -> Result<(Vec<Lifted>, Option<UnmodeledGcode>, Agreed), GcodeImportError> {
     let before = state.clone();
     let mut one = before.clone();
     let foreign_arc = context.is_foreign_arc_of(&several.first, line);
@@ -575,11 +643,13 @@ fn run_several(
     let mut segments = Vec::new();
     let mut left_out = None;
     let mut each_fails = false;
+    let mut reason = None;
     for command in &several.each {
         let foreign_arc = context.is_foreign_arc_of(command, line);
         match run_command(command, foreign_arc, shape, state) {
             Ok((segment, unmodeled)) => {
                 segments.extend(segment);
+                reason = reason.or(unmodeled.as_ref().and_then(|command| command.reason));
                 left_out = left_out.or(unmodeled);
             }
             // The words of an arc may stand behind the next command (`G2 M106 S51 X20 I5`).
@@ -646,21 +716,23 @@ fn run_several(
         source_line: line.source_line,
         command,
         raw: line.raw.clone(),
+        reason,
     });
     Ok((segments, report, agreed))
 }
 
 /// `segment` with the temperature and fan that all moves of `others` have too. No line changes the tool
 /// between two moves.
-fn keep_agreed_process(segment: Option<Segment>, others: &[Segment]) -> Option<Segment> {
-    let mut segment = segment?;
-    for other in others {
+fn keep_agreed_process(lifted: Option<Lifted>, others: &[Lifted]) -> Option<Lifted> {
+    let mut lifted = lifted?;
+    let segment = &mut lifted.segment;
+    for Lifted { segment: other, .. } in others {
         segment.temperature = segment
             .temperature
             .filter(|_| segment.temperature == other.temperature);
         segment.fan = segment.fan.filter(|_| segment.fan == other.fan);
     }
-    Some(segment)
+    Some(lifted)
 }
 
 fn unmodeled(line: &ParsedGcodeLine, letter: char, value: f64) -> UnmodeledGcode {
@@ -673,6 +745,7 @@ fn unmodeled(line: &ParsedGcodeLine, letter: char, value: f64) -> UnmodeledGcode
         source_line: line.source_line,
         command: format!("{letter}{value}"),
         raw: line.raw.clone(),
+        reason: None,
     }
 }
 
@@ -842,7 +915,7 @@ fn lift_motion(
     motion: &super::MotionRecord,
     shape: &Shape,
     state: &mut LiftState,
-) -> Result<Option<Segment>, GcodeImportError> {
+) -> Result<Option<Lifted>, GcodeImportError> {
     let Shape {
         filament_area,
         width,
@@ -870,7 +943,7 @@ fn lift_motion(
             return Ok(None);
         }
         let pos = lengths(state.pos, motion.source_line)?;
-        return Ok(Some(Segment {
+        let segment = Segment {
             start: pos,
             end: pos,
             travel: true,
@@ -900,6 +973,10 @@ fn lift_motion(
             manual_gcode: None,
             orientation,
             control_points: None,
+        };
+        return Ok(Some(Lifted {
+            segment,
+            amounts: None,
         }));
     }
 
@@ -909,22 +986,34 @@ fn lift_motion(
         apply_axis(state.pos[1], motion.y, motion.state.distance_mode, factor),
         apply_axis(state.pos[2], motion.z, motion.state.distance_mode, factor),
     ];
-    let filament_delta = extrusion_delta(motion, state, factor);
-    let deposited = filament_delta.max(0.0) * state.flow;
-    let filament = if filament_delta < 0.0 {
-        checked_mm(filament_delta, motion.source_line, "extrusion")?
-    } else {
-        checked_mm(deposited, motion.source_line, "extrusion")?
+    let extruded = extrusion(motion, state, factor);
+    let amount = |delta: f64| -> Result<Amount, GcodeImportError> {
+        let deposited = checked_mm(delta.max(0.0) * state.flow, motion.source_line, "extrusion")?;
+        let filament = if delta < 0.0 {
+            checked_mm(delta, motion.source_line, "extrusion")?
+        } else {
+            deposited
+        };
+        // Both factors are finite by here, but their product need not be: a huge `M221` flow ratio
+        // scales a modest `E` into a length that overflows once multiplied by the cross-section.
+        let volume = filament_area * deposited;
+        if !volume.value().is_finite() {
+            return Err(GcodeImportError::new(
+                motion.source_line,
+                format!("deposited volume is not finite ({})", volume.value()),
+            ));
+        }
+        Ok((filament, volume))
     };
-    // Both factors are finite by here, but their product need not be: a huge `M221` flow ratio
-    // scales a modest `E` into a length that overflows once multiplied by the cross-section.
-    let volume = filament_area * checked_mm(deposited, motion.source_line, "extrusion")?;
-    if !volume.value().is_finite() {
-        return Err(GcodeImportError::new(
-            motion.source_line,
-            format!("deposited volume is not finite ({})", volume.value()),
-        ));
-    }
+    let (filament, volume) = amount(extruded.larger())?;
+    let amounts = if extruded.differ() {
+        Some(TwoAmounts {
+            counting: amount(extruded.counting)?,
+            resting: amount(extruded.resting)?,
+        })
+    } else {
+        None
+    };
     let travel = motion.mode == MotionMode::Rapid || motion.e.is_none();
     let flow = if state.flow == 1.0 {
         None
@@ -959,7 +1048,7 @@ fn lift_motion(
     let end_lengths = lengths(end, motion.source_line)?;
     state.pos = end;
 
-    Ok(Some(Segment {
+    let segment = Segment {
         start: start_lengths,
         end: end_lengths,
         travel,
@@ -983,7 +1072,8 @@ fn lift_motion(
         manual_gcode: None,
         orientation,
         control_points: None,
-    }))
+    };
+    Ok(Some(Lifted { segment, amounts }))
 }
 
 fn apply_axis(
@@ -999,32 +1089,52 @@ fn apply_axis(
     }
 }
 
-/// Whether the filament of `motion` depends on the firmware: an absolute `E` after a relative one, with no
-/// `G92 E` in between.
-fn has_two_amounts(motion: &super::MotionRecord, state: &LiftState) -> bool {
-    motion.mode != MotionMode::Dwell
-        && motion.e.is_some()
-        && motion.state.extrusion_mode == ExtrusionMode::Absolute
-        && !state.e.is_agreed()
+/// The `E` that one move adds, on each kind of firmware.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Extrusion {
+    counting: f64,
+    resting: f64,
 }
 
-/// The filament that `motion` moves. Where firmwares differ it is the larger amount, because the limits are
-/// upper ones.
-fn extrusion_delta(motion: &super::MotionRecord, state: &mut LiftState, factor: f64) -> f64 {
-    let Some(value) = motion.e else {
-        return 0.0;
-    };
-    let value = value * factor;
-    match motion.state.extrusion_mode {
-        ExtrusionMode::Absolute => {
-            // Where they differ the line is reported ([`has_two_amounts`]).
-            let delta = (value - state.e.counting).max(value - state.e.resting);
-            state.e = ExtruderCoordinate::at(value);
-            delta
+/// Slicers write `E` with five decimals, so amounts that are one unit of the last apart are the same: the
+/// parts of a wipe seldom add up to the retraction.
+const SAME_AMOUNT_MM: f64 = 1.5e-5;
+
+impl Extrusion {
+    fn differ(self) -> bool {
+        (self.counting - self.resting).abs() > SAME_AMOUNT_MM
+    }
+
+    /// The amount for a reader who asks for one: the most that is pushed, or else withdrawn. Limits are
+    /// checked with both ([`ImportedGcode::verify`]).
+    fn larger(self) -> f64 {
+        let most = self.counting.max(self.resting);
+        if most > 0.0 {
+            most
+        } else {
+            self.counting.min(self.resting)
         }
-        ExtrusionMode::Relative => {
+    }
+}
+
+/// The filament that `motion` moves, and the coordinate after it.
+fn extrusion(motion: &super::MotionRecord, state: &mut LiftState, factor: f64) -> Extrusion {
+    let value = motion.e.map(|value| value * factor);
+    match (value, motion.state.extrusion_mode) {
+        (Some(value), ExtrusionMode::Absolute) => {
+            let before = std::mem::replace(&mut state.e, ExtruderCoordinate::at(value));
+            Extrusion {
+                counting: value - before.counting,
+                resting: value - before.resting,
+            }
+        }
+        (value, _) => {
+            let value = value.unwrap_or(0.0);
             state.e.counting += value;
-            value
+            Extrusion {
+                counting: value,
+                resting: value,
+            }
         }
     }
 }
@@ -1317,11 +1427,13 @@ mod tests {
                     source_line: 2,
                     command: "G28".to_string(),
                     raw: "G28 X Y".to_string(),
+                    reason: None,
                 },
                 UnmodeledGcode {
                     source_line: 3,
                     command: "M84".to_string(),
                     raw: "M84".to_string(),
+                    reason: None,
                 },
             ]
         );
@@ -1610,10 +1722,26 @@ mod tests {
             "M83\nG92 E0\nG1 X10 E5\nG1 X20 E5\n",
             "M83\nG1 X10 E5\nG92 E0\nM82\nG1 X20 E5\n",
             "M82\nG1 X10 E5\nM83\nG1 E-.8\nG1 X20\nG1 E.8\nM82\nG1 X30 E6\n",
-            "M83\nG1 X10 E5\nM82\nG4 P5\nG1 X20\n",
+            "M83\nG1 X10 E5\nM82\nG4 P5 E6\nG1 X20\n",
+            // The parts of a wipe rarely add up to the retraction.
+            "M82\nG1 X10 E5\nM83\nG1 E-.8\nG1 X20 E.79999\nM82\nG1 X30 E6\n",
         ] {
             assert_eq!(reported(ordinary).0, [], "{ordinary}");
         }
+        let wipe = "M82\nG1 X10 E5\nM83\nG1 E-.8\nG1 X20 E.7999\nM82\nG1 X30 E6\n";
+        assert_eq!(reported(wipe).0, g1(7));
+        // The line has no `G`, so it is named by its `E`.
+        let bare = "M83\nG1 X10 E5\nM82\nX20 E6\n";
+        assert_eq!(reported(bare).0, vec![(4, "E6".to_string())]);
+        // The reason stands beside other commands too.
+        let beside = "M83\nG1 X10 E5\nM82\nG1 X20 E6 M106 S5\n";
+        let imported = import_gcode_with_map(beside, &GcodeImportParams::default()).unwrap();
+        assert_eq!(imported.unmodeled_commands[0].reason, Some(TWO_AMOUNTS));
+        // Both withdraw, RepRapFirmware 8 mm and the others 3.
+        assert_eq!(
+            reported("G1 X20 E10\nM83\nG1 E-5\nM82\nG1 E2\n"),
+            (g1(5), vec![10.0, -5.0, -8.0])
+        );
     }
 
     #[test]

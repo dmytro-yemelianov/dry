@@ -36,7 +36,7 @@ pub use self::collision::{
 /// (§3.5 of the H1.3 design): "clean" is not a claim until you can see what it was clean *against*.
 /// `None` fields are skipped rather than written as `null`, so a default `Contracts` echoes as
 /// `{"monotonic_z": false}` and the `conformance/reports/*/verify.json` byte-goldens stay compact.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Contracts {
     /// Build volume as `[[x_lo, x_hi], [y_lo, y_hi], [z_lo, z_hi]]` (mm).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -105,7 +105,7 @@ pub struct Contracts {
 
 /// Kinematic limits checked by the `peak-acceleration` (arc centripetal) and `junction-velocity`
 /// (cornering) rules. An unset field disables its check.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct KinematicContracts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_acceleration_mm_s2: Option<f64>,
@@ -129,7 +129,7 @@ fn reference_rotary_model() -> crate::emit::Kinematics {
 /// not of the IR: a toolpath that tilts 180° or reaches 400 mm out is perfectly well-formed, and is
 /// unreachable only on a machine that cannot do it. There is no Dry producer that can emit IR violating
 /// these, which is exactly the H1.3 test for "not always-on".
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RotaryContracts {
     /// The rotary model the toolframe orientation is resolved through — the same mapping and the same
     /// two axis letters the emitter uses, so the angles checked are the angles that will be written.
@@ -805,6 +805,13 @@ impl Unstated {
     }
 }
 
+fn moves(count: usize) -> String {
+    match count {
+        1 => "1 move".to_string(),
+        n => format!("{n} moves, this is the first"),
+    }
+}
+
 impl Unchecked {
     /// The value `rule` needs to judge segment `i`. If it is unknown, the check is recorded as not made.
     fn ask<T>(&mut self, rule: RuleId, i: usize, need: Need<T>) -> Option<T> {
@@ -827,17 +834,14 @@ impl Unchecked {
     fn report(self, r: &mut Report, c: &Contracts) {
         for ((rule, missing), (first, count)) in self.found {
             if rule.is_evaluated(c) {
-                let moves = match count {
-                    1 => "1 move".to_string(),
-                    n => format!("{n} moves, this is the first"),
-                };
                 push_finding(
                     r,
                     RuleId::NotChecked,
                     Some(first),
                     format!(
-                        "{} was not checked on {moves}: {missing} is unknown",
-                        rule.as_str()
+                        "{} was not checked on {}: {missing} is unknown",
+                        rule.as_str(),
+                        moves(count)
                     ),
                 );
             }
@@ -1280,6 +1284,70 @@ fn push_finding(report: &mut Report, rule: RuleId, segment: Option<usize>, messa
         segment,
         message,
     });
+}
+
+impl Report {
+    /// One report for a program that two kinds of firmware read differently. What both reports have stays; what
+    /// only one has says nothing sure about the program, so the rule is `not-checked`, once, with that
+    /// finding in the message. A rule broken in both, but on other moves, stays broken.
+    pub(crate) fn of_either(one: (&str, Report), other: (&str, Report)) -> Report {
+        let not_checked = RuleId::NotChecked.as_str();
+        // What was not checked is told apart by the message.
+        let key = |finding: &Finding| {
+            let what = Some(&finding.message).filter(|_| finding.rule == not_checked);
+            (finding.rule.clone(), finding.segment, what.cloned())
+        };
+        let keys = |report: &Report| -> BTreeSet<_> { report.findings.iter().map(key).collect() };
+        let (in_one, in_other) = (keys(&one.1), keys(&other.1));
+        let rules_of = |only: &BTreeSet<_>, against: &BTreeSet<_>| -> BTreeSet<String> {
+            only.difference(against)
+                .map(|(rule, _, _): &(String, Option<usize>, Option<String>)| rule.clone())
+                .collect()
+        };
+        let broken_in_both: BTreeSet<_> = rules_of(&in_one, &in_other)
+            .intersection(&rules_of(&in_other, &in_one))
+            .cloned()
+            .collect();
+        let mut merged = Report {
+            findings: Vec::new(),
+            ..one.1.clone()
+        };
+        for (first_report, (name, report), against) in
+            [(true, &one, &in_other), (false, &other, &in_one)]
+        {
+            let mut alone: Vec<(&Finding, usize)> = Vec::new();
+            for finding in &report.findings {
+                if against.contains(&key(finding)) {
+                    if first_report {
+                        merged.findings.push(finding.clone());
+                    }
+                } else if finding.rule == not_checked || broken_in_both.contains(&finding.rule) {
+                    merged.findings.push(finding.clone());
+                } else if let Some((_, count)) = alone
+                    .iter_mut()
+                    .find(|(first, _)| first.rule == finding.rule)
+                {
+                    *count += 1;
+                } else {
+                    alone.push((finding, 1));
+                }
+            }
+            for (first, count) in alone {
+                merged.findings.push(Finding {
+                    rule: not_checked.to_string(),
+                    severity: RuleId::NotChecked.default_severity(),
+                    segment: first.segment,
+                    message: format!(
+                        "{} was not checked on {}: the filament depends on the firmware, and on {name} only: {}",
+                        first.rule,
+                        moves(count),
+                        first.message
+                    ),
+                });
+            }
+        }
+        merged
+    }
 }
 
 /// Verify a stream of segments against the contracts, returning all findings (structural + contract-driven).
