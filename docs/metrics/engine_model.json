@@ -1,4 +1,5 @@
 {
+ "programs": 44935,
  "compared": {
   "import: files refused": 12290,
   "import: lines reported": 38831,
@@ -24,6 +25,11 @@
   "reported: false": 9187,
   "reported: guessed: alarm": 12873,
   "reported: guessed: pass": 30632
+ },
+ "wrong": {
+  "import": 62205,
+  "rewrite": 13564,
+  "verify": 63344
  },
  "known": {
   "import reports: F75 any": 580,

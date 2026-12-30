@@ -459,6 +459,7 @@ def main(argv):
         start(runner)
         return show(*programs[0])
     faults, counts, listed, shown, seconds, began = [], Counter(), Counter(), 0, [], time.perf_counter()
+    wrong_answers = Counter()  # each once, also if several findings make it wrong
     with ProcessPoolExecutor(min(4, os.cpu_count() or 1), initializer=start, initargs=(runner,)) as pool:
         cli = pool.submit(timed, partial(all_cli_faults, dry), programs)
         judged_cells = pool.map(partial(timed, judge_cells), cell_jobs(programs))
@@ -466,6 +467,7 @@ def main(argv):
             seconds.append(("programs", *took))
             counts.update(number)
             for part, firmware, what, why in found:
+                wrong_answers[part.split()[0]] += 1
                 listed.update(f"{part}: {finding} {firmware}" for finding in why or ["NEW"])
                 if not why and shown < SHOWN:
                     shown += 1
@@ -484,7 +486,8 @@ def main(argv):
     for (_, _, state), number in verified.items():
         limits["broken" if state.startswith("broken") else state] += number
     limits = dict(sorted(limits.items()))
-    figures = {"compared": dict(sorted(counts.items())), "limits": limits, "known": dict(sorted(listed.items())), "cells": {}}
+    figures = {"programs": len(programs), "compared": dict(sorted(counts.items())), "limits": limits, "wrong": dict(sorted(wrong_answers.items())),
+               "known": dict(sorted(listed.items())), "cells": {}}
     for part in ("import", "rewrite"):
         for kind, name in (("cell", "cells"), ("rule", "rules")):
             tally = Counter(cell[5] for cell in states if cell[0] == part and (cell[1] == "rule") == (kind == "rule"))

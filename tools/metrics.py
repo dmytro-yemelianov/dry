@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Quality and pace of the work, computed the same way every time.
 
+  tools/metrics.py plan      print where the repairs are: done, now, next, and what each step has changed
   tools/metrics.py report    print the figures
-  tools/metrics.py write     regenerate docs/metrics.md
-  tools/metrics.py check     fail when the page, the records or the board do not agree (runs in CI)
+  tools/metrics.py write     regenerate docs/metrics.md and docs/plan.md
+  tools/metrics.py check     fail when the pages, the plan, the records or the board do not agree (runs in CI)
   tools/metrics.py collect   refresh docs/metrics/github.json from GitHub (needs gh; the only network step)
 
 Every figure comes from files in the repository: docs/findings.md, docs/status.md, docs/system.md, the slicer corpus
@@ -18,6 +19,7 @@ import re
 import statistics
 import subprocess
 import sys
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,6 +29,7 @@ FINDINGS, STATUS, PAGE = "docs/findings.md", "docs/status.md", "docs/metrics.md"
 SYSTEM = "docs/system.md"
 RECORDS, GITHUB = "docs/metrics/records.json", "docs/metrics/github.json"
 ENGINE_MODEL = "docs/metrics/engine_model.json"  # written by tools/engine_model_diff.py --write
+PLAN, PLAN_PAGE = "docs/metrics/plan.json", "docs/plan.md"  # the steps, typed by hand; and where they are, computed
 CORPUS = "conformance/slicer-corpus/MANIFEST.json"
 LAST = 5   # pace and review are read over the latest cards, so that an old habit does not hide a change
 GH_TIMEOUT = 60   # seconds for one call
@@ -104,7 +107,7 @@ def load(root=ROOT):
             + [f"{SYSTEM}: {x}" for x in unread(system, ITEM)],
             "requirements": requirements(system),
             "corpus": json.loads(read(CORPUS))["files"], "cards": json.loads(read(RECORDS))["cards"],
-            "github": json.loads(read(GITHUB)), "engine_model": json.loads(read(ENGINE_MODEL))}
+            "github": json.loads(read(GITHUB)), "engine_model": json.loads(read(ENGINE_MODEL)), "plan": json.loads(read(PLAN))}
 
 
 def rounds(card, github):
@@ -115,6 +118,149 @@ def rounds(card, github):
 def is_reproduced(finding):
     text = finding["evidence"].lower()
     return re.search(r"\breproduced\b", text) is not None and "not reproduced" not in text
+
+
+def differences(model):
+    """-> {finding: wrong answers it has a part in}. One answer may be here for several findings."""
+    out = Counter()
+    for name, number in model["known"].items():
+        found = re.search(r"\bF\d+\b", name)
+        if not found:
+            raise ValueError(f"{ENGINE_MODEL}: no finding in '{name}'")
+        out[found[0]] += number
+    return out
+
+
+def enough_files(corpus):
+    return len(corpus) >= 20 and len({f["slicer"].split()[0] for f in corpus}) >= 3
+
+
+def baseline(d):
+    """What the plan started from -> (pull request, wrong answers, steps): the first merge that had a plan, as `collect`
+    saved it for good. Before that merge it is what the files say now."""
+    saved = [(p["merged"], int(n)) for n, p in d["github"]["pull_requests"].items() if p.get("plan")]
+    if saved:
+        first = min(saved)[1]
+        return first, d["github"]["pull_requests"][str(first)]["engine"], d["github"]["pull_requests"][str(first)]["plan"]
+    return None, engine_of(d["engine_model"]), outline(d["plan"])
+
+
+def engine_of(model):
+    return {"programs": model.get("programs"), "wrong": model.get("wrong"), "findings": dict(sorted(differences(model).items()))}
+
+
+def outline(steps):
+    return [{k: s[k] for k in ("id", "kind", "findings")} for s in steps["steps"]]
+
+
+def step_of(steps):
+    return {f: s["id"] for s in steps for f in s["findings"]}
+
+
+def plan(d):
+    """-> the steps with what the files say of them. Nobody types that a step is done."""
+    state = {f["id"]: f["state"] for f in d["findings"]}
+    on_board = {c["issue"]: c["state"] == "done" for c in d["board"]}   # an old card may have left it, its record stays
+    merged = {c["issue"] for c in d["cards"] if on_board.get(c["issue"], True)} | {i for i, done in on_board.items() if done}
+    left, (_, start, began) = differences(d["engine_model"]), baseline(d)
+    began_in = step_of(began)
+    out, now = [], False
+    for step in d["plan"]["steps"]:
+        ids = step["findings"] + [f for f, s in began_in.items() if s == step["id"] and f not in step["findings"]]   # moved away: still its work
+        still = [f for f in ids if state.get(f) != "fixed" or left[f]]
+        cards = [c for c in step["cards"] if c in merged]
+        done = {"repair": bool(ids), "measure": True, "corpus": enough_files(d["corpus"]), "later": False}[step["kind"]]
+        done = done and not still and bool(cards) and len(cards) == len(step["cards"])
+        first, measured = [f for f in ids if f in start["findings"]], [f for f in ids if f in start["findings"] or left[f]]
+        out.append({**step, "all": ids, "still": still, "merged": cards, "done": done, "state": "done" if done else "next" if now else "**now**",
+                    "start": sum(start["findings"].get(f, 0) for f in ids) if first else None,
+                    "left": sum(left[f] for f in ids) if measured else None, "unmeasured": [f for f in ids if f not in measured]})
+        now = now or not done
+    return out
+
+
+def plan_problems(d):
+    out, steps, left = [], d["plan"]["steps"], differences(d["engine_model"])
+    state = {f["id"]: f["state"] for f in d["findings"]}
+    began = baseline(d)[2]
+    began_in, now_in = step_of(began), {s["id"]: s["kind"] for s in steps}
+    out += [f"step {s['id']} was in the plan as '{s['kind']}' and is '{now_in.get(s['id'], 'gone')}'" for s in began if now_in.get(s["id"]) != s["kind"]]
+    out += [f"step {s['id']}: a step that measures cannot be added to the plan" for s in steps if s["kind"] == "measure" and s["id"] not in {b["id"] for b in began}]
+    ours = {c["pr"] for c in d["cards"] if c["issue"] in {i for s in steps if s["kind"] == "repair" for i in s["cards"]}}
+    out += [f"{f['id']} is in the plan and '{f['note']}', but that is not the pull request of a repair of the plan" for f in d["findings"]
+            if f["state"] == "fixed" and f["id"] in step_of(steps) and not ours & {int(n) for n in re.findall(r"#(\d+)", f["note"])[:1]}]
+    out += [f"{i} is marked fixed, but {left[i]} answers of the engine are still wrong because of it ({ENGINE_MODEL})"
+            for i in state if state[i] == "fixed" and left[i]]
+    for what, listed in (("step ", [s["id"] for s in steps]), ("", [f for s in steps for f in s["findings"]]), ("card #", [c for s in steps for c in s["cards"]])):
+        out += [f"{what}{x} is in the plan more than once" for x in sorted({x for x in listed if listed.count(x) > 1})]
+    placed = {f for s in steps for f in s["findings"]}
+    out += [f"{f} is in the plan but not in {FINDINGS}" for f in sorted(placed - set(state))]
+    must = set(open_defects(d["findings"])) | {f for f in left if left[f]} | set(began_in)
+    out += [f"{f} is an open defect, makes answers wrong or was in the plan, but no step of {PLAN} has it" for f in sorted(must - placed)]
+    for s in steps:
+        if (s["kind"] == "repair") != bool(s["findings"]):
+            out.append(f"step {s['id']}: a step has findings if and only if it is a repair")
+        if s["kind"] != "measure":
+            out += [f"step {s['id']}: card #{c} is older than the plan" for c in s["cards"] if c < d["plan"]["first_card"]]
+    now = next((s for s in plan(d) if not s["done"]), None)
+    out += [f"card #{c['issue']} is {c['state']}, but {PLAN} does not have it in the step that is now ({now and now['id']})" for c in d["board"]
+            if c["state"] in ("next", "running") and c["issue"] is not None and c["issue"] not in (now or {"cards": []})["cards"]]
+    return out
+
+
+def total(wrong):
+    return "not measured" if wrong is None else str(sum(wrong.values()))
+
+
+def parts(wrong):
+    return "not measured" if wrong is None else ", ".join(f"{part} {number}" for part, number in wrong.items()) or "0"
+
+
+def render_plan(d):
+    steps, (since, start, began), model = plan(d), baseline(d), engine_of(d["engine_model"])
+    began_in = step_of(began)
+    ids, open_ = set(began_in) | {f for s in steps for f in s["findings"]}, {f for s in steps for f in s["still"]}
+    todo = [s for s in steps if not s["done"]] + 2 * [{"id": "", "what": "nothing"}]
+    placed = step_of(d["plan"]["steps"])
+    moved = [f"{f} from {s} to {placed.get(f)}" for f, s in began_in.items() if placed.get(f) != s]
+    outside = [f["id"] for f in d["findings"] if f["state"] == "open" and f["id"] not in ids]
+    prs = d["github"]["pull_requests"]
+    lines = ["# Plan of the repairs", "",
+             "Generated by `tools/metrics.py write` from `metrics/plan.json`; do not edit. `tools/metrics.py plan` prints it.", "",
+             f"- **Done:** {sum(s['done'] for s in steps)} of {len(steps)} steps; {len(ids - open_)} of {len(ids)} findings of the plan repaired.",
+             f"- **Now:** {todo[0]['id']} {todo[0]['what']}.",
+             f"- **Next:** {todo[1]['id']} {todo[1]['what']}.",
+             f"- **Wrong answers of the engine:** {total(start['wrong'])} at the start ({f'after #{since}' if since else 'now'}), {total(model['wrong'])} now.",
+             "",
+             "| Compared on | Programs | Wrong answers by part |", "|---|---|---|",
+             f"| the start | {start['programs']} | {parts(start['wrong'])} |", f"| now | {model['programs']} | {parts(model['wrong'])} |", "",
+             "Compare the two only for the same number of programs and the same parts: more programs, or a part or finding that was not",
+             "measured before, raise the number without a new defect, and fewer programs lower it without a repair.", "",
+             "| Step | What | Cards | Repaired | Share of the wrong answers, start | Now | Still open | State |", "|---|---|---|---|---|---|---|---|"]
+    for s in steps:
+        cards = ", ".join(f"#{c}" + (" done" if c in s["merged"] else "") for c in s["cards"]) or "none yet"
+        none = "not measured" if s["kind"] == "repair" else ""
+        first, last = (none if s[k] is None else s[k] for k in ("start", "left"))
+        still = ", ".join(f + (" (not measured)" if f in s["unmeasured"] else "") for f in s["still"])
+        lines.append(f"| {s['id']} | {s['what']} | {cards} | {len(s['all']) - len(s['still'])} of {len(s['all'])} | {first} | {last} | {still} | {s['state']} |")
+    lines += ["", "A wrong answer: import, rewrite or verify says or writes for a generated program, on one firmware, something that the",
+              "[machine model](../conformance/machine-model/README.md) contradicts, or states as certain what nobody can know. Each is counted",
+              "once in the total. In the table it counts for every finding that makes it wrong, so the steps add up to more. The programs are",
+              "awkward on purpose: the number does not say how often a real file is affected, only whether a repair repaired anything.", "",
+              "A finding is repaired if it is `fixed` in [findings.md](findings.md) **and** no wrong answer belongs to it any more. One that is not",
+              "measured rests on its test alone. A step is done if its findings, those it began with included, are repaired and its cards merged.", "",
+              f"Moved since the start: {', '.join(moved) or 'none'}.", "",
+              f"Open and in no step, because they are gaps, tests or questions: {', '.join(outside) or 'none'}.", "",
+              "## What each card changed", "", "| Card | Defects found | Defects fixed | Wrong answers after it |", "|---|---|---|---|"]
+    for c in d["cards"][-10:]:
+        p = prs.get(str(c["pr"]))
+        if p is None:
+            lines.append(f"| #{c['issue']} |  |  | not merged when this was written |")
+            continue
+        after = (p.get("engine") or {}).get("wrong")
+        lines.append(f"| #{c['issue']} | {', '.join(p.get('found') or []) or 0} | {', '.join(p.get('fixed') or []) or 0} "
+                     f"| {total(after)}{'' if after is None else ': ' + parts(after)} |")
+    return "\n".join(lines) + "\n"
 
 
 def problems(d):
@@ -158,6 +304,7 @@ def problems(d):
         for f in c.get("escaped", []):
             if f not in ids:
                 out.append(f"card #{c['issue']}: escaped defect {f} is not in {FINDINGS}")
+    out += plan_problems(d)
     late = [f"#{c['pr']}" for c in d["cards"] if str(c["pr"]) not in d["github"]["pull_requests"]]
     if len(late) > 1:   # one is the card of this very pull request
         out.append(f"{GITHUB} lacks {', '.join(late)}: run tools/metrics.py collect")
@@ -345,6 +492,20 @@ def log_at(commit):
     return base64.b64decode(gh("api", f"{API}/contents/{FINDINGS}?ref={commit}")["content"]).decode("utf-8")
 
 
+def saved_at(commit):
+    """The wrong answers and the steps of the plan after a merge, or None before they were recorded."""
+    def file(name):
+        try:
+            return json.loads(base64.b64decode(gh("api", f"{API}/contents/{name}?ref={commit}")["content"]))
+        except RuntimeError as e:
+            if "HTTP 404" not in str(e):
+                raise
+            return None
+
+    model, steps = file(ENGINE_MODEL), file(PLAN)
+    return {"engine": model and engine_of(model), "plan": steps and outline(steps)}
+
+
 def defect_changes(commit):
     """What a merge changed in the findings log, against main as it was before (its first parent)."""
     try:
@@ -381,6 +542,7 @@ def collect(cards, known):
             "opened": p["createdAt"], "merged": p["mergedAt"], "added": p["additions"], "removed": p["deletions"],
             "first_commit": min(c["authoredDate"] for c in p["commits"]),
             "open_defects": defects_at(p["mergeCommit"]["oid"]), **defect_changes(p["mergeCommit"]["oid"]),
+            **saved_at(p["mergeCommit"]["oid"]),
             "full_checks": full_checks(p["body"]),
             "review_rounds": int(said[1]) if (said := re.search(r"(?m)^Review-rounds: ([1-9]\d*)\s*$", p["body"])) else None,
             "runs": sorted((first_attempt(r, gh("api", f"{api}/actions/runs/{r['id']}/jobs?filter=all&per_page=100")["jobs"])
@@ -392,6 +554,8 @@ def collect(cards, known):
             p["open_defects"] = defects_at(merge_of(n))
         if "found" not in p:
             p.update(defect_changes(merge_of(n)))
+        if "engine" not in p:
+            p.update(saved_at(merge_of(n)))
     with ThreadPoolExecutor(6) as pool:
         prs = known | {str(n): p for n, p in zip(numbers, pool.map(one, numbers)) if p}
     prs = {n: prs[n] for n in sorted(prs, key=int)}
@@ -408,7 +572,7 @@ def collect(cards, known):
 
 
 def main(argv):
-    if len(argv) != 1 or argv[0] not in ("report", "write", "check", "collect"):
+    if len(argv) != 1 or argv[0] not in ("plan", "report", "write", "check", "collect"):
         print(__doc__, file=sys.stderr)
         return 2
     try:
@@ -418,17 +582,21 @@ def main(argv):
             (ROOT / GITHUB).write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
         d = load()
         bad = problems(d)
-        page = render(d)
+        pages = {PAGE: render(d), PLAN_PAGE: render_plan(d)}
     except (OSError, ValueError, KeyError, IndexError, RuntimeError) as e:
         print(f"metrics: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
-    if argv[0] == "report":
+    if argv[0] == "plan":
+        print(pages[PLAN_PAGE], end="")
+    elif argv[0] == "report":
         for g, name, value, target, met in figures(d):
             print(f"{'MISS' if met is False else 'ok' if met else '':4}  {name}: {value}" + (f"  (target {target})" if target else ""))
     elif argv[0] in ("write", "collect"):
-        (ROOT / PAGE).write_text(page, encoding="utf-8")
-    elif not (ROOT / PAGE).is_file() or (ROOT / PAGE).read_text(encoding="utf-8") != page:
-        bad.append(f"{PAGE} is out of date: run tools/metrics.py write")
+        for name, page in pages.items():
+            (ROOT / name).write_text(page, encoding="utf-8")
+    else:
+        bad += [f"{name} is out of date: run tools/metrics.py write" for name, page in pages.items()
+                if not (ROOT / name).is_file() or (ROOT / name).read_text(encoding="utf-8") != page]
     for b in bad:
         print(f"metrics: {b}", file=sys.stderr)
     return 1 if bad else 0

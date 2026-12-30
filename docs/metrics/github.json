@@ -1,5 +1,5 @@
 {
- "collected_at": "2026-12-30T11:54Z",
+ "collected_at": "2026-12-30T12:36Z",
  "pull_requests": {
   "397": {
    "opened": "2026-12-28T23:46:16Z",
@@ -36,7 +36,9 @@
    ],
    "open_defects": 3,
    "found": null,
-   "fixed": null
+   "fixed": null,
+   "engine": null,
+   "plan": null
   },
   "398": {
    "opened": "2026-12-29T00:48:21Z",
@@ -73,7 +75,9 @@
    ],
    "open_defects": 3,
    "found": [],
-   "fixed": []
+   "fixed": [],
+   "engine": null,
+   "plan": null
   },
   "399": {
    "opened": "2026-12-29T01:23:40Z",
@@ -138,7 +142,9 @@
    "fixed": [
     "F1",
     "F2"
-   ]
+   ],
+   "engine": null,
+   "plan": null
   },
   "400": {
    "opened": "2026-12-29T02:17:10Z",
@@ -198,7 +204,9 @@
    ],
    "fixed": [
     "F4"
-   ]
+   ],
+   "engine": null,
+   "plan": null
   },
   "401": {
    "opened": "2026-12-29T03:08:59Z",
@@ -257,7 +265,9 @@
    ],
    "fixed": [
     "F3"
-   ]
+   ],
+   "engine": null,
+   "plan": null
   },
   "404": {
    "opened": "2026-12-29T11:08:53Z",
@@ -300,7 +310,9 @@
    ],
    "open_defects": 8,
    "found": [],
-   "fixed": []
+   "fixed": [],
+   "engine": null,
+   "plan": null
   },
   "405": {
    "opened": "2026-12-29T12:02:13Z",
@@ -358,7 +370,9 @@
     "F38",
     "F39"
    ],
-   "fixed": []
+   "fixed": [],
+   "engine": null,
+   "plan": null
   },
   "406": {
    "opened": "2026-12-29T12:58:22Z",
@@ -413,7 +427,9 @@
     "F51",
     "F52"
    ],
-   "fixed": []
+   "fixed": [],
+   "engine": null,
+   "plan": null
   },
   "409": {
    "opened": "2026-12-29T13:13:26Z",
@@ -450,7 +466,9 @@
     }
    ],
    "found": [],
-   "fixed": []
+   "fixed": [],
+   "engine": null,
+   "plan": null
   },
   "410": {
    "opened": "2026-12-29T16:06:49Z",
@@ -495,7 +513,9 @@
     "F58",
     "F59"
    ],
-   "fixed": []
+   "fixed": [],
+   "engine": null,
+   "plan": null
   },
   "412": {
    "opened": "2026-12-29T17:40:43Z",
@@ -560,7 +580,9 @@
      "conclusion": "success",
      "seconds": 281
     }
-   ]
+   ],
+   "engine": null,
+   "plan": null
   },
   "415": {
    "opened": "2026-12-29T18:59:24Z",
@@ -603,7 +625,9 @@
      "conclusion": "success",
      "seconds": 14
     }
-   ]
+   ],
+   "engine": null,
+   "plan": null
   },
   "416": {
    "opened": "2026-12-29T20:36:29Z",
@@ -670,7 +694,9 @@
      "conclusion": "success",
      "seconds": 297
     }
-   ]
+   ],
+   "engine": null,
+   "plan": null
   },
   "418": {
    "opened": "2026-12-29T23:37:36Z",
@@ -714,7 +740,9 @@
      "conclusion": "success",
      "seconds": 28
     }
-   ]
+   ],
+   "engine": null,
+   "plan": null
   },
   "420": {
    "opened": "2026-12-30T02:20:22Z",
@@ -780,7 +808,9 @@
      "conclusion": "success",
      "seconds": 335
     }
-   ]
+   ],
+   "engine": null,
+   "plan": null
   },
   "422": {
    "opened": "2026-12-30T08:24:22Z",
@@ -846,6 +876,137 @@
      "commit": "c56da7002163",
      "conclusion": "success",
      "seconds": 295
+    }
+   ],
+   "engine": {
+    "wrong": null,
+    "findings": {
+     "F32": 5532,
+     "F56": 5,
+     "F57": 36625,
+     "F58": 8490,
+     "F59": 7863,
+     "F6": 905,
+     "F63": 146,
+     "F73": 126,
+     "F75": 1635,
+     "F78": 466,
+     "F81": 2647,
+     "F82": 1698,
+     "F83": 4176,
+     "F84": 344,
+     "F87": 9,
+     "F89": 3419,
+     "F90": 6606,
+     "F91": 1666,
+     "F92": 318,
+     "F93": 6340,
+     "F94": 824,
+     "F95": 10
+    }
+   },
+   "plan": null
+  },
+  "427": {
+   "opened": "2026-12-30T12:28:07Z",
+   "merged": "2026-12-30T12:36:08Z",
+   "added": 1253,
+   "removed": 100,
+   "first_commit": "2026-12-30T08:32:30Z",
+   "open_defects": 36,
+   "found": [
+    "F96",
+    "F97",
+    "F98",
+    "F99",
+    "F100"
+   ],
+   "fixed": [],
+   "engine": {
+    "programs": null,
+    "wrong": null,
+    "findings": {
+     "F100": 3,
+     "F32": 11002,
+     "F56": 10,
+     "F57": 74808,
+     "F58": 11233,
+     "F59": 15991,
+     "F6": 964,
+     "F63": 146,
+     "F73": 128,
+     "F75": 1704,
+     "F76": 1841,
+     "F77": 840,
+     "F78": 972,
+     "F79": 40,
+     "F81": 3933,
+     "F82": 2590,
+     "F83": 5434,
+     "F84": 344,
+     "F86": 316,
+     "F87": 14,
+     "F89": 5202,
+     "F90": 10327,
+     "F91": 3414,
+     "F92": 318,
+     "F93": 6601,
+     "F94": 961,
+     "F95": 10,
+     "F96": 36,
+     "F97": 442,
+     "F98": 8,
+     "F99": 410
+    }
+   },
+   "plan": null,
+   "full_checks": {
+    "run": 1,
+    "passed": 1
+   },
+   "review_rounds": 3,
+   "runs": [
+    {
+     "workflow": "CI",
+     "commit": "6c36e0089e5d",
+     "conclusion": "success",
+     "seconds": 455
+    },
+    {
+     "workflow": "CodeQL Security Analysis",
+     "commit": "6c36e0089e5d",
+     "conclusion": "success",
+     "seconds": 116
+    },
+    {
+     "workflow": "Codecov",
+     "commit": "6c36e0089e5d",
+     "conclusion": "success",
+     "seconds": 318
+    },
+    {
+     "workflow": "Documentation & The Dry Book",
+     "commit": "6c36e0089e5d",
+     "conclusion": "success",
+     "seconds": 34
+    },
+    {
+     "workflow": "Secret & Credential Scanning",
+     "commit": "6c36e0089e5d",
+     "conclusion": "success",
+     "seconds": 12
+    },
+    {
+     "workflow": "deploy-verify",
+     "commit": "6c36e0089e5d",
+     "conclusion": "success",
+     "seconds": 160
+    },
+    {
+     "workflow": "verify-runner-ci",
+     "commit": "6c36e0089e5d",
+     "conclusion": "success",
+     "seconds": 261
     }
    ]
   }
