@@ -97,6 +97,9 @@ pub struct ImportedGcode {
     pub(super) two_amounts: Vec<(usize, TwoAmounts)>,
     /// The source lines with such a move, and whether that is the only reason why they are reported.
     pub(super) unclear_lines: BTreeMap<usize, bool>,
+    /// The first source line whose filament rests on a mode of `E` that no `M82` or `M83` stated, and whether
+    /// a `G90` or `G91` stands before it.
+    pub(super) unstated_e: Option<(usize, bool)>,
     /// What the source establishes about the machine around each line, for the rewrite.
     pub(super) context: SourceContext,
 }
@@ -125,6 +128,17 @@ impl GcodeMotionSpan {
 }
 
 impl ImportedGcode {
+    /// The first source line that pushes what it does only because `E` is taken as absolute, though no `M82`
+    /// or `M83` stands before it.
+    ///
+    /// `E` is absolute from power-on. An `M83` from elsewhere (`config.g`, a macro, the job before) stays in
+    /// force, and the file cannot show it. A move that begins at `E` 0, as after `G92 E0`, is the same in both
+    /// modes. After [`ImportedGcode::read_as`] for Marlin a `G90` or `G91` states the mode too. `None` if
+    /// [`GcodeImportParams::relative_e`] is set.
+    pub fn unstated_e_mode(&self) -> Option<usize> {
+        self.unstated_e.map(|(line, _)| line)
+    }
+
     pub fn source_line_for_segment(&self, segment: usize) -> Option<usize> {
         self.segment_source_lines.get(segment).copied()
     }
@@ -441,12 +455,15 @@ where
     let mut unmodeled_commands = Vec::new();
     let mut two_amounts = Vec::new();
     let mut unclear_lines = BTreeMap::new();
+    let mut unstated_e = None;
+    let (mut e_stated, mut axes_stated) = (params.relative_e, false);
     let lines: Vec<ParsedGcodeLine> = lines.into_iter().collect();
-    let mut context = SourceContext::new(initial_state(params), &lines);
+    let mut context = SourceContext::new(initial_state(params), params.relative_e, &lines);
 
     for line in lines {
         source_lines.push(line.raw.clone());
         source_line_segments.push(None);
+        let e_before = state.e.counting;
         let several =
             SeveralCommands::split(&line, context.modes()).filter(|_| context.is_a_printers());
         let (lifted, left_out, agreed) = match several {
@@ -463,6 +480,24 @@ where
         };
         if let (Some(slot), false) = (source_line_segments.last_mut(), lifted.is_empty()) {
             *slot = Some(segments.len());
+        }
+        if !e_stated {
+            let states = |word: &GcodeWord, letter, codes: [i32; 2]| {
+                word.letter == letter
+                    && rounded_code(word.value).is_some_and(|code| codes.contains(&code))
+            };
+            let has_e = line.words.iter().any(|word| word.letter == 'E');
+            let moves = !lifted.is_empty() || matches!(line.record, GcodeRecord::Motion(_));
+            // Only what stands before the `E` counts for it.
+            let mut words = line.words.iter();
+            e_stated = (words.by_ref())
+                .take_while(|word| word.letter != 'E')
+                .any(|word| states(word, 'M', [82, 83]));
+            axes_stated |= (line.words.iter()).any(|word| states(word, 'G', [90, 91]));
+            if !e_stated && has_e && moves && e_before != 0.0 {
+                unstated_e = Some((line.source_line, axes_stated));
+            }
+            e_stated |= unstated_e.is_some() || words.any(|word| states(word, 'M', [82, 83]));
         }
         segment_source_lines.extend(lifted.iter().map(|_| line.source_line));
         for Lifted { segment, amounts } in lifted {
@@ -495,6 +530,7 @@ where
         unmodeled_commands,
         two_amounts,
         unclear_lines,
+        unstated_e,
         context,
     })
 }
@@ -1658,7 +1694,61 @@ mod tests {
         );
     }
 
-    /// `M83`, `G1 E5`, `M82`, `G1 E6` pushes 1 mm at last on Klipper and Marlin, 6 mm on RepRapFirmware (F80).
+    #[test]
+    fn a_file_whose_filament_rests_on_an_unstated_mode_of_e_says_where() {
+        let unstated = |source: &str, flavor| {
+            let mut imported = import_gcode_with_map(source, &Default::default()).unwrap();
+            imported.read_as(flavor);
+            imported.unstated_e_mode()
+        };
+        for (source, line) in [
+            ("G92 E0\nG1 X10 E1\nG1 X20 E2\n", Some(3)),
+            ("G92 E5\nG1 X10 E6\n", Some(2)),
+            // No filament as absolute, 1 mm as relative.
+            ("G1 X10 E1\nG1 X20 E1\n", Some(2)),
+            ("G1 E1\nG1 E1\n", Some(2)),
+            // Too late.
+            ("G1 X10 E1\nG1 X20 E2\nM82\nG1 X30 E3\n", Some(2)),
+            ("G1 X10 E1\nG1 X20 E2 M83\nG1 X30 E3\n", Some(2)),
+            // A text is no mode, and only a move has filament.
+            ("; M83\nM117 M83\nG1 E1\nM92 E400\nG1 E2\n", Some(5)),
+            // The same in both modes, as Bambu primes before its `M83`.
+            (
+                "G92 E0\nG1 E50\nG92 E0\nG1 E-0.5\nM83\nG1 E2\nG1 E2\n",
+                None,
+            ),
+            ("M82\nG1 X10 E1\nG1 X20 E2\n", None),
+            ("G21 G90 M83\nG1 X10 E1\nG1 X20 E1\n", None),
+            ("G1 E1\nM83 G1 X10 E1\nG1 X20 E1\n", None),
+            ("G1 E1\nG1 X5 M82\nG1 X10 E2\n", None),
+            ("G21\nG1 X10 Y10\nG1 X20\nM104 S200\n", None),
+        ] {
+            for flavor in [
+                None,
+                Some(FirmwareFlavor::Klipper),
+                Some(FirmwareFlavor::Duet),
+            ] {
+                assert_eq!(unstated(source, flavor), line, "{flavor:?}: {source}");
+            }
+        }
+        // On Marlin `G90` and `G91` set it.
+        for (source, line) in [
+            ("G1 E1\nG90\nG1 E2\n", None),
+            ("G1 E1\nG1 E2\nG90\n", Some(2)),
+        ] {
+            let marlin = unstated(source, Some(FirmwareFlavor::Marlin));
+            assert_eq!(marlin, line, "{source}");
+            assert!(unstated(source, None).is_some(), "{source}");
+        }
+        // A caller that says relative has said it.
+        let relative = GcodeImportParams {
+            relative_e: true,
+            ..Default::default()
+        };
+        let imported = import_gcode_with_map("G1 E1\nG1 E2\n", &relative).unwrap();
+        assert_eq!(imported.unstated_e_mode(), None);
+    }
+
     #[test]
     fn an_absolute_e_after_a_relative_one_is_reported() {
         let reported = |source: &str| {

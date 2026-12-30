@@ -465,16 +465,14 @@ impl Profile {
 
     /// Convert profile material/process defaults to G-code import parameters.
     pub fn gcode_import_params(&self) -> GcodeImportParams {
-        let relative_e = matches!(
-            self.firmware.flavor.as_deref(),
-            Some("klipper") | Some("duet")
-        );
         GcodeImportParams {
             version: 0,
             filament_diameter: self.material.filament_diameter.unwrap_or(1.75),
             line_width: self.process.line_width,
             layer_height: self.process.layer_height,
-            relative_e,
+            // All three firmwares have absolute `E` from power-on. An `M83` in `config.g`, in a start macro or
+            // of the job before cannot be seen here; `ImportedGcode::unstated_e_mode` says that it counts.
+            relative_e: false,
             // The same field `emit_params` maps onto `EmitParams::kinematics`: the machine's rotary
             // model is what lets the importer read A/B/C words back into a toolframe orientation.
             // Left `None` (3-axis) by a profile that does not declare one, which is also what makes a
@@ -654,6 +652,16 @@ mod tests {
 
         let resolve = profile.resolve_params();
         assert_eq!(resolve.dia, 1.75);
+    }
+
+    /// All three firmwares have absolute `E` from power-on, and a profile does not say otherwise (F93).
+    #[test]
+    fn no_firmware_makes_an_unstated_mode_of_e_relative() {
+        for flavor in ["klipper", "duet", "marlin", "rs274"] {
+            let json = format!(r#"{{"version": 1, "firmware": {{"flavor": "{flavor}"}}}}"#);
+            let profile = Profile::from_json(&json).unwrap();
+            assert!(!profile.gcode_import_params().relative_e, "{flavor}");
+        }
     }
 
     #[test]

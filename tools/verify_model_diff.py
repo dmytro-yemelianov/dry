@@ -433,7 +433,7 @@ def other_severities(review):
             if severity != SEVERITY.get(rule)]
 
 
-def explained(program, imported, review, firmware, states, named=True, of_import=()):
+def explained(program, imported, review, firmware, states, of_import=()):
     """(state, line, rule, findings) of the first line of each wrong state: the findings that together explain what is wrong
     with this state in the program, none of them needless, or None. `of_import`: those that explain what import says of it,
     which mostly are enough."""
@@ -445,8 +445,7 @@ def explained(program, imported, review, firmware, states, named=True, of_import
         return
     text, left = "\n".join(program), {}
     own = [f for f, needs in KNOWN.items() if re.search(needs, text)]
-    others = [f for f, on in imports.KNOWN.items() if firmware in on and (named or f != "F93")
-                   and any(re.search(on[firmware].needs, line) for line in program)]
+    others = [f for f, on in imports.KNOWN.items() if firmware in on and any(re.search(on[firmware].needs, line) for line in program)]
 
     def explain(some, state):
         if some not in left:

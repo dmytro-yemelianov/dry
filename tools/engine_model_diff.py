@@ -120,7 +120,7 @@ def judge(job):
                 wrong = imports.wrong(claims)
                 if wrong:
                     line, field, _, claim, value = wrong
-                    of_import[firmware, how] = imports.findings(program, imported, firmware, not how)
+                    of_import[firmware, how] = imports.findings(program, imported, firmware)
                     found.append((f"import{how}", firmware, f"line {line}: {field} is {claim}, the model has {value}",
                                   of_import[firmware, how]))
         for number, firmware in enumerate(FIRMWARES, 1):
@@ -131,7 +131,7 @@ def judge(job):
                 states = reviews.compare(program, imports.machine_for(firmware), imported, review)
                 if not how:
                     counts.update((rule, firmware, state) for _, rule, state in states)
-                for state, line, rule, why in reviews.explained(program, imported, review, firmware, states, not how,
+                for state, line, rule, why in reviews.explained(program, imported, review, firmware, states,
                                                                 of_import.get((firmware, how)) or ()):
                     found.append((f"verify {state}{how}", firmware, f"line {line}: {rule}", why))
     if has_rewrite:
@@ -141,7 +141,7 @@ def judge(job):
         for how, texts, on in (("", unnamed, FIRMWARES), *((" with a profile", own, (f,)) for own, f in zip(named, FIRMWARES))):
             if how and texts:
                 counts["rewrite: rewrites compared that a profile changes"] += 2 * len(rewrites.MODES)
-            for aspect, mode, absolute_e, firmware, what, why in rewrites.judge(program, texts or {}, on, bool(how)):
+            for aspect, mode, absolute_e, firmware, what, why in rewrites.judge(program, texts or {}, on):
                 found.append((f"rewrite {aspect}{how}", firmware, f"{mode}{', absolute E' * absolute_e}: {what}", why))
     return counts, found
 
@@ -328,16 +328,13 @@ def cell_jobs(programs):
 # The runner against the CLI.
 
 def told_by_the_profile(ask, programs):
-    """For each firmware a program that states the mode of E and one that does not, of which import and rewrite say
-    something else once a profile names the firmware."""
+    """For each firmware a program of which import says something else once a profile names the firmware."""
     chosen = {}
     for name, program in programs:
-        if name.startswith(("print: relative E: ", "print: no mode of E: ")):
-            answer = ask(program, True)
-            for flavor, imported, rewritten in zip(FLAVORS[1:], answer["imports"][1:], answer["rewrites"][1:]):
-                stated = any(line in ("M82", "M83") for line in program)
-                if imported and (rewritten or stated or flavor == "marlin"):
-                    chosen.setdefault((flavor, stated), (name, program))
+        if name.startswith("print: relative E: "):
+            for flavor, imported in zip(FLAVORS[1:], ask(program, True)["imports"][1:]):
+                if imported:
+                    chosen.setdefault(flavor, (name, program))
     return chosen
 
 
@@ -405,12 +402,12 @@ def all_cli_faults(dry, programs):
         dry, ask, [*programs[::SAMPLE * 10], *chosen.values()])
     if wrong:
         faults.append(f"THE RUNNER IS NOT THE CLI: {wrong}")
-    for (flavor, stated), program in chosen.items():
+    for flavor, program in chosen.items():
         if not differs_from_cli(dry, ask, [program], profile=False, flavors=(flavor,)):
             faults.append(f"NOT NOTICED: a CLI that ignores a {flavor} profile, in {program[0]}")
     if chosen and not differs_from_cli(dry, ask, [[*chosen.values()][0]], flavors=("",), limits={}):
         faults.append("NOT NOTICED: a CLI that ignores the limits of a profile")
-    if {flavor for flavor, _ in chosen} != {*FLAVORS[1:]}:
+    if {*chosen} != {*FLAVORS[1:]}:
         faults.append(f"no program for the profile of every firmware: {[*chosen]}")
     return faults
 
@@ -427,7 +424,7 @@ def unexplained_or_stale(listed):
     for finding in reviews.KNOWN:
         if not any(one.startswith("verify") and one.split()[-2] == finding for one in listed):
             yield f"verify: {finding} explains nothing, so its entry in KNOWN must go"
-    for part, lines in (("import reports", imports.SILENT), ("rewrite lines", rewrites.ADDED | rewrites.LOST)):
+    for part, lines in (("import reports", imports.SILENT), ("rewrite lines", rewrites.LOST)):
         yield from (f"{part}: {finding} explains nothing, so its entry must go" for finding in lines
                     if f"{part}: {finding} any" not in listed)
 

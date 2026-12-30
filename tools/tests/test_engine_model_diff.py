@@ -130,11 +130,11 @@ class Rewrite(unittest.TestCase):
             (what, why), *_ = rewrites.other_lines(program, wrong)
             self.assertIsNone(why, what)
 
-    def test_the_mode_of_e_that_a_profile_assumes_is_f93_and_only_with_a_profile(self):
+    def test_a_rewrite_that_makes_an_unstated_mode_of_e_relative_is_a_new_defect(self):
         program = ["G92 E0", "G1 X0 Y0 Z0 F600", "G1 X10 E1", "G1 X20 E2", "G1 X30 E3"]
         rewrite = {"safe": ["G92 E0 ;@0\nM83\nG1 X0 Y0 Z0 F600\nG1 X10 E1\nG1 X20 E2\nG1 X30 E3\n"]}
-        for named, why in ((True, ("F93",)), (False, None)):
-            self.assertEqual({one[5] for one in rewrites.judge(program, rewrite, ("klipper",), named)}, {why})
+        self.assertEqual({one[5] for one in rewrites.judge(program, rewrite, ("klipper",))}, {None})
+
     def test_every_wrong_rewrite_is_noticed(self):
         self.assertEqual([*rewrites.missed_controls()], [])
 
@@ -253,7 +253,7 @@ class Findings(unittest.TestCase):
     def test_only_open_findings_explain(self):
         log = (ROOT / "docs/findings.md").read_text(encoding="utf-8")
         state = {row.split("|")[1].strip(): row.rsplit("|", 2)[1].strip() for row in re.findall(r"^\| F\d+ .*\|$", log, re.M)}
-        for finding in {*reviews.KNOWN, *imports.KNOWN, *imports.SILENT, *rewrites.KNOWN, *rewrites.ADDED, *rewrites.LOST}:
+        for finding in {*reviews.KNOWN, *imports.KNOWN, *imports.SILENT, *rewrites.KNOWN, *rewrites.LOST}:
             self.assertTrue(state.get(finding, "").startswith("open"), f"{finding}: {state.get(finding)}")
 
     def test_a_new_and_a_stale_one_are_faults(self):
@@ -261,7 +261,7 @@ class Findings(unittest.TestCase):
                   for finding, on in module.KNOWN.items() for firmware in on}
         listed |= dict.fromkeys([f"import reports: {f} any" for f in imports.SILENT]
                                 + [f"verify MISSED: {f} rrf" for f in reviews.KNOWN]
-                                + [f"rewrite lines: {f} any" for f in (*rewrites.ADDED, *rewrites.LOST)], 1)
+                                + [f"rewrite lines: {f} any" for f in rewrites.LOST], 1)
         self.assertEqual([*tool.unexplained_or_stale(listed)], [])
         del listed["import: F32 rrf"], listed["import reports: F75 any"], listed["verify MISSED: F96 rrf"]
         listed["import: NEW rrf"] = 2

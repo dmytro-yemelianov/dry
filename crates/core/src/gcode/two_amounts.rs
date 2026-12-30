@@ -31,6 +31,10 @@ impl ImportedGcode {
     /// reported as unclear. Without a flavor, or for one that no printer has, nothing changes: the toolpath
     /// has the amounts of Klipper and Marlin, and [`ImportedGcode::verify`] checks both.
     pub fn read_as(&mut self, flavor: Option<FirmwareFlavor>) {
+        if flavor == Some(FirmwareFlavor::Marlin) {
+            // There `G90` and `G91` set the mode of `E` as well.
+            self.unstated_e = self.unstated_e.filter(|(_, axes_stated)| !axes_stated);
+        }
         let amount: fn(&TwoAmounts) -> Amount = match flavor {
             Some(FirmwareFlavor::Klipper | FirmwareFlavor::Marlin) => |amounts| amounts.counting,
             Some(FirmwareFlavor::Duet) => |amounts| amounts.resting,

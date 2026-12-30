@@ -23,11 +23,11 @@
     },
     "cliMain": {
       "path": "crates/cli/src/main.rs",
-      "sha256": "3316a01af7502438d5f076e3b18f2b8dc5fa502d25b0170312fefca5e3bd3f3e"
+      "sha256": "d494fae94b56320171f10002ce4b989a9bedcee4e067352d2f89b1ce1c150caa"
     },
     "cliCookbook": {
       "path": "docs/15-cli-cookbook.md",
-      "sha256": "da83a333b10a6747566ea9237fa698587659906ff437132488fef8c3c7170ebd"
+      "sha256": "611a23d7347ed79f3e45ffaaac8c2a61bd893b5eb22857e0dfd76b012e03f5e9"
     },
     "irSpec": {
       "path": "docs/10-dry-ir-v0-spec.md",

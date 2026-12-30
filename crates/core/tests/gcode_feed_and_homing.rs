@@ -1095,9 +1095,15 @@ fn the_slicer_corpus_survives_a_safe_rewrite() {
         }
         // Copying everything would pass the comparison too.
         let imported = import_gcode_with_map(&source, &GcodeImportParams::default()).unwrap();
+        assert_eq!(imported.unstated_e_mode(), None, "{}", path.display());
         let spans = imported.rewrite_spans();
         let rewritten: usize = spans.iter().map(|s| s.span.segment_count).sum();
-        let kept = imported.toolpath.segments.len() - rewritten;
+        // Bambu primes before it states the mode of `E`, and those moves are kept too.
+        let stated = source.lines().position(|l| l.starts_with("M83")).unwrap();
+        let primes = |l: &&str| l.starts_with(['G']) && l.contains(" E") && !l.starts_with("G92");
+        let primes = source.lines().take(stated).filter(primes).count();
+        assert!(primes <= 8, "{}: {primes} primes", path.display());
+        let kept = imported.toolpath.segments.len() - rewritten - primes;
         assert!(kept <= 25, "{}: {kept} moves kept", path.display());
         files += 1;
     }
@@ -1546,6 +1552,88 @@ fn assert_same_print(source: &str) -> (usize, bool) {
     result
 }
 
+/// A source that does not state the mode of `E` in time is rewritten so that it is right in `M82` and `M83`.
+fn assert_same_in_both_modes_of_e(source: &str) {
+    for mode in [
+        OptimizeMode::Safe,
+        OptimizeMode::Balanced,
+        OptimizeMode::Max,
+    ] {
+        for relative_e in [true, false] {
+            let params = EmitParams {
+                relative_e,
+                ..EmitParams::default()
+            };
+            let rewritten = rewrite(source, &params, mode).expect("rewrite");
+            for in_force in ["M82", "M83"] {
+                let after = |program: &[String]| [&[in_force.to_string()], program].concat();
+                if let Err(difference) = same_print(&after(&lines(source)), &after(&rewritten)) {
+                    panic!(
+                        "{in_force}, {mode:?} relative_e={relative_e}: {difference}\n--- source\n\
+                         {source}\n--- rewritten\n{}",
+                        rewritten.join("\n")
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// `X1 E1` to `X5 E1` is 5 mm in `M83`; as one absolute move it was 1 mm.
+#[test]
+fn moves_with_e_are_copied_until_the_file_states_its_mode() {
+    let safe = |source: &str| {
+        let rewritten = rewrite_safe(source, &EmitParams::default()).unwrap();
+        rewritten.join("\n")
+    };
+    let beads = "G1 X1 E1\nG1 X2 E1\nG1 X3 E1\nG1 X4 E1\nG1 X5 E1";
+    let source = format!("G90\nG1 X0 Y0 Z1 F600\n{beads}\nG0 X9\nM83\nG1 X10 E1\nG1 X11 E1\n");
+    assert_same_in_both_modes_of_e(&source);
+    // No second `G90` before the `M83`: on Marlin it would end an `M83` that is in force.
+    let expected = format!(
+        "G90\nG21\nG1 F600 X0 Y0 Z1\n{beads}\nG21\nG0 X9\nM83\nG21\nG90\nM83\nG1 X10 E1\nG1 X11 E1"
+    );
+    assert_eq!(safe(&source), expected);
+    // F79: the same after a line that some firmware reads otherwise.
+    let rewritten = safe("G90\nM83\nM104 S200 M82\nG0 X23 Y50 F600\nG1 X30 E1\nG1 X40 E1\n");
+    assert!(rewritten.ends_with("M82\nG21\nG0 F600 X23 Y50\nG1 X30 E1\nG1 X40 E1"));
+    // `G91` sets it there too, and without a `G90` the machine may still be in `G91`: all is copied.
+    for modes in [
+        "M105",
+        "M104 S200 G90",
+        "G90\nG91",
+        "M82\nG91\nM82\nM104 S200 M83",
+    ] {
+        let source = format!("{modes}\nG0 X1 Y0 Z1 F600\nG0 X2\nG0 X4\nG1 X5 E1");
+        assert_eq!(safe(&source), source);
+    }
+    // Nor does such a move say where the machine is after a `G90`.
+    let rewritten = safe("G1 X1 Y1 Z1 F600\nG1 X5 E1\nG0 Y4\nG90\nG0 X9\n");
+    assert!(rewritten.ends_with("G90\nG21\nG0 F600 X9"), "{rewritten}");
+}
+
+/// F95: Klipper does not know a feedrate without a command, whatever else the file has.
+#[test]
+fn a_feedrate_is_put_back_with_a_command_on_a_printer() {
+    for more in ["G28 X", "M104 S200", "G1 X3 E1", "M117 M83\nG1 X3 Y3 Z3"] {
+        for modes in ["G20", "G20\nG90", "G20\nG90\nM117 M83"] {
+            let source = format!("{modes}\nG1 X1 Y1 Z1 F50\n{more}\nG0 X4\n{more}\n");
+            for line in rewrite_safe(&source, &EmitParams::default()).unwrap() {
+                assert!(!line.starts_with('F'), "{line}\n{source}");
+            }
+        }
+    }
+}
+
+/// The mode of `E` means nothing to a program that moves none, so nothing about it is unknown.
+#[test]
+fn a_program_without_e_is_rewritten_as_with_a_stated_mode() {
+    let rewritten = rewrite_safe(MILL, &EmitParams::default()).unwrap();
+    let stated = rewrite_safe(&format!("M82\n{MILL}"), &EmitParams::default()).unwrap();
+    assert_eq!(rewritten, stated[1..]);
+    assert!(rewritten[1..].contains(&"G90".to_string()));
+}
+
 /// Whether the deposits come in another order than in the source.
 fn reorders(source: &str, rewritten: &[String]) -> bool {
     let controller = CONTROLLERS[4];
@@ -1774,6 +1862,10 @@ fn generated_prints_survive_every_mode() {
                         .to_string(),
                 ),
             }
+        }
+        // The same without a mode: right on a machine that is still in either.
+        if case % 5 < 2 {
+            assert_same_in_both_modes_of_e(&program[1..].join("\n"));
         }
         let (count, order) = assert_same_print(&program.join("\n"));
         deposits += count;

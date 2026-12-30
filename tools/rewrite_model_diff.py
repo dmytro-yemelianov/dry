@@ -52,7 +52,6 @@ class Reading(NamedTuple):
     rule: dict = {}
     as_elsewhere: bool = False
     flow_pushes: bool = False
-    e_mode: str | None = None  # at the start
     modal: bool = False  # a line without a command is a move
     needs: str = ""  # a line of the program that it takes
 
@@ -63,7 +62,6 @@ KNOWN = {
     "F6": {"klipper": Reading(flow_pushes=True), "marlin": Reading(flow_pushes=True),
            "rrf": Reading(flow_pushes=True, rule={"factors": "every move"})},
     "F77": dict.fromkeys(FIRMWARES, Reading(needs="M117", rule={"commands": "every one", "text_commands": []})),
-    "F79": {"marlin": Reading(needs=r"[GMT]\d.*M8[23]", rows={"G90": ["distance = absolute"]})},
     "F86": dict.fromkeys(("klipper", "marlin"), Reading(needs=r"G9[3-7]|G4[0139]|G64|M[3-9]\b", rule={"commands": "every one"})),
     "F58": {"marlin": Reading(rows={"G90": ["distance = absolute"]})},
     "F63": {"rrf": Reading(rows={"M121": []})},
@@ -74,10 +72,8 @@ KNOWN = {
     "F84": {"klipper": Reading(as_elsewhere=True), "marlin": Reading(as_elsewhere=True),
             "rrf": Reading(as_elsewhere=True)},
     "F92": {"rrf": Reading(rows=dict.fromkeys(("G0", "G1"), ["when F > 0: feedrate = F * units", "move"]))},
-    "F93": {"klipper": Reading(e_mode="relative"), "rrf": Reading(e_mode="relative")},
     "F94": dict.fromkeys(FIRMWARES, Reading(modal=True)),
 }
-ADDED = {"F95": re.compile(r"F[\d.]+")}  # lines that rewrite writes and no firmware reads
 LOST = {"F94": re.compile("X.*")}  # lines that rewrite takes for motion, though no firmware does
 
 
@@ -92,8 +88,6 @@ class Machine(AnyMachine):
         self.flow_pushes = any(reading.flow_pushes for reading in readings)
         for reading in readings:
             self.modal = self.modal or reading.modal
-            if reading.e_mode:
-                self.set("e_mode", reading.e_mode)
             self.rule |= reading.rule
             self.rows |= {name: {firmware: {"do": do}} for name, do in reading.rows.items()}
 
@@ -347,8 +341,7 @@ def other_lines(program, rewritten):
     for line in rewritten:
         mark = MARK.search(line)
         if mark and int(mark[1]) <= last or not mark and not WRITTEN.fullmatch(line):
-            why = tuple(finding for finding, added in ADDED.items() if added.fullmatch(line))
-            out = [(f"{line} is added", why or None)]
+            out = [(f"{line} is added", None)]
             break
         last = int(mark[1]) if mark else last
     copied = {int(mark[1]): line[:mark.start()] for line in rewritten if (mark := MARK.search(line))}
@@ -359,9 +352,9 @@ def other_lines(program, rewritten):
     return out
 
 
-def findings(source, rewritten, firmware, mode, compare, named):
+def findings(source, rewritten, firmware, mode, compare):
     """The entries of KNOWN that together explain a difference, as few as possible, or None."""
-    here = [finding for finding, on in KNOWN.items() if firmware in on and (named or finding != "F93")
+    here = [finding for finding, on in KNOWN.items() if firmware in on
             and any(re.search(on[firmware].needs, line) for line in source)]
     for number in (1, 2, 3):
         for some in itertools.combinations(here, number):
@@ -370,7 +363,7 @@ def findings(source, rewritten, firmware, mode, compare, named):
     return None
 
 
-def judge(program, rewrites, firmwares=FIRMWARES, named=False):
+def judge(program, rewrites, firmwares=FIRMWARES):
     """[(aspect, mode, absolute E, firmware, what, findings or None)] for one program. Whether a line is there has no
     firmware."""
     source = marked(program)
@@ -384,7 +377,7 @@ def judge(program, rewrites, firmwares=FIRMWARES, named=False):
                 for (name, compare), f in itertools.product(ASPECTS.items(), firmwares):
                     what = compare(run(source, f), run(lines, f), mode)
                     if what:
-                        seen[key].append((name, f, what, findings(source, lines, f, mode, compare, named)))
+                        seen[key].append((name, f, what, findings(source, lines, f, mode, compare)))
             found += [(name, mode, bool(absolute_e), *rest) for name, *rest in seen[key]]
     return found
 
