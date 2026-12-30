@@ -14,6 +14,13 @@ class Beside(NamedTuple):
     extrudes: bool = False  # has an E, also one that moves nothing
     clockwise: object = None  # None: not an arc
     centre: object = None  # on the axes of the plane
+    words: tuple = ()  # the letters of the command
+    plane: str = "xy"  # of an arc: its axes in the order in which a turn from the first to the second is counterclockwise
+
+
+# RepRapFirmware (GCodes.cpp:2499) and Marlin (G2_G3.cpp:64) take the plane of G18 as Z and X, like RS-274, and Klipper
+# (gcode_arcs.py:81) as X and Z, so there G2 turns the other way.
+TURNS = {"klipper": {}, "marlin": {"xz": "zx"}, "rrf": {"xz": "zx"}}
 
 
 class Machine(Printer):
@@ -37,8 +44,13 @@ class Machine(Printer):
     def record(self, kind, start, filament, feedrate):
         super().record(kind, start, filament, feedrate)
         words, tool = self.command_now.words, self.state["tool"]
-        arc = (self.command_now.name == "G2", self.centre(start)) if kind == "arc" else ()
-        self.beside.append(Beside(self.state["fan"], self.of_tool("flow", tool), self.command_now.name == "G0", "E" in words, *arc))
+        arc = (self.command_now.name == "G2", self.centre(start)) if kind == "arc" else (None, None)
+        self.beside.append(Beside(self.state["fan"], self.of_tool("flow", tool), self.command_now.name == "G0", "E" in words, *arc,
+                                  tuple(words), self.turns()))
+
+    def turns(self):
+        plane = self.state["plane"]
+        return TURNS[self.firmware].get(plane, plane) if known(plane) else "xy"
 
     def centre(self, start):
         plane = self.state["plane"]
@@ -52,7 +64,7 @@ class Machine(Printer):
     def perhaps(self, moves, reason):
         super().perhaps(moves, reason)
         nothing = Unknown(reason)
-        self.beside[moves:] = [Beside(nothing, nothing, b.rapid, b.extrudes, *[nothing] * 2 if b.centre else ())
+        self.beside[moves:] = [Beside(nothing, nothing, b.rapid, b.extrudes, *[nothing if b.centre else None] * 2, b.words, b.plane)
                                for b in self.beside[moves:]]
 
 
@@ -62,6 +74,7 @@ class Step(NamedTuple):
     after: object  # Place
     moving: list  # (move, what is beside it) of the moves that go somewhere or change the filament
     pushing: list  # the moves that change the filament
+    notes: dict  # what others work out from it once
 
 
 class Place:
@@ -106,7 +119,7 @@ class Remembered:
                     line, self.machine.beside, self.place(),
                     [(m, b) for m, b in zip(line.moves, self.machine.beside)
                      if m.filament != 0 or m.start != m.end or not all(map(known, m.start)) or m.kind == "arc"],
-                    [m for m in line.moves if m.filament != 0])
+                    [m for m in line.moves if m.filament != 0], {})
             steps.append(step)
             place = step.after
         return steps

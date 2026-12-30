@@ -134,10 +134,10 @@ jobs:
         id: release_emit
         continue-on-error: true
         run: cargo test --release -p dry-core --test emit_refuses_non_finite --test emit_rejects_unrepresentable --locked
-      # The machine model runs 44,786 programs, and what import says of them and what a rewrite of them does must be
+      # The machine model runs 44,935 programs, and what import and verify say of them and what a rewrite of them does must be
       # that, but for the open findings. After the release tests, which have built what the runner needs: in debug it
       # takes seven times as long. The dry binary has the same flags as `test`, and a part of the answers is its too.
-      - name: import and rewrite agree with the machine model of three firmwares
+      - name: import, rewrite and verify agree with the machine model of three firmwares
         id: engine_model
         continue-on-error: true
         run: |

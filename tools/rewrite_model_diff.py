@@ -33,7 +33,7 @@ MODES = {"plain": [], "optimize": ["--optimize"], "safe": ["--mode", "safe"], "b
          "max": ["--mode", "max"]}
 PLAIN = re.compile(r"\s*(N\d+\s*)?G0*[0-3](\s*[XYZEFIJ]\s*[-+.\d]+)*\s*(\*\d+)?", re.I)  # motion that a rewrite may write otherwise
 WRITTEN = re.compile(r"G[0-3]( [XYZEFIJ]-?[\d.]+)*|G2[01]|G9[01]|M8[23]|G92 E-?[\d.]+|M221 S[\d.]+")  # what a rewrite adds
-KINDS = ("print: ", "e: ", "beside: ", "neutral: ")
+KINDS = ("print: ", "e: ", "beside: ", "hidden: ", "neutral: ")
 MARK = re.compile(r" ;@(\d+)$")
 FILAMENT = 2e-6  # mm, of one word; rewrite writes six decimals
 PLACE = 0.002  # mm
@@ -54,6 +54,7 @@ class Reading(NamedTuple):
     flow_pushes: bool = False
     e_mode: str | None = None  # at the start
     modal: bool = False  # a line without a command is a move
+    needs: str = ""  # a line of the program that it takes
 
 
 # The open findings of docs/findings.md that show here. A difference belongs to one if there is none on a machine that is
@@ -61,6 +62,9 @@ class Reading(NamedTuple):
 KNOWN = {
     "F6": {"klipper": Reading(flow_pushes=True), "marlin": Reading(flow_pushes=True),
            "rrf": Reading(flow_pushes=True, rule={"factors": "every move"})},
+    "F77": dict.fromkeys(FIRMWARES, Reading(needs="M117", rule={"commands": "every one", "text_commands": []})),
+    "F79": {"marlin": Reading(needs=r"[GMT]\d.*M8[23]", rows={"G90": ["distance = absolute"]})},
+    "F86": dict.fromkeys(("klipper", "marlin"), Reading(needs=r"G9[3-7]|G4[0139]|G64|M[3-9]\b", rule={"commands": "every one"})),
     "F58": {"marlin": Reading(rows={"G90": ["distance = absolute"]})},
     "F63": {"rrf": Reading(rows={"M121": []})},
     "F81": {"klipper": Reading(rows={"G01": ["move"]}), "marlin": Reading(rule={"case": "either"}),
@@ -357,8 +361,9 @@ def other_lines(program, rewritten):
 
 def findings(source, rewritten, firmware, mode, compare, named):
     """The entries of KNOWN that together explain a difference, as few as possible, or None."""
-    here = [finding for finding in KNOWN if firmware in KNOWN[finding] and (named or finding != "F93")]
-    for number in (1, 2):
+    here = [finding for finding, on in KNOWN.items() if firmware in on and (named or finding != "F93")
+            and any(re.search(on[firmware].needs, line) for line in source)]
+    for number in (1, 2, 3):
         for some in itertools.combinations(here, number):
             if not compare(run(source, firmware, some), run(rewritten, firmware, some), mode):
                 return some

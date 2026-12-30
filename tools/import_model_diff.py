@@ -68,6 +68,7 @@ KNOWN = {
     "F59": everywhere("G92|M206", rows={"M206": []}, does=("no offsets",)),
     "F73": everywhere(r"\S.*T\d", does=("any T selects",)),
     "F75": everywhere(r"[A-Z](\s|$)", does=("all words or none",)),
+    "F77": everywhere("M117", rule={"text_commands": []}),
     "F78": everywhere(r"G9[3-7]|G4[0139]|G64|M[3-9]\b", does=("a mill",)),
     "F81": {"klipper": Reading(r"G0\d|\*", rows={"G01": LINE}, rule={"checksum": "cut the line at it"}),
             "marlin": Reading("[a-z]|G[23]", rows={"G2": ARC, "G3": ARC}, rule={"case": "either"}),
@@ -203,7 +204,8 @@ class Import(Machine):
         """RS-274: every mode, and one other command with the words of the line."""
         kinds = ([c for c in commands if c.name in names] for names in (MOVES, {"G92"}, PROCESS))
         one = commands[0] if commands[0].name == "T" else next((kind[-1] for kind in kinds if kind), None)
-        self.run_commands([c._replace(words=words) if c is one else c for c in commands if c is one or c.name in MODES])
+        modes = [c for c in commands if c.name in MODES and c is not one]
+        self.run_commands([*modes, *([one._replace(words=words)] if one else [])])
 
     def of_a_printer(self, commands, words, readable):
         """The modes of every command, the larger flow, and the position of a move or G92 that begins the line."""
