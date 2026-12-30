@@ -373,7 +373,8 @@ Dry runs its verify gate on the file before upload:
 
 - **Accept** (0 errors, 0 warnings) → upload the g-code, optionally start the print.
 - **Warn** (0 errors, ≥1 warning) → an upload-only request may proceed; an `--print` request is rejected
-  before upload unless `--force` overrides.
+  before upload unless `--force` overrides. So is one for a file whose filament rests on a
+  [mode of `E` that it does not state](14-known-limitations.md#rewriting-an-existing-program).
 - **Reject** (≥1 error) → no upload, exit 1, unless `--force` overrides.
 
 Upload requires a Moonraker host (`--moonraker <url>`), an optional API key (default env var

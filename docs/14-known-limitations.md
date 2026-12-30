@@ -160,10 +160,12 @@ reports how many motion lines it kept.
 - **An `M83` outside the file is not seen.** All three firmwares have absolute `E` from power-on, so a file
   that never states `M82` or `M83` is read that way, with any profile. An `M83` in `config.g`, in a start macro
   or, on Klipper, of the job before stays in force. Where that would change the filament, the commands that read
-  G-code print a `note:` with the first such line on stderr. It is no finding: reports, exit codes and
-  `upload --print` stay as they are, and JSON reports and the SDKs do not have it. If your printer has `M83` in
-  force, write `M83` at the top of the file. `dry emit` writes relative `E` without stating it (F43), so its
-  output needs that too.
+  G-code print a `note:` with the first such line on stderr, and `upload --print` does not start the file
+  without `--force`. Limits are checked for absolute `E` only. The note is no finding, so reports and exit codes
+  do not show it, and JSON reports, the SDKs and the verify runner do not carry it (F102): the verify runner may
+  pass a file that breaks a limit on a printer in `M83`. `rewrite-gcode` copies moves with `E` until the file
+  states the mode, which is right in both but optimises none of them. If your printer has `M83` in force, write
+  `M83` at the top of the file. `dry emit` writes relative `E` without stating it (F43), so its output needs that too.
 - **`G90`/`G91` are read as not affecting `E`.** Marlin 2 lets them switch the extruder mode too. A file
   that relies on that, stating `G90` after `M83` and then absolute `E` values, is misread.
 - **`--mode max` and `--optimize --reorder-travel` refuse CNC programs.** Their z-hop pass raises every
