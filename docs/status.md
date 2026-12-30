@@ -26,7 +26,7 @@ slicer files from 3 slicers.
 | #417 | A machine model: what each command does on three firmwares, checked against Klipper | done, #418 |
 | #419 | F80: a rewritten file with absolute `E` pushes the right amount on RepRapFirmware too | done, #420 |
 | #421 | Import and rewrite run against the machine model on three firmwares | done, #422 |
-| #423 | Verify and emit run against the machine model on three firmwares | in progress |
+| #423 | Verify and emit run against the machine model on three firmwares | running |
 | #391 | Follow-ups from the rewrite review | waits |
 
 **Next, decided by the owner (2026-12-29), in this order; issues not opened yet:**
