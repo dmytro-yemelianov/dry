@@ -2841,7 +2841,7 @@ fn rewrite_gcode_normalizes_relative_xyz_before_rewritten_motion() {
         "dry-cli-rewrite-relative-{}-{stamp}.gcode",
         std::process::id()
     ));
-    std::fs::write(&input, "G1 X0 F1200\nG91\nM83\nG1 X10 E1\nG1 X10 E1\n").unwrap();
+    std::fs::write(&input, "G90\nG1 X0 F1200\nG91\nM83\nG1 X10 E1\nG1 X10 E1\n").unwrap();
 
     let out = Command::new(bin())
         .args(["rewrite-gcode", input.to_str().unwrap()])
