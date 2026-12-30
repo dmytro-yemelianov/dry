@@ -38,7 +38,7 @@ measured rests on its test alone. A step is done if its findings, those it began
 
 Moved since the start: none.
 
-Open and in no step, because they are gaps, tests or questions: F7, F8, F9, F10, F36, F40, F61, F62, F64, F65, F66, F67, F68, F85, F88, F101, F102, F103, F104, F105.
+Open and in no step, because they are gaps, tests or questions: F7, F8, F9, F10, F36, F40, F61, F62, F64, F65, F66, F67, F68, F85, F88, F101, F102, F103, F104, F105, F106, F107.
 
 ## What each card changed
 
