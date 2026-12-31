@@ -49,13 +49,20 @@ machine model, and the state is equal to that of the model after every line, for
   knows where they move.
 - An event may carry questions about the state (is `F` a time, is there a tool). `step` answers them; if nobody can, only
   what holds with and without the event stays known.
+- `step` takes a whole line, `State::step(&Line)`, and not one event as written [below](#decision) and in
+  [what Dry is](../00-vision-and-scope.md): a line may change what its other commands did (`OpaqueLine`), and what it does in an
+  `if` block is joined with the state before it. So there is a state before and after each line, not each event.
 - A state holds the values of at most 99 tools, so that a file cannot make every line dearer than the last. Beyond that
   the values of all tools are unknown.
 
 *Left for the card before any part uses the state:*
 
 - `start()` with the power-on modes of [change 4](#changes-to-the-design-as-first-proposed). #434 starts as the machine model
-  does, with nothing stated, so that the two can be compared.
+  does, with nothing stated, so that the two can be compared. With the power-on modes the start is no longer the normal
+  reading of the model. That card says which start is compared with the model for point 1 of "Done when" in
+  [what Dry is](../00-vision-and-scope.md).
+- Whether import and rewrite need the state between two commands of a line, and if they do, that `step` gives it.
+- A move that only may have happened. Today it looks like a certain move with unknown values.
 - The line since which a value is unknown, and for a move the field and the line behind an unknown value. The reason "changed
   by line N" stands; today a reason is a text without a line.
 - The place of an event in its line, the text of an opaque command and the name of a command. Import needs them.
