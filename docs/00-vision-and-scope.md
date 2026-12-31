@@ -60,7 +60,8 @@ Points 1 to 3 are computed by `tools/metrics.py`, typed by nobody. A figure that
 
 ## Order of the work
 
-1. Finish the card that is next on the board (issue #431) if its figures hold.
+1. Finish the card that is next on the board (issue #431) if its figures hold. They did not: it was reviewed and not
+   merged on 2026-12-30, and its repair comes with the move of import in point 5.
 2. This text and ADR 0004 are accepted. The plan keeps its steps, findings and counts; only the cards change.
 3. The new state, compared line by line with the model. It lowers no wrong answer yet; its figure is point 1.
 4. Real files from three slicers through the new state and the real Klipper.

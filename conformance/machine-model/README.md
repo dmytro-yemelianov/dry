@@ -12,12 +12,15 @@ derived from it, so the engine can be checked against it.
 | `cases.py` | makes the programs that the table implies, always the same ones |
 | `commands.txt` | every command known, and from where; written by `command_list.py` |
 | `check.py` | is the table well formed and complete? |
+| `rust_table.py` | writes the table as Rust, `crates/core/src/machine/table.rs`, for the machine state of the engine (ADR 0004) |
 
 ```
 python3 conformance/machine-model/check.py [SOURCES [-v]]       # with SOURCES it also looks up every cited line
 python3 conformance/machine-model/interpreter.py marlin FILE.gcode
 python3 conformance/machine-model/cases.py                      # how many programs; with a name, that program
 tools/engine_model_diff.py target/release/examples/run_programs target/debug/dry   # import, rewrite and verify against the table
+python3 conformance/machine-model/rust_table.py --write         # after every change of effects.toml; without --write it only checks
+tools/state_model_diff.py target/release/examples/run_programs  # the machine state of the engine against the table, after every line
 tools/klipper_state_diff.py                                     # against the real Klipper; Linux only
 tools/klipper_state_diff.py --local KLIPPER_SOURCE              # against Klipper's files with stand-ins for the machine
 ```
@@ -82,6 +85,19 @@ that every statement of the table is reached, and every condition met and not me
 Not generated: more than three commands on a line, a tool above 5, and combinations of three commands other than those above.
 **A missing case goes into the table or into `cases.py`, not into a script of one's own.**
 
+`odd()` in `cases.py` makes 2,394 more, only for the machine state of the engine: lines that are hard to split into words, in
+eight starting states, blocks, a tool that nobody knows, and every command of the table by its name alone. They are apart because
+import and rewrite have open findings there, whose numbers would move.
+
+## The machine state of the engine
+
+`crates/core/src/machine` runs the same table, and no part of the engine uses it yet. `rust_table.py` translates every row,
+rule, start value and name, and refuses what it does not understand; a test compares the file byte for byte, so it cannot drift, and
+an entry too many fails like a missing one. `tools/state_model_diff.py`, a part of `tools/engine_model_diff.py`, holds its state to that of the
+interpreter after every line: exact values, reasons, moves, and where the firmware stops or refuses. A difference
+has no finding to belong to; the number has to be 0. For a file whose firmware nobody named it compares what the three
+interpreters give together.
+
 ## How far it is confirmed
 
 - **Klipper:** the real program, on Linux in the CI job `klipper`. After every line of the corpus and of the generated
@@ -112,6 +128,8 @@ Not generated: more than three commands on a line, a tool above 5, and combinati
 - Acceleration, jerk, pressure advance, input shaping; time, waits, and whether a temperature is reached.
 - The contents of macros, conditions and expressions, and saved states (`RESTORE_GCODE_STATE`, `M121`, `M220 R`).
 - Offsets between tools, mixing extruders, `E` as a volume (`M200` makes the flow unknown), standby temperatures.
+- The flow and nozzle of a tool that nobody knows count as unknown, though every tool may have the same value.
+- More than 99 tools named in one file: nothing is known of any of them. Klipper reads 99 extruders, RepRapFirmware has 50 tools.
 - Limits: the size of the machine, homing before a move, cold or too long extrusion, clamped speeds and temperatures. Marlin
   drops a cold extrusion by default, and Klipper ends the print; here it is pushed.
 - Bed levelling, skew, babystepping, workplaces, the path of an arc between its ends, cancelled objects.

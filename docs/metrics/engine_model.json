@@ -309,6 +309,18 @@
   "verify guessed: F99 marlin": 26,
   "verify guessed: F99 rrf": 38
  },
+ "state": {
+  "programs": 47329,
+  "lines": 367897,
+  "fields": 23,
+  "differences": {
+   "klipper": 0,
+   "marlin": 0,
+   "rrf": 0,
+   "unnamed": 0
+  },
+  "by field": {}
+ },
  "cells": {
   "import cells": {
    "violates": 444,

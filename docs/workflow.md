@@ -84,7 +84,8 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
   is repaired where it is. The steps, findings and counts stay as they are. A card of the move is a card of the step that is now, also when it lowers counts of later steps.
 - Five cards of that order change no answer of the engine. Each names its own figure instead, computed by a tool in CI
   and added to [metrics.md](metrics.md) by that card, and its pull request shows that no count of the plan moved. Such a
-  card fixes no finding. They are: the state itself (ADR step 4; differences from the machine model), verify reading it
+  card fixes no finding of the plan. What it finds wrong in the machine model, or in the machine state while no part uses
+  it, it may repair in the same pull request (F107 in #434); no count of the plan moves by that. They are: the state itself (ADR step 4; differences from the machine model), verify reading it
   (step 5; the findings before and after), the slicer files (files, slicers and differences from Klipper; listed in the
   step that is now while the card runs, and in P8 once merged), the end of the old state (step 9; no old state left) and
   the slicer script (the planted defects that it finds in the slicer files). No other card may claim this.

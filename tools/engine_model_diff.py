@@ -16,6 +16,10 @@ profile that names the firmware, and through verify with a limit for every rule 
 KINDS through rewrite in every mode (tools/rewrite_model_diff.py), with a
 profile where that changes the rewrite. Each says what is compared.
 
+The one machine state, which no part of the engine uses yet, is compared with the model after every line, also of the
+programs of odd() (tools/state_model_diff.py). It has no findings: every difference is a fault. Its figures stand under
+`state` and are no part of the wrong answers.
+
 Every difference must belong to an open finding: the files have for each a reading, a change of the model that makes
 it what the engine takes it for, and there must be no difference to the model with the readings of some findings. The number
 of differences of each is in docs/metrics/engine_model.json. Another number is a fault: more may be a new defect under
@@ -50,8 +54,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "conformance/machine-model"), str(ROOT / "tools")]
 import import_model_diff as imports  # noqa: E402
 import rewrite_model_diff as rewrites  # noqa: E402
+import state_model_diff as machine_state  # noqa: E402
 import verify_model_diff as reviews  # noqa: E402
-from cases import cases, lines as lines_of, neutral  # noqa: E402
+from cases import cases, lines as lines_of, neutral, odd  # noqa: E402
 from interpreter import known, load  # noqa: E402
 from model_machine import Remembered  # noqa: E402
 
@@ -71,14 +76,18 @@ class Engine:
         self.process = subprocess.Popen([runner], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.process.stdin.write(json.dumps(reviews.LIMITS) + "\n")
         self.seconds = 0  # that it took to answer
+        self.left = []  # what a line may leave behind, by the number that the runner gives it
 
-    def __call__(self, lines, rewrite, review=False):
+    def __call__(self, lines, rewrite, review=False, state=False):
         began = time.perf_counter()
-        self.process.stdin.write(json.dumps([rewrite, review, "\n".join(lines) + "\n"]) + "\n")
+        self.process.stdin.write(json.dumps([rewrite, review, state, "\n".join(lines) + "\n"]) + "\n")
         self.process.stdin.flush()
         answer = self.process.stdout.readline()
         self.seconds += time.perf_counter() - began
-        return json.loads(answer)
+        answer = json.loads(answer)
+        if state:
+            self.left += map(machine_state.decoded, answer["states"]["new"])
+        return answer
 
 
 def start(runner):
@@ -91,6 +100,12 @@ def timed(work, job):
     began, waited = time.perf_counter(), engine.seconds
     result = work(job)
     return result, time.perf_counter() - began, engine.seconds - waited
+
+
+def judge_states(job):
+    """({(firmware, field): lines that differ}, [text]) of the machine state in one program."""
+    lines = engine(job[1], False, state=True)["states"]["lines"]
+    return machine_state.judge(job[1], lines, engine.left)
 
 
 def judge(job):
@@ -457,6 +472,7 @@ def main(argv):
         return show(*programs[0])
     faults, counts, listed, shown, seconds, began = [], Counter(), Counter(), 0, [], time.perf_counter()
     wrong_answers = Counter()  # each once, also if several findings make it wrong
+    of_states, stated = Counter(), [*programs, *odd()]
     with ProcessPoolExecutor(min(4, os.cpu_count() or 1), initializer=start, initargs=(runner,)) as pool:
         cli = pool.submit(timed, partial(all_cli_faults, dry), programs)
         judged_cells = pool.map(partial(timed, judge_cells), cell_jobs(programs))
@@ -469,46 +485,57 @@ def main(argv):
                 if not why and shown < SHOWN:
                     shown += 1
                     print(f"DIFFERENT: {name}: {part}: {firmware}: {what}")
-        states = []
+        for (name, _), ((number, found), *took) in zip(stated, pool.map(partial(timed, judge_states), stated, chunksize=256)):
+            seconds.append(("states", *took))
+            of_states.update(number)
+            for firmware, what in found:
+                if shown < SHOWN:
+                    shown += 1
+                    print(f"DIFFERENT: {name}: the state: {firmware}: {what}")
+        judged = []
         for some, *took in judged_cells:
             seconds.append(("cells", *took))
-            states += some
+            judged += some
         wrong, *took = cli.result()
         seconds.append(("CLI", *took))
         faults += wrong
     verified = Counter({what: number for what, number in counts.items() if isinstance(what, tuple)})
-    states += [("verify", "cell", rule, firmware, "limit", state) for rule, firmware, state in reviews.cells(verified)]
+    judged += [("verify", "cell", rule, firmware, "limit", state) for rule, firmware, state in reviews.cells(verified)]
     counts = Counter({what: number for what, number in counts.items() if what not in verified})
     limits = Counter()
     for (_, _, state), number in verified.items():
         limits["broken" if state.startswith("broken") else state] += number
     limits = dict(sorted(limits.items()))
     figures = {"programs": len(programs), "compared": dict(sorted(counts.items())), "limits": limits, "wrong": dict(sorted(wrong_answers.items())),
-               "known": dict(sorted(listed.items())), "cells": {}}
+               "known": dict(sorted(listed.items())), "state": machine_state.figures(of_states, stated), "cells": {}}
     for part in ("import", "rewrite"):
         for kind, name in (("cell", "cells"), ("rule", "rules")):
-            tally = Counter(cell[5] for cell in states if cell[0] == part and (cell[1] == "rule") == (kind == "rule"))
+            tally = Counter(cell[5] for cell in judged if cell[0] == part and (cell[1] == "rule") == (kind == "rule"))
             figures["cells"][f"{part} {name}"] = {state: tally[state] for state in WORST}
-    figures["cells"]["verify limits"] = {state: sum(cell[0] == "verify" and cell[5] == state for cell in states) for state in WORST}
+    figures["cells"]["verify limits"] = {state: sum(cell[0] == "verify" and cell[5] == state for cell in judged) for state in WORST}
     if "--table" in options:
         for (rule, firmware, state), number in sorted(verified.items()):
             print(f"verify: {rule}: {firmware}: {number} lines {state}")
-        for part, kind, name, firmware, field, state in states:
+        for part, kind, name, firmware, field, state in judged:
             print(f"{part}: {kind} {name}: {firmware}: {field}: {state}")
     print(json.dumps(figures, indent=1))
 
     faults += unexplained_or_stale(listed)
-    faults += [f"no program keeps {cell[2]} on {cell[3]}, breaks each end of it and leaves it open, seen by Dry" for cell in states
+    faults += [f"no program keeps {cell[2]} on {cell[3]}, breaks each end of it and leaves it open, seen by Dry" for cell in judged
                if cell[0] == "verify" and cell[5] == "not checked"]
     base = Engine(runner)(imports.BASE, False)["imports"][0]
     if "error" in base:
         faults.append(f"IMPORT REFUSES the program of its controls: {base['error']}")
     missed = [*(imports.CONTROLS if "error" in base else imports.missed_controls(base)), *rewrites.missed_controls(),
               *reviews.missed_controls()]
+    missed_states, tried = machine_state.missed_controls()
+    missed += missed_states
+    faults += [f"THE MACHINE STATE IS NOT THE MODEL'S on {number} lines: {what}" for what, number in figures["state"]["by field"].items()]
     faults += [f"NOT NOTICED: {what}" for what in missed]
-    number = len(imports.CONTROLS) + len(rewrites.CONTROLS) + 3 * len(rewrites.COPIED) + reviews.CONTROL_NUMBER
-    print(f"{number - len(missed)} of {number} wrong answers were noticed")
-    for phase in ("programs", "cells", "CLI"):
+    number = len(imports.CONTROLS) + len(rewrites.CONTROLS) + 3 * len(rewrites.COPIED) + reviews.CONTROL_NUMBER + tried
+    print(f"{number - len(missed)} of {number} wrong answers were noticed; {tried} of them are for the machine state, "
+          f"{number - tried} for import, rewrite and verify")
+    for phase in ("programs", "states", "cells", "CLI"):
         total, waited = (sum(one[n] for one in seconds if one[0] == phase) for n in (1, 2))
         print(f"{phase}: {total:.0f} s over all processes, {waited:.0f} of them in the runner")
     print(f"{time.perf_counter() - began:.0f} s in all")

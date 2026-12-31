@@ -25,6 +25,8 @@ CENTRE = {"xy": "IJ", "xz": "IK", "yz": "JK"}  # the words of an arc in each pla
 NUMBER = r"[+-]?(?:\d+\.?\d*|\.\d+)"
 LINE_NUMBER = {"N and all to the next letter": r"N(?![A-Z_])[^A-Z_*]*", "N and a number": r"N[\d+-]\d*\s*", "N and digits": r"N\d*\s*"}
 BLOCKS = ("if", "elif", "else", "while")  # what is indented below them may not run
+TOOLS = 99  # Klipper reads this many extruders (kinematics/extruder.py:312), RepRapFirmware has 50 tools
+TOO_MANY_TOOLS = "the file names more tools than a printer can have"
 IN_BLOCK = "nobody can say whether a line below `if` or `while` runs"
 
 
@@ -125,6 +127,8 @@ class Printer:
     # tool while its number is not known.
 
     def set(self, field, value):
+        if isinstance(value, dict) and len({*value} - {"*", "active"}) > TOOLS:
+            value = {"*": Unknown(TOO_MANY_TOOLS)}
         self.state = {**self.state, field: value}
 
     def key(self, field, tool):
@@ -432,7 +436,12 @@ class Printer:
                 if isinstance(values, dict) and "active" in values:
                     self.set(other, {k: v for k, v in values.items() if k != "active"})
         if isinstance(self.state[name], dict):
-            self.set_of_tool(name, self.value(tool[:-1]) if tool else self.state["tool"], value)
+            first = tool[:-1].split(" | ")[0]
+            tool = self.value(tool[:-1]) if tool else self.state["tool"]
+            self.set_of_tool(name, tool, value)
+            if first not in ("", "tool") and isinstance(tool, Unknown) and self.value(first) is not None:
+                # The command names a tool by an expression, and it may be another than the active one.
+                self.set(name, {k: v for k, v in self.state[name].items() if k != "active"})
         else:
             self.set(name, value)
 
@@ -569,7 +578,7 @@ def number(text, extended, much, e_after_digit):
 def tool_index(name):
     match = re.fullmatch(r"extruder(\d*)", name)
     if not match:
-        raise Stop(f"no extruder {name}")
+        raise Stop("no extruder of this name")
     return int(match[1] or 0)
 
 

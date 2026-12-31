@@ -33,14 +33,15 @@ show parts of points 2 and 3 today: the open defects, the wrong answers and the 
 | #428 | A plan of the repairs by cause, whose progress is computed | done, #429 |
 | #424 | F93: a rewrite with a firmware profile keeps the filament of a file that states no `E` mode | done, #430 |
 | #432 | The product is a check of printer G-code before printing; ADR 0004 accepted | done, #433 |
-| - | P2, first card: import forgets the position and other values where the effects table says so (F32, F56, F63, part of F57) | next |
+| #431 | Import forgets what a command may change (F32, F56, part of F57). Reviewed and not merged: its repair comes with the move of import | waits |
+| #434 | One machine state: `read` and `step`, compared with the machine model after every line (ADR 0004, step 4) | done, #435 |
 | #391 | Follow-ups from the rewrite review | waits |
 
-**The order of the work** (owner, 2026-12-30): the card that is next above; then the machine state of
-[ADR 0004](adr/0004-program-ir.md), compared with the machine model; then slicer files from three slicers; then import and
-verify move to that state, then rewrite, then emit; then the slicer script and five people. [plan.md](plan.md) keeps
-counting the same findings by cause and shows what each card has repaired. No new hunt for defects in generated programs
-until import and verify run on the new state. #391 waits.
+**The order of the work** (owner, 2026-12-30): the machine state of [ADR 0004](adr/0004-program-ir.md), compared with the
+machine model (#434); then slicer files from three slicers; then import and verify move to that state, then rewrite; then
+the slicer script and five people; emit moves with the later product. [plan.md](plan.md) keeps counting the same findings
+by cause and shows what each card has repaired. No new hunt for defects in generated programs until import and verify run
+on the new state. #391 waits.
 
 **Deferred by the owner (2026-12-29):** CNC. The LinuxCNC comparison stays in CI, nothing new is built.
 

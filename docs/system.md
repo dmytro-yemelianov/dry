@@ -7,7 +7,7 @@ another document says something else about the current system, this one counts. 
 `tools/check_system.py` checks the tables in CI: every row can be read, every named test exists and runs, every
 named finding is open, no row is missing. It cannot tell whether a test really covers its rule; the reviewer has to. A cell with `-` means none.
 
-Rows: 22 SYS, 17 ST, 45 REQ.
+Rows: 23 SYS, 17 ST, 45 REQ.
 
 ## Parts
 
@@ -37,6 +37,7 @@ Paths without a folder are in `crates/core/src`.
 | SYS-20 | Studio | - | - | `web` | frozen |
 | SYS-21 | Hosted service | - | - | `services/cloud`, `containers/verify-runner` | frozen |
 | SYS-22 | Licence issuer | - | - | `tools/license-issuer` | frozen |
+| SYS-23 | Machine state ([ADR 0004](adr/0004-program-ir.md), step 4): built and compared with the machine model, **used by no part yet** | a line of G-code; the firmware, or none named | its events; the fields ST-01 to ST-07 and ST-09 to ST-16, each known or unknown with a reason; the moves | `machine/mod.rs` | supported |
 
 ## State
 
