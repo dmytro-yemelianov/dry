@@ -108,14 +108,14 @@ pub enum Fault {
     Stops(Stop),
 }
 
-/// Why the firmware ends the print.
-#[derive(Debug, Clone, PartialEq)]
+/// Why the firmware ends the print. The state keeps it, so it holds nothing of the line, which may be of any length.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Stop {
     /// By this statement of the table.
     Told(&'static str),
     NoNumber(&'static str),
     NoWholeNumber(&'static str),
-    NoExtruder(String),
+    NoExtruder,
     Malformed,
 }
 
@@ -125,7 +125,7 @@ impl fmt::Display for Stop {
             Stop::Told(statement) => f.write_str(statement),
             Stop::NoNumber(word) => write!(f, "no number behind {word}"),
             Stop::NoWholeNumber(word) => write!(f, "no whole number behind {word}"),
-            Stop::NoExtruder(name) => write!(f, "no extruder {name}"),
+            Stop::NoExtruder => f.write_str("no extruder of this name"),
             Stop::Malformed => f.write_str("malformed command"),
         }
     }

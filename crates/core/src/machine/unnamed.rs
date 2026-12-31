@@ -110,7 +110,7 @@ fn together(each: &[(Firmware, State)]) -> State {
     state.f_mode = agreed(each.iter().map(|(_, one)| one.f_mode));
     state.plane = agreed(each.iter().map(|(_, one)| one.plane));
     state.tool = agreed(each.iter().map(|(_, one)| one.tool));
-    state.stopped = agreed(each.iter().map(|(_, one)| one.stopped.clone()));
+    state.stopped = agreed(each.iter().map(|(_, one)| one.stopped));
     state.nozzle = of_each_tool(each, |one| &one.nozzle);
     state.flow = of_each_tool(each, |one| &one.flow);
     if !state.tool.is_known() {

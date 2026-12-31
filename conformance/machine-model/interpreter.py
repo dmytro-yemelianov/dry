@@ -578,7 +578,7 @@ def number(text, extended, much, e_after_digit):
 def tool_index(name):
     match = re.fullmatch(r"extruder(\d*)", name)
     if not match:
-        raise Stop(f"no extruder {name}")
+        raise Stop("no extruder of this name")
     return int(match[1] or 0)
 
 

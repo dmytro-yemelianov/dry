@@ -209,6 +209,33 @@ fn a_file_cannot_make_every_line_dearer() {
     }
 }
 
+/// `step` copies the state for every line, so nothing that it keeps may be as long as a line can be.
+#[test]
+fn the_state_keeps_no_text_of_the_file() {
+    let kept = |firmware, line: &dyn Fn(&str) -> String, length: usize| {
+        let (machine, _, _) = ran(firmware, &line(&"1".repeat(length)));
+        format!("{:?}", machine.state()).len()
+    };
+    let lines: [&dyn Fn(&str) -> String; 10] = [
+        &|long| format!("ACTIVATE_EXTRUDER EXTRUDER=a{long}"),
+        &|long| format!("ACTIVATE_EXTRUDER {long}"),
+        &|long| format!("SET_GCODE_OFFSET X=a{long}"),
+        &|long| format!("START_PRINT_{long} A={long}"),
+        &|long| format!("G28 Xa{long}"),
+        &|long| format!("M104 Sa{long}"),
+        &|long| format!("M117 {long}"),
+        &|long| format!("if {{a{long}}}"),
+        &|long| format!("G1 X5 ; {long}"),
+        &|long| "G1 X5 M104 S G1 H1 X6 ".repeat(long.len()),
+    ];
+    for firmware in Firmware::ALL.map(Some).into_iter().chain([None]) {
+        for (n, line) in lines.iter().enumerate() {
+            let (short, long) = (kept(firmware, line, 10), kept(firmware, line, 1_000));
+            assert_eq!(short, long, "{firmware:?}, line {n}");
+        }
+    }
+}
+
 /// A word that counts how often it is compared.
 struct Counted<'a>(usize, &'a Cell<usize>);
 

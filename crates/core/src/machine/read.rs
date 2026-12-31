@@ -624,8 +624,8 @@ impl Spoken {
             _ if leading_digits(n) == n.len() => n.parse().ok(),
             _ => None,
         });
-        let unknown = || Fault::Stops(Stop::NoExtruder(name.to_string()));
-        number.flatten().map(Some).ok_or_else(unknown)
+        let unknown = Fault::Stops(Stop::NoExtruder);
+        number.flatten().map(Some).ok_or(unknown)
     }
 
     /// The text behind a word, or the name of the command.
