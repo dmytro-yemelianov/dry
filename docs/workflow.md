@@ -78,6 +78,10 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
   A finding moved to another step still holds back the one it began in. A plan finding is
   `fixed` only by the pull request of a repair card of the plan. Steps are not removed or renamed; an urgent card goes
   into the current step.
+- Decided by the owner on 2027-01-01: the order of 2026-12-30, in the next two points, is suspended. Stage 1 of
+  [what Dry is](00-vision-and-scope.md) is built by the cards of
+  [the plan for a complete file](superpowers/plans/2027-01-01-complete-file.md). Each is a card of the step that is now,
+  moves no count of the plan unless it says so, and names the gate of stage 1 it serves.
 - Decided by the owner on 2026-12-30: after the card that is next then (issue #431), a finding that comes from a part's
   own state is repaired by moving that part (import, verify, rewrite, emit) to the one machine state of
   [ADR 0004](adr/0004-program-ir.md). Only a finding that does not come from a part's own state (F33 and F37, for example)

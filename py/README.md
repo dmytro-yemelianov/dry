@@ -4,7 +4,7 @@
 [![License: BUSL-1.1](https://img.shields.io/badge/License-BUSL--1.1-blue.svg)](../LICENSE)
 [![Engine: Rust](https://img.shields.io/badge/engine-Rust-orange.svg)](../crates/core)
 
-Python authoring SDK and PyO3 native extension for **DryMachina**. Designs written as code are the later product; the check of printer G-code comes first ([what Dry is](../docs/00-vision-and-scope.md)). CNC is deferred, and multi-axis and robot output are frozen.
+Python authoring SDK and PyO3 native extension for **DryMachina**. Dry is a toolpath compiler: a design written as code is lowered to the Dry IR, checked, simulated and written for one machine ([what Dry is](../docs/00-vision-and-scope.md)). It does not yet write a complete printable file; stage 1 builds that. CNC, multi-axis and robot output are frozen.
 
 ---
 

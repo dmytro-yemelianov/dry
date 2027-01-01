@@ -6,13 +6,18 @@ dev/CI, never shipped — see `CLEANROOM.md`), grow the SDKs and targets, and dr
 once Dry is self-consistent. Each phase has a goal, deliverables, and a hard **exit gate** (you don't
 proceed until it's green). Phases overlap where dependencies allow; the critical path is P0 → P1 → P2 → P6.
 
+> **Current gates (2027-01-01).** Stage 1 and then stage 2 of [what Dry is](00-vision-and-scope.md): one design, one
+> complete file, one real print; then the 28 gallery designs as complete files. They come before the "Next" row and the
+> plan of the repairs below, which is suspended ([status.md](status.md)). No complete printable file closed the gate of
+> any of phases 0–5; what was shown is parity of moves with FullControl.
+
 ## Version Horizons & Milestones Mapping
 
 Roadmap deliverables and issue remediations map directly to **Semantic Versioning (`MAJOR.MINOR.PATCH`)** horizons:
 
 | Version Horizon | Target Milestone | Scope & Deliverables | Status |
 |---|---|---|---|
-| **`v0.1.0` – `v0.5.0`** | **Phases 0–5** | Rust kernel foundations, L0–L3 lowering, Python & TS SDKs, Wasm runtime, 5-axis toolframe kinematics, CNC & Robot emitters. | **Completed** |
+| **`v0.1.0` – `v0.5.0`** | **Phases 0–5** | Rust kernel foundations, L0–L3 lowering, Python & TS SDKs, Wasm runtime, 5-axis toolframe kinematics, CNC & Robot emitters. | **Merged.** Shown: parity of moves with FullControl, no complete printable file |
 | **`v0.6.0`** | **Phase 6 / Baseline** | Commercial licensing (`crates/license`), offline Ed25519 token verification, cloud eval gate, and FullControl oracle retirement. | **Completed** |
 | **`v0.7.0`** | **Production Opening** | Historical FSL-1.1-MIT licensing, CNC lathe turning/facing, 3-tier verification architecture, in-browser Wasm verifier, 5-axis BVH drape, ISO/ASTM 3MF & STEP-NC AP238, DO-178C/IEC 62304 evidence kits, automated docs & book portal. | **Superseded by v0.9.0** |
 | **`v0.7.x`** | **Patch Horizon** | Bug fixes, security CVE remediations, link hygiene, documentation corrections, and test coverage expansions. | **Superseded by v0.9.0** |
@@ -33,9 +38,9 @@ gate was green. When 12 CNC programs were run through LinuxCNC before and after 
 moved as its source did: ten differed and two were rejected. "Completed" and "Released" in the
 table above therefore mean merged and shipped, not independently verified.
 
-- **Product (decided 2026-12-30):** a check of printer G-code before it is printed; toolpaths written as code come
-  later. [`00-vision-and-scope.md`](00-vision-and-scope.md) says what that includes and when it is done. The phases
-  below tell how the code came to be, not what is promised.
+- **Product (decided 2026-12-30, replaced on 2027-01-01):** a check of printer G-code before it is printed; toolpaths
+  written as code come later ([the text of that day](history/2026-12-30-product-a-then-b.md)). Dry is now the compiler of
+  [`00-vision-and-scope.md`](00-vision-and-scope.md). The phases below tell how the code came to be, not what is promised.
 - **Supported scope:** verification, import and `rewrite-gcode` for 3-axis FFF.
 - **Independent check:** a program we did not write reads the G-code. In CI, Klipper reads every
   slicer corpus file before and after `rewrite-gcode --mode safe` (`tools/klipper_motion_diff.py`).
@@ -311,6 +316,6 @@ P0 ──► P1 ──► P2 ──────────► P6 (cut: standalo
                                   └──► Phase 7 & 8 (B-Rep Slicing, Lookahead, Physics & Dialects)
 ```
 
-Critical path: **P0 → P1 → P2 → P6** (Completed). Phases 7 & 8 build upon the stabilized v0.8.0 / v0.9.0 core.
+Critical path: **P0 → P1 → P2 → P6** (merged; see "Current gates" on top). Phases 7 & 8 build upon the stabilized v0.8.0 / v0.9.0 core.
 
 See `03-conformance.md` for how the gates are defined, `04-tasks.md` for the actionable backlog, and `26-industrial-certification-and-standards.md` for certification criteria.

@@ -1,6 +1,6 @@
 # Contributing to Dry
 
-Dry is a proprietary, clean-room check of printer G-code, grown from a toolpath compiler
+Dry is a proprietary, clean-room toolpath compiler
 ([what it is](docs/00-vision-and-scope.md)). Contributions are accepted only from authorized
 contributors covered by a written employment, contractor, assignment, or contributor agreement. This
 guide covers the dev setup and the discipline CI enforces.

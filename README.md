@@ -7,13 +7,19 @@
 [![TypeScript: 5.6+](https://img.shields.io/badge/typescript-5.6+-blue.svg)](https://www.typescriptlang.org/)
 [![Formal: Lean 4](https://img.shields.io/badge/formal-Lean%204-purple.svg)](formal/)
 
-**Dry checks a 3D printer's G-code file before it is printed.** For every rule of the printer's profile it answers one of
-three things: the rule holds, it is broken at line N, or it could not be checked because a value is unknown from line N
-on. A Rust engine with a CLI and Python, TypeScript and WebAssembly bindings.
+**Dry is a toolpath compiler.** A design is a program written as code. Dry lowers it to the Dry IR, a resolved toolpath
+in physical units, checks and simulates it, and writes the program for one machine. Reading G-code that Dry did not
+write is one front end of it, and checking that G-code is one pass. A Rust engine with a CLI and Python, TypeScript and
+WebAssembly bindings.
 
-> **State (2026-12-30).** The engine is being re-verified against a model of three firmwares, and it still gives wrong
-> answers. [`docs/plan.md`](docs/plan.md) counts them and shows what is repaired. Read
-> [`docs/14-known-limitations.md`](docs/14-known-limitations.md) before you rely on a result.
+It is for people who write toolpaths as code because a slicer cannot make the print they want. The first is a maker the
+owner knows, who has a Bambu Lab X1C.
+
+> **State (2027-01-01).** **Dry does not yet write a complete printable file.** `emit` writes the design's moves, dwells
+> and verbatim lines and nothing else: no start or end sequence, no temperatures and no fan. Stage 1 builds it: one
+> design, one complete file, one real print. The engine also still gives wrong answers about G-code;
+> [`docs/plan.md`](docs/plan.md) counts them. Read [`docs/14-known-limitations.md`](docs/14-known-limitations.md) before
+> you rely on a result.
 
 ---
 
@@ -21,18 +27,17 @@ on. A Rust engine with a CLI and Python, TypeScript and WebAssembly bindings.
 
 [`docs/00-vision-and-scope.md`](docs/00-vision-and-scope.md) is the full statement. In short:
 
-- **For whom.** Someone who prints a file they cannot read through: from a slicer with custom start code or
-  post-processing, downloaded, or written by a script or an AI.
-- **Input.** The G-code file and a profile of the printer with the firmware, volume and limits. `dry import-printer-cfg`
-  makes one from a Klipper `printer.cfg`.
-- **Rules.** The print stays inside the volume; speed, flow, acceleration and temperature stay inside the limits; nothing
-  is extruded through a cold nozzle; the first layer and retractions are as the profile demands.
-- **Firmwares.** Klipper, Marlin and RepRapFirmware (Duet). Only Klipper is run for comparison in CI; the other two rest
-  on their source.
+- **Stage 1.** `dry` takes a design and a machine profile and writes a file a printer can run from cold: start sequence,
+  units and modes, temperatures, fan, the design's motion, end sequence, with a picture drawn from the file. This is not
+  built yet; today `dry emit` takes a resolved IR, not a design.
+- **Stage 2.** The 28 gallery designs become complete files for Klipper, Marlin and RepRapFirmware (Duet).
+- **Reading other G-code.** `review-gcode` says for every rule of the printer's profile that it holds, that it is broken
+  at line N, or that it could not be checked because a value is unknown from line N on. `dry import-printer-cfg` makes a
+  profile from a Klipper `printer.cfg`. Only Klipper is run for comparison in CI; Marlin and RepRapFirmware rest on their
+  source.
 - **Rewrite.** `rewrite-gcode --mode safe` rewrites the moves it fully understands, copies every other line and keeps
   the print the same. Today it gives the slicer files of the corpus more lines, not fewer ([F103](docs/findings.md)).
-- **Later.** Toolpaths written as code in Python or TypeScript, lowered to the Dry IR and emitted as G-code. The code is
-  here and is not developed further until the check is done.
+- **Not.** Dry does not slice meshes and does not replace a slicer.
 
 ---
 
@@ -40,9 +45,9 @@ on. A Rust engine with a CLI and Python, TypeScript and WebAssembly bindings.
 
 | Part | State |
 |---|---|
-| Check, import and safe rewrite of printer G-code for Klipper, Marlin and RepRapFirmware | The product. Supported, and being re-verified |
-| Designs written as code (Python, TypeScript, Rust), the Dry IR, emit of printer G-code | The next product. No new work until the check is done |
-| CNC: RS-274, GRBL, pockets | Deferred. Experimental, with some outputs disabled |
+| Designs written as code (Python, TypeScript, Rust), the Dry IR, emit of printer G-code | The compiler. The complete printable file is not written yet; stage 1 builds it |
+| Check, import and safe rewrite of printer G-code for Klipper, Marlin and RepRapFirmware | A front end and a pass of the compiler. It still gives wrong answers |
+| CNC: RS-274, GRBL, pockets | Frozen. Experimental, with some outputs disabled |
 | Robots, 5-axis, lathe, TPMS infill, Studio, the hosted service with its verify container, the licence issuer | Frozen. They promise nothing, and many outputs known to be wrong are [disabled](docs/14-known-limitations.md#disabled-outputs) |
 
 Levels by feature: [`docs/16-support-matrix.md`](docs/16-support-matrix.md).
@@ -90,7 +95,7 @@ print(f"Machining Time: {metrics['total_time_s']:.1f}s, Segments: {metrics['segm
 report = design.verify(bounds=[[0, 200], [0, 200], [0, 200]], max_feedrate=18000)
 print(f"Safety Violations: {len(report['findings'])}")
 
-# Emit machine-ready G-code
+# The design's moves as G-code; not yet a complete printable file
 gcode_lines = design.gcode(flavor="klipper")
 ```
 
@@ -147,7 +152,7 @@ safe and its pocket tool is [disabled](docs/14-known-limitations.md#disabled-out
 
 | Guide / Specification | Topic & Scope |
 |---|---|
-| [`docs/00-vision-and-scope.md`](docs/00-vision-and-scope.md) | What Dry is: the product now and later, what it is not, and when it is done |
+| [`docs/00-vision-and-scope.md`](docs/00-vision-and-scope.md) | What Dry is, for whom first, where the code stands, stage 1 and stage 2, and what it is not |
 | [`docs/01-architecture.md`](docs/01-architecture.md) | Detailed IR dialect specifications (L0–L3), toolframe, and units |
 | [`docs/02-roadmap.md`](docs/02-roadmap.md) | Multi-phase development roadmap and milestone gates |
 | [`docs/03-conformance.md`](docs/03-conformance.md) | Conformance oracle testing and parity gates |
