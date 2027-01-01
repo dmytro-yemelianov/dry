@@ -54,6 +54,10 @@ and in every SDK. Do not run programs that earlier versions made with them (#386
   conversion (absolute `I`/`J`) (#402).
 
 ### Changed
+- **Dry is a toolpath compiler again.** A design written as code is lowered to the Dry IR, checked, simulated and written
+  for one machine; reading and checking G-code that Dry did not write is part of it, not a separate product. This replaces
+  the entry on what Dry is below (#432). Dry does not yet write a complete printable file; stage 1 of
+  [`docs/00-vision-and-scope.md`](docs/00-vision-and-scope.md) builds it. No code changes with this (#437).
 - In Rust, `dry_llm::generate_offline_cam_from_prompt` returns a `Result`, because lathe prompts are refused (#386).
 - **What Dry is.** The README and [`docs/00-vision-and-scope.md`](docs/00-vision-and-scope.md) now describe a check of
   printer G-code before it is printed. Toolpaths written as code come later. CNC, robots, 5-axis, lathe, TPMS, Studio,

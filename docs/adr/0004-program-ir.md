@@ -1,10 +1,16 @@
 # ADR 0004 — one internal program IR and one machine state
 
-- **Status:** Accepted by the owner on 2026-12-30 (#432)
+- **Status:** Accepted by the owner on 2026-12-30 (#432). The order of steps decided that day is suspended since
+  2027-01-01
 - **Date:** 2026-12-29
 - **Workstream:** Core re-verification, 3-axis printing (#408)
 
 ## Decisions of the owner
+
+**Decided on 2027-01-01: the order of steps of 2026-12-30 is suspended.** Dry is a toolpath compiler again
+([what Dry is](../00-vision-and-scope.md)). The writer of complete files is the first user of the state: stage 1 moves
+only that writer and the reading of Dry's own files onto it. Reading other programs' files stays as it is. Where the text
+below says that the parts that read G-code move first, it records the order that is suspended.
 
 **Decided on 2026-12-29: the order.** First verify learns to handle unknown values (F28 to F31, F60), then today's import is
 repaired: F35 (done, #416), then the machine model, F80, and the engine run against the model, then F32, F56 and the position part of
@@ -14,8 +20,9 @@ PrusaSlicer, then the move to `Program` begins. The other order gives false erro
 
 **Decided on 2026-12-29: the import card also repairs F56.** Without it that card makes results worse, see step 3.
 
-**Decided on 2026-12-30: accepted, and the order from step 4 on.** Dry is first a check of printer G-code
-([what it is](../00-vision-and-scope.md)), so the parts that read G-code move first: after step 4 come steps 5, 7 and 8,
+**Decided on 2026-12-30: accepted, and the order from step 4 on** (suspended since 2027-01-01, above). Dry is first a
+check of printer G-code ([what it was then](../history/2026-12-30-product-a-then-b.md)), so the parts that read G-code
+move first: after step 4 come steps 5, 7 and 8,
 then 6, then 9. Emit (step 6) serves designs written in Dry, which come later, and neither step 7 nor step 8 needs it.
 The slicer files from Cura and PrusaSlicer come after step 4 and before step 5, so that they are read through the new
 state and compared with Klipper there. This replaces the end of the order of 2026-12-29, which had F69 and the slicer
@@ -50,7 +57,8 @@ machine model, and the state is equal to that of the model after every line, for
 - An event may carry questions about the state (is `F` a time, is there a tool). `step` answers them; if nobody can, only
   what holds with and without the event stays known.
 - `step` takes a whole line, `State::step(&Line)`, and not one event as written [below](#decision) and in
-  [what Dry is](../00-vision-and-scope.md): a line may change what its other commands did (`OpaqueLine`), and what it does in an
+  [what Dry was on 2026-12-30](../history/2026-12-30-product-a-then-b.md): a line may change what its other commands did
+  (`OpaqueLine`), and what it does in an
   `if` block is joined with the state before it. So there is a state before and after each line, not each event.
 - A state holds the values of at most 99 tools, so that a file cannot make every line dearer than the last. Beyond that
   the values of all tools are unknown.
@@ -60,7 +68,7 @@ machine model, and the state is equal to that of the model after every line, for
 - `start()` with the power-on modes of [change 4](#changes-to-the-design-as-first-proposed). #434 starts as the machine model
   does, with nothing stated, so that the two can be compared. With the power-on modes the start is no longer the normal
   reading of the model. That card says which start is compared with the model for point 1 of "Done when" in
-  [what Dry is](../00-vision-and-scope.md).
+  [what Dry was on 2026-12-30](../history/2026-12-30-product-a-then-b.md).
 - Whether import and rewrite need the state between two commands of a line, and if they do, that `step` gives it.
 - A move that only may have happened. Today it looks like a certain move with unknown values.
 - The line since which a value is unknown, and for a move the field and the line behind an unknown value. The reason "changed
@@ -176,7 +184,8 @@ times the size of the input. The promise ([13](../13-performance-and-scale.md)) 
 
 ## Migration
 
-One card each, in this order, except that the owner changed the order from step 4 on (2026-12-30, above). A step may start when the one before it is merged. A step can be undone alone, by reverting
+One card each, in this order, except that the owner changed the order from step 4 on (2026-12-30, above); that order is suspended since 2027-01-01.
+A step may start when the one before it is merged. A step can be undone alone, by reverting
 its merge, only while it is the latest; after that the later ones go first.
 
 Unknown values must be understood by verify before import produces more of them. In a copy where import only forgets the

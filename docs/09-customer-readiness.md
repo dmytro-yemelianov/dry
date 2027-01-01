@@ -254,8 +254,8 @@ Gate:
 
 Use this positioning now:
 
-> Dry checks a 3D printer's G-code before it is printed, and says for every rule whether it holds, is broken or
-> could not be checked. Toolpaths written as code come later ([what Dry is](00-vision-and-scope.md)).
+> Dry is a toolpath compiler: a design written as code is lowered to the Dry IR, checked, simulated and written for one
+> machine. It does not yet write a complete printable file ([what Dry is](00-vision-and-scope.md)).
 
 Avoid this positioning for now:
 

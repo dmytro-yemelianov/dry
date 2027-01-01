@@ -9,8 +9,8 @@ Legend: `[ ]` todo, `[~]` partially landed, `[x]` landed for the current v0 scop
 
 ## Core re-verification (2026-12-28)
 
-The current milestone; its scope and exit gate are in [`02-roadmap.md`](02-roadmap.md). GitHub issues in
-the "Core re-verification" milestone hold the details.
+Not the current milestone since 2027-01-01 ([`status.md`](status.md)); its scope and exit gate are in
+[`02-roadmap.md`](02-roadmap.md). GitHub issues in the "Core re-verification" milestone hold the details.
 
 - `[x]` **V1.1** (L) **Safety train for v0.13.0.** Unsafe outputs disabled (#367), dependency advisories
   cleared (#368), repository guards (#370), cached CI tools (#372), and the `rewrite-gcode` fixes with

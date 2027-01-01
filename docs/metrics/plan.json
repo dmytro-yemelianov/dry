@@ -29,7 +29,9 @@
    "what": "One machine state for import and rewrite, taken from the effects table. Position, and what a macro, a tool change or an unknown command leaves unknown",
    "kind": "repair",
    "cards": [
-    434
+    434,
+    437,
+    438
    ],
    "findings": [
     "F32",

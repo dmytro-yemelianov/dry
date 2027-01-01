@@ -1,71 +1,86 @@
-# Dry: what it is
+# Dry: what it is and what comes first
 
-Accepted by the owner on 2026-12-30 (#432). Until then this file held the vision of a toolpath compiler for many
-machines; its history has that text. Where the work stands: [status.md](status.md) and [plan.md](plan.md).
+Accepted by the owner on 2027-01-01. It replaces `docs/00-vision-and-scope.md` and the top of the README; the text
+accepted on 2026-12-30 (#433) moves to history. Lines marked (proposal) were the author's and were accepted with the text.
 
-## The product now (A): a check of printer G-code before it is printed
+The text it replaces: [history/2026-12-30-product-a-then-b.md](history/2026-12-30-product-a-then-b.md).
 
-- **For whom.** Someone who prints a file they cannot read through: from a slicer with custom start code or post-processing,
-  downloaded, or written by a script or an AI.
-- **Input.** The G-code file and the printer: a profile with the firmware, volume and limits, which
-  `dry import-printer-cfg` makes from a Klipper `printer.cfg`.
-- **Output.** For every rule one of three answers: holds; broken at line N, with the reason; not checked, because a value
-  is unknown since line N. Dry never says "ok" about what it could not know.
-- **Rules.** The print stays inside the volume; speed, flow, acceleration and temperature stay inside the limits; nothing
-  is extruded through a cold nozzle; the first layer and retractions are as the profile demands.
-- **Firmwares.** Klipper, Marlin 2.1, RepRapFirmware 3.5. Only Klipper is run for comparison; the other two rest on their
-  source, and every report is to say so (none does yet, F104).
-- **Second, on the same base:** `rewrite-gcode --mode safe` rewrites the moves it fully understands, copies every other
-  line and keeps the print the same. It is meant to make the file shorter; today it gives every slicer file of the
-  corpus more lines, and more bytes in six of seven (F103). Whether it stays in the product is the owner's decision when
-  import and verify have moved; the figure for it is the size of the rewritten slicer files.
-- **How it is used.** `dry review-gcode`; a post-processing script in OrcaSlicer, PrusaSlicer and Cura (disabled today);
-  `dry upload --print`, which does not start a file with a reported error or open answer.
+## What Dry is
 
-This is the aim. What Dry does not do yet is in [findings.md](findings.md) and [14-known-limitations.md](14-known-limitations.md).
+Dry is a toolpath compiler. A design is a program written as code. Dry lowers it to the Dry IR (a resolved toolpath in
+physical units), checks and simulates it, and writes the program for one machine. The IR and the engine are the product;
+authoring languages and machines hang off them as front ends and back ends. This is the thesis of the first vision
+(2026-06-18, commit 3281c943) and it stands.
 
-## Later (B): toolpaths written as code
+Reading G-code that Dry did not write is one front end of the compiler (`parse`), and checking it is one pass (`verify`).
+It is not a separate product. Its first job is to read back what Dry itself wrote.
 
-Python and TypeScript designs lowered to Dry IR and emitted as G-code. No work on it until A is done. It will use the
-same machine state for emit. Until then `dry emit` is kept from getting worse and its known defects are listed.
-Dry stays a clean-room work: [CLEANROOM.md](CLEANROOM.md).
+## For whom, first
 
-## Not the product
+People who write toolpaths as code because a slicer cannot make the print they want. The first is a maker the owner
+knows, who has a Bambu Lab X1C.
 
-A slicer, CAD, firmware. CNC, robots, 5-axis, lathe, TPMS infill, Studio, the hosted service and the licence issuer:
-their code stays frozen and promises nothing. Whether it leaves the repository is decided before the next release.
+## Where the code stands (checked on main, 4f283787)
 
-## The rule of the design
+- The compiler has never written a complete printable file. `emit` writes the design's moves, dwells and
+  verbatim lines and nothing else: a profile's `start_gcode` and `end_gcode` are parsed and not used, nozzle temperature
+  and fan are in the IR and not written (F34), extrusion is relative and `M83` is not written (F43). The IR has no bed
+  temperature. The FullControl parity fixtures compare moves only.
+- `dry emit` takes a resolved IR, not a design.
+- Dry's own reader gets 0.499 mm of filament from Dry's output for `conformance/gcode/square.json`; the IR holds 1.996 mm.
 
-**One machine state.** One `read(line, firmware)` and one `step(state, event)`. Every value is `Known` or
-`Unknown(reason)`. Import, verify, rewrite and emit keep no state of their own. The effects table of the
-[machine model](../conformance/machine-model/README.md) says what a command does; the real Klipper is the referee. This is
-[ADR 0004](adr/0004-program-ir.md), accepted with two answers:
+## Stage 1: one design, one complete file, one real print
 
-- Without a known firmware Dry compares the three, reports the lines they read differently and assumes none.
-- After a tool change with absolute `E` Dry keeps the number and reports the line.
+Done when all six hold. Each is computed by a script in CI from files in the repository; nobody writes "done" by hand.
 
-## Done when
+1. **Complete file.** `dry` takes a design and a machine profile and writes a file a printer can run from cold: start
+   sequence, units and modes, temperatures, fan, the design's motion, end sequence.
+2. **Program judge.** For a Klipper profile, Klipper executes that file in CI, and the path, filament and speed it reports
+   equal the IR within a stated tolerance. A file made wrong on purpose must fail. (CI already runs Klipper for
+   `tools/klipper_motion_diff.py`; comparing its reading with the IR is new.)
+3. **Read-back.** Dry's own reader gets the same length, filament and extents from the file as the IR holds.
+4. **Vendor sequences are reproduced before they are used.** For a printer with closed firmware the start and end come
+   from a file the user exported from their own slicer. Dry first fills the templates stored in that file with that
+   file's own model values and must get that file's own start and end, line for line, apart from the lines a slicer adds
+   around them (progress, limits). If it does not, it refuses to write. CI proves this on the X1C files of
+   `conformance/slicer-corpus/`, which already hold these templates; the maker's export stays out of the repository.
+5. **Picture.** Next to every written file there is a picture drawn from the file, not from the design.
+6. **Machine judge.** The maker prints the trial vase on the X1C. The record (photos, wall, width, height, mass) is
+   committed and a script compares it with the design: size within 0.3 mm, mass within 10 % (proposal).
 
-Points 1 to 3 are computed by `tools/metrics.py`, typed by nobody. A figure that does not exist yet enters
-[metrics.md](metrics.md) with the card that first produces it. Point 4 is the owner's word.
+**Step 0, in parallel, with no product code.** The maker exports one file from his slicer; the throwaway spike in
+`.stos/spike-bambu/` builds a trial file from it; he tries it on the X1C. This shows whether the printer takes such a
+file at all, which nothing here can tell. It blocks nothing: work on gates 1–3 and 5 starts on acceptance.
 
-1. **The state is right.** After every line of the generated programs of the machine model, on three firmwares, it equals
-   the model: 0 differences. On the slicer files it equals the real Klipper.
-2. **The engine is right.** No wrong answer of import, verify or rewrite is left (132,077 on 2026-12-30), and no known,
-   reproduced defect is open in them (29 then; four more are in emit alone and wait for B).
-3. **Real files.** At least 20 files from OrcaSlicer, PrusaSlicer and Cura for 3 printers. A clean file gets no error.
-   A defect planted in it (out of the volume, cold nozzle, too fast, too much flow) is found every time.
-4. **People.** Five people have checked their own files with it.
+**Before any file goes to a real printer:** its motion read back equals the design, its vendor sequences passed gate 4,
+a person looked at the picture, and someone watches the first layer.
 
-## Order of the work
+## Stage 2
 
-1. Finish the card that is next on the board (issue #431) if its figures hold. They did not: it was reviewed and not
-   merged on 2026-12-30, and its repair comes with the move of import in point 5.
-2. This text and ADR 0004 are accepted. The plan keeps its steps, findings and counts; only the cards change.
-3. The new state, compared line by line with the model. It lowers no wrong answer yet; its figure is point 1.
-4. Real files from three slicers through the new state and the real Klipper.
-5. Import and verify move to the state, then rewrite, by the steps of ADR 0004. The move of import with verify and the
-   move of rewrite must each lower the wrong answers of their part and raise none.
-6. The slicer script is enabled, and five people try it.
-7. With B: emit moves to the state, and the old state of the four parts is deleted.
+The 28 gallery designs become complete files for Klipper, Marlin and RepRapFirmware. Gates 1, 3 and 5 hold for each, and
+gate 2 for Klipper; Marlin and RepRapFirmware have no outside judge yet. The README, the support matrix and the site then
+say only what these gates show. Stage 2 gets its own short spec when stage 1 is closed: none of the 28 designs sets a
+temperature and many start above the bed, so whether they are wrapped as they are or made printable is decided then.
+
+## Scope rule
+
+Printing on 3 axes only, until stage 2 is closed. Frozen, with no new work: CNC, laser, plasma, robots and 5 axes, lathe,
+the hosted service, Studio, the licence issuer, new proofs.
+
+## Not goals
+
+- Dry does not slice meshes and does not replace a slicer.
+- Bambu firmware is not modelled. Its start and end are the vendor's procedures: Dry copies them from the user's file,
+  checks its own motion against the limits and reports the vendor's part separately, since it leaves the printable area
+  on purpose.
+- No sending to printers over a network, and no user interface work.
+
+## A failure even if it works
+
+- A green gate that no printer and no outside program confirms.
+- A second product growing beside the compiler.
+- The site or the README saying "verified" or "safe" beyond what the gates measure.
+- Vendor text in Dry's code, profiles or releases. Bambu's sequences are AGPL and Dry is clean-room
+  (`docs/CLEANROOM.md`): they come from the user's file at run time, and no slicer source is read to write Dry code. The
+  only copies in the repository are inside the slicer output kept as test corpus and recorded in `docs/17`.
+- A file that harms the maker's printer.

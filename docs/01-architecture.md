@@ -45,6 +45,9 @@ Not one flat structure: **dialects**, each a typed node set, with explicit lower
 - **L3 — target dialect.** Machine-specific ops (g-code words for a flavor; STEP-NC working-steps; GRBL;
   robot motion). `emit` serialises L3 to text/bytes.
 
+> **Note (2027-01-01).** L3 is described here and is not in the code: each writer goes from L2 to text with its own idea
+> of the machine's state.
+
 Each dialect has a **verifier** (well-formedness + declared invariants). Lowering L(n)→L(n+1) is a pass
 that must preserve the level's invariants.
 
@@ -102,6 +105,9 @@ without changing the meaning of L2 v0.
   (Reimplemented; oracle = the fork's `ir/passes.py` + `gcode_engine/passes/`.)
 - *Analysis* (no transform): `simulate`, `verify`, `reverse`.
 A pass manager runs a declared pipeline; every pass is independently testable against its invariants.
+
+> **Note (2027-01-01).** The pass manager of this section is not built, and stage 1 of
+> [what Dry is](00-vision-and-scope.md) does not need it.
 
 ## 5. Storage: columnar & streaming
 
