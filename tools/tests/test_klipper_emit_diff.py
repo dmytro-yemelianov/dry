@@ -1,5 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Dmytro Yemelianov
 """The comparison of Klipper's moves with those of the IR must notice every difference. Klipper is not needed."""
+import contextlib
+import io
 import json
 import math
 import sys
@@ -84,12 +86,26 @@ class KlipperEmitDiff(unittest.TestCase):
         self.assertIsNone(tool.difference(WANTED, WANTED))
 
     def test_every_control_is_noticed(self):
-        self.assertEqual(len(tool.CONTROLS), 6)
+        self.assertEqual(len(tool.CONTROLS), 7)
         for name, control in tool.CONTROLS:
             with self.subTest(name):
                 lines = control(FILE, DESIGN)
                 self.assertEqual(len(lines), len(FILE))  # or the lines of the design would be others
-                self.noticed(WANTED, tool.design_moves("\n".join(lines), trace(lines), DESIGN))
+                self.assertIsInstance(tool.judge(WANTED, "\n".join(lines), trace(lines), DESIGN)[0], str)
+
+    def test_a_move_outside_of_the_design_is_noticed(self):
+        self.assertEqual(tool.judge(WANTED, "\n".join(FILE), trace(FILE), DESIGN), (None, 4))
+        for line, number, design in ((2, 3, (5, 8)), (7, 8, DESIGN), (9, 10, DESIGN)):
+            lines = [*FILE[:line], "G1 X50 Y50 E5 F3000", *FILE[line:]]
+            lines = ["", *lines]  # an empty line has a number too
+            found, _ = tool.judge(WANTED, "\n".join(lines), trace(lines), (design[0] + 1, design[1] + 1))
+            self.assertIn(f"line {number + 1} ", found)
+
+    def test_a_folder_that_is_no_klipper_is_a_fault(self):
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(tool.main(["dry", "--local", "/nonexistent"]), 2)
+        self.assertEqual(said.getvalue().count("\n"), 1)
+        self.assertIn("/nonexistent is no Klipper source tree", said.getvalue())
 
     def test_every_change_of_a_move_is_noticed(self):
         for n, (end, filament, speed) in enumerate(WANTED):
