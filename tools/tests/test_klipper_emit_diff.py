@@ -138,13 +138,26 @@ class KlipperEmitDiff(unittest.TestCase):
             self.assertAlmostEqual(sum(filament for _, filament, _ in other), 1)
             self.noticed(wanted, [wanted[0], *other, wanted[2]])
 
+    def test_an_arc_round_a_slightly_wrong_centre_is_noticed(self):
+        # Start, end, filament and speed are right, so only the distance of the chords from the centre shows it.
+        wanted = tool.ir_moves({"segments": [segment(end=(110, 100, 0.2)),
+                                             segment("arc", (100, 110, 0.2), 1, centre=[100, 100])]})
+        for off in (-0.1, 0.1):
+            x = y = 100 + off
+            radius, first, last = math.dist((110, 100), (x, y)), math.atan2(100 - y, 110 - x), math.atan2(110 - y, 100 - x)
+            angles = [first + (last - first) * i / 200 for i in range(1, 201)]
+            chords = [((x + radius * math.cos(a), y + radius * math.sin(a), 0.2), 1 / 200, 20) for a in angles]
+            self.assertLess(math.dist(chords[-1][0], wanted[1][0]), 1e-9)
+            self.noticed(wanted, [wanted[0], *chords])
+
     def test_another_way_to_the_end_of_an_arc_is_noticed(self):
         wanted, chords = self.arc(), arc()
         uneven = [(end, filament * (1.5 if i < 25 else 0.5), speed) for i, (end, filament, speed) in enumerate(chords)]
         slow = [*chords[:20], (*chords[20][:2], 19), *chords[21:]]
         bump = [*chords[:20], ((*chords[20][0][:2], 0.21), *chords[20][1:]), *chords[21:]]
         for other in (arc(1), arc(5), chords[:-1], uneven, slow, bump,
-                      [(end, filament * 1.01, speed) for end, filament, speed in chords], arc(radius=10.01)):
+                      [(end, filament * 1.01, speed) for end, filament, speed in chords],
+                      arc(radius=10.01)):  # which ends elsewhere too
             self.noticed(wanted, [wanted[0], *other, wanted[2]])
 
 
