@@ -1715,6 +1715,17 @@ fn run(cli: Cli) -> ExitCode {
             ir,
             facts,
         } => {
+            let outputs: Vec<_> = [Some(&out), ir.as_ref(), facts.as_ref()]
+                .into_iter()
+                .flatten()
+                .collect();
+            for (n, path) in outputs.iter().enumerate() {
+                if outputs[..n].iter().any(|other| place(other) == place(path)) {
+                    die(format!(
+                        "two of --out, --ir and --facts are the same file: {path}"
+                    ));
+                }
+            }
             let (design, params) = load_design(&file);
             let Some(profile) = load_profile(Some(&profile_file)) else {
                 unreachable!("a path was given");
@@ -1729,13 +1740,20 @@ fn run(cli: Cli) -> ExitCode {
                     return ExitCode::from(1);
                 }
             };
-            // The program last, so that it is there only if all of it is.
+            if !complete.facts.nozzle.is_some_and(|celsius| celsius > 0.0) {
+                eprintln!(
+                    "warning: as far as Dry can tell, nothing in {out} heats the nozzle before the first move that prints. \
+                     The temperature of a design is not written yet, so the start of the profile has to heat (`M109 S...`)."
+                );
+            }
             let write = |path: &str, text: String| {
                 write_program(path, |writer| {
                     (writer.write_all(text.as_bytes()))
                         .map_err(|e| format!("cannot write {path}: {e}"))
                 });
             };
+            // The program first: the others are about it.
+            write(&out, complete.lines.join("\n"));
             if let Some(path) = ir {
                 write(&path, toolpath.to_json());
             }
@@ -1750,7 +1768,6 @@ fn run(cli: Cli) -> ExitCode {
                 });
                 write(&path, facts.to_string());
             }
-            write(&out, complete.lines.join("\n"));
             ExitCode::SUCCESS
         }
         Cmd::Emit {
@@ -3736,6 +3753,18 @@ fn strings_at(value: &serde_json::Value, path: &[&str], field: &str) -> Vec<Stri
         .filter_map(|item| item.get(field).and_then(serde_json::Value::as_str))
         .map(str::to_owned)
         .collect()
+}
+
+/// The file that a path names, whether it exists or not.
+fn place(path: &str) -> std::path::PathBuf {
+    let path = std::path::Path::new(path);
+    let folder = match path.parent() {
+        Some(folder) if folder != std::path::Path::new("") => folder,
+        _ => std::path::Path::new("."),
+    };
+    fs::canonicalize(path)
+        .or_else(|_| Ok(fs::canonicalize(folder)?.join(path.file_name().unwrap_or_default())))
+        .unwrap_or_else(|_: std::io::Error| path.to_path_buf())
 }
 
 /// A design, and the parameters it is to be resolved with if the file has them.

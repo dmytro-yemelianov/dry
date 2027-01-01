@@ -124,3 +124,62 @@ fn a_refused_file_is_not_written_and_says_what_to_do() {
     let left = std::fs::read_dir(&dir).unwrap().count();
     assert_eq!(left, 2, "only the profile and the old file");
 }
+
+#[test]
+fn a_program_that_cannot_be_written_leaves_no_side_files() {
+    let dir = folder("unwritable");
+    let (facts, ir) = (dir.join("f.json"), dir.join("i.json"));
+    let more = [
+        "--facts",
+        facts.to_str().unwrap(),
+        "--ir",
+        ir.to_str().unwrap(),
+    ];
+    let run = compile(
+        &repo(SQUARE),
+        &repo(PROFILE),
+        &dir.join("none/o.gcode"),
+        &more,
+    );
+    assert_eq!(run.status.code(), Some(2));
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+}
+
+#[test]
+fn two_outputs_at_the_same_path_are_a_usage_error() {
+    let dir = folder("same");
+    let (out, other) = (dir.join("o.gcode"), dir.join("x.json"));
+    let [out_again, other, other_again] = [dir.join("./o.gcode"), other.clone(), other]
+        .map(|path| path.to_str().unwrap().to_string());
+    for more in [
+        vec!["--facts", &out_again],
+        vec!["--ir", &out_again],
+        vec!["--ir", &other, "--facts", &other_again],
+    ] {
+        let run = compile(&repo(SQUARE), &repo(PROFILE), &out, &more);
+        assert_eq!(run.status.code(), Some(2), "{more:?}");
+        let said = String::from_utf8_lossy(&run.stderr);
+        assert!(said.contains("the same file"), "{said}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn a_file_that_does_not_heat_is_written_with_a_warning() {
+    let dir = folder("cold");
+    let mut profile: Value = serde_json::from_str(&read(&repo(PROFILE))).unwrap();
+    profile["start_gcode"] = json!("G28\nM109 S210");
+    let warm = dir.join("warm.json");
+    std::fs::write(&warm, profile.to_string()).unwrap();
+    for (profile, cold) in [(repo(PROFILE), true), (warm, false)] {
+        let run = compile(&repo(SQUARE), &profile, &dir.join("o.gcode"), &[]);
+        assert_eq!(run.status.code(), Some(0));
+        let said = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(said.lines().count(), usize::from(cold), "{said}");
+        assert_eq!(
+            said.contains("warning") && said.contains("heat"),
+            cold,
+            "{said}"
+        );
+    }
+}
