@@ -283,11 +283,11 @@ impl Nozzle {
 }
 
 /// Reads the file as the firmware does and compares the moves of `design_lines` (1-based, both included) with the
-/// segments of the toolpath: the kind, each end coordinate, the filament, the feedrate, the start where it is known, and of an
-/// arc the direction, the centre and whether it goes round. At each of them the nozzle target and the fan are those that the
-/// segment states, as the file has them: the temperature with 6 decimals, the fan in 255 parts. Of these moves everything has to be known but the start of the
-/// first. After them the modes, the offsets and the factors have to be what they were before, for the end sequence relies on
-/// them.
+/// segments of the toolpath: the kind, each end coordinate, the filament, the feedrate, the start where it is
+/// known, and of an arc the direction, the centre and whether it goes round. At each of them the nozzle target and
+/// the fan are those that the segment states, as the file has them: the temperature with 6 decimals, the fan in 255
+/// parts. Of these moves everything has to be known but the start of the first. After them the modes, the offsets
+/// and the factors have to be what they were before, for the end sequence relies on them.
 ///
 /// # Errors
 ///
