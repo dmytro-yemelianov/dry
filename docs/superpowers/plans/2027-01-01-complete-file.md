@@ -319,7 +319,8 @@ CONTROLS: list[tuple[str, Callable[[list[str], tuple[int, int]], list[str]]]]
   filament is compared with `DRIFT_TOLERANCE`.
 - `CONTROLS`, each applied to the file of the first case, each must be reported or the tool prints `NOT NOTICED: <name>`
   and exits 1: the `M83` line removed; one `E` word doubled; 0.01 added to one `X`; one move removed; two neighbouring
-  moves swapped; one `F` word halved.
+  moves swapped; one `F` word halved; a move put behind the design, in place of the comment there (a move that Klipper makes
+  for a line outside the design's lines is a difference: the pinned start and end hold no move).
 - `tools/klipper_emit_diff.py DRY` is Linux only, as `klipper_check.sh` is; on another system it exits 2 and says so.
   `tools/klipper_emit_diff.py DRY --local SOURCE` reads the files with Klipper's own G-code handling
   (`tools/klipper/local.py`; SOURCE is a Klipper source tree at the commit `klipper_check.sh` pins), as
@@ -328,12 +329,12 @@ CONTROLS: list[tuple[str, Callable[[list[str], tuple[int, int]], list[str]]]]
 
 - [ ] **Step 1: Write the failing tests** in `tools/tests/test_klipper_emit_diff.py` (no Klipper needed): `ir_moves` of
   a three-segment IR with a travel, a print and a retraction gives three moves with speeds divided by 60;
-  `difference(m, m)` is `None`; for each of the six controls, applied to a synthetic list of moves, `difference` returns
+  `difference(m, m)` is `None`; for each of the controls, applied to a synthetic list of moves, `difference` returns
   a string; an arc given as 50 chords against one IR arc move is `None`.
 - [ ] **Step 2: Run them.** `python3 -m unittest discover -s tools/tests -p 'test_klipper_emit_diff.py'`. Expected: import error.
 - [ ] **Step 3: Write the fixtures and the tool** to the interfaces above.
 - [ ] **Step 4: Run the unit tests, then the tool on Linux.** `python3 tools/klipper_emit_diff.py target/debug/dry`.
-  Expected: three cases `same motion`, six controls `noticed`, exit 0. If Klipper and the IR differ, stop and report: it
+  Expected: three cases `same motion`, seven controls `noticed`, exit 0. If Klipper and the IR differ, stop and report: it
   is a finding about the writer, not something to tune the tolerances for.
 - [ ] **Step 5: Add the CI step** `what Dry writes for a design moves as its IR says` with that command, and open the pull
   request with the title `test: Klipper executes the file that compile wrote and moves as the IR says`.
