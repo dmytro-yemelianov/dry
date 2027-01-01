@@ -121,8 +121,8 @@ back before it writes it. What it does not do yet:
 
 - **It writes the nozzle temperature and the fan, and no more.** The tool of a design is not written (F34), and the bed is for
   the start of the profile: a design has no bed temperature. `dry emit` writes none of them.
-- **It refuses a file that it does not know to heat the nozzle** before the first move that prints. State the temperature in the
-  design, or heat in the start with a command whose effect is known. On RepRapFirmware `T0` leaves the target unknown, for the
+- **It refuses a file that it does not know to heat the nozzle** before the first move of filament: a print, a prime or a
+  retraction. State the temperature in the design, or heat in the start with a command whose effect is known. On RepRapFirmware `T0` leaves the target unknown, for the
   tool change files may set it. Behind it `M109 S210`, `G10 P0 S210` and `M568 P0 S210` leave it known, and `M568` with `A`
   leaves it unknown.
 - **It does not know whether the printer waits.** The machine state holds targets, not waits. If the start heats with `M104 S220`
