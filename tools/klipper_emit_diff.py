@@ -3,15 +3,16 @@
 """Compare what Klipper makes of a file that `dry compile` wrote with the Dry IR of its design.
 
 Every design of conformance/stage1/cases.json is compiled, and Klipper reads the file. The lines of the design must
-become the moves of the IR: the same places, filament and speed, in the same order. Each run also makes the first
-file wrong on purpose (CONTROLS) and fails if Klipper's reading does not show it.
+become the moves of the IR: the same places, filament and speed, in the same order. No other line of the file may make
+a move, so the start and the end of the profile here have none; homing is no move of Klipper's G-code and is not seen.
+Each run also makes the first file wrong on purpose (CONTROLS) and fails if Klipper's reading does not show it.
 
     tools/klipper_emit_diff.py DRY                     DRY is the dry binary; Klipper as tools/klipper_check.sh
                                                        runs it, Linux only
     tools/klipper_emit_diff.py DRY --local SOURCE      Klipper's own files with stand-ins for the machine
                                                        (tools/klipper/local.py); SOURCE is a Klipper source tree
 
-Not compared: temperature and fan, and what the start and the end of the profile do. Klipper reads them, no more.
+Not compared: temperature and fan, and what else the start and the end of the profile do. Klipper reads them, no more.
 Exit: 0 same motion, 1 a difference, a control not noticed or a file Klipper refuses, 2 a fault of the setup.
 """
 import json
@@ -128,6 +129,24 @@ def design_moves(source, trace, design):
     return [(tuple(end[:3]), end[3] - start[3], speed) for start, end, speed in moves]
 
 
+def other_move(source, trace, design):
+    """The first move that Klipper made of a line outside of `design`, or None."""
+    numbers = (n for n, line in enumerate(source.split("\n"), 1) if line.strip())
+    number = 0
+    for entry in map(json.loads, trace.splitlines()):
+        if isinstance(entry, str):
+            number = next(numbers)
+        elif not design[0] <= number <= design[1] and math.dist(entry[0], entry[1]) > 1e-7:  # as in `events`
+            return f"line {number} of the file is none of the design and moves from {entry[0]} to {entry[1]}"
+    return None
+
+
+def judge(wanted, source, trace, design):
+    """What is wrong with Klipper's reading of a file, or None, and how many moves it made of the design."""
+    found = design_moves(source, trace, design)
+    return difference(wanted, found) or other_move(source, trace, design), len(found)
+
+
 def change(letter, new):
     """Gives the first word with this letter in the design that is not zero another value."""
     def control(lines, design):
@@ -151,6 +170,8 @@ CONTROLS = [
     ("one move is removed", lambda lines, design: [*lines[:design[0]], "", *lines[design[0] + 1:]]),
     ("two neighbouring moves are swapped", swap),
     ("one `F` word is halved", change("F", lambda value: value / 2)),
+    ("a move stands behind the design", lambda lines, design: [  # in place of the comment there
+        *lines[:design[1]], "G1 X50 Y50 E5 F3000", *lines[design[1] + 1:]]),
 ]
 
 
@@ -188,20 +209,19 @@ def compare(dry, local):
         if failed:
             return failed
 
-        def judge(file, moves, design):
-            found = design_moves(file.read_text(), Path(f"{file}.trace").read_text(), design)
-            return difference(moves, found), len(found)
+        def read(file, moves, design):
+            return judge(moves, file.read_text(), Path(f"{file}.trace").read_text(), design)
 
         if local:
             print("Klipper's own G-code handling with stand-ins for the machine (tools/klipper/local.py), not the real Klipper")
         bad = 0
         for name, file, (moves, design) in zip(designs, files, wanted):
-            found, count = judge(file, moves, design)
+            found, count = read(file, moves, design)
             print(f"DIFFERENT: {name}: {found}" if found else
                   f"same motion: {name}: {len(moves)} moves of the IR, {count} of Klipper")
             bad += found is not None
         for file, (name, _) in zip(wrong, CONTROLS):
-            found, _ = judge(file, *wanted[0])
+            found, _ = read(file, *wanted[0])
             print(f"noticed: {name}: {found}" if found else f"NOT NOTICED: {name}")
             bad += found is None
     return int(bad > 0)
@@ -211,6 +231,9 @@ def main(argv):
     local = argv[2] if len(argv) == 3 and argv[1] == "--local" else None
     if not argv or argv[0].startswith("-") or len(argv) > 1 and not local:
         print(__doc__, file=sys.stderr)
+        return 2
+    if local and not Path(local, "klippy/gcode.py").is_file():
+        print(f"klipper_emit_diff: {local} is no Klipper source tree: it has no klippy/gcode.py", file=sys.stderr)
         return 2
     try:
         return compare(argv[0], local)

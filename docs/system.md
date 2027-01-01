@@ -39,7 +39,7 @@ Paths without a folder are in `crates/core/src`.
 | SYS-22 | Licence issuer | - | - | `tools/license-issuer` | frozen |
 | SYS-23 | Machine state ([ADR 0004](adr/0004-program-ir.md), step 4): built and compared with the machine model, used by SYS-24 only | a line of G-code; the firmware, or none named | its events; the fields ST-01 to ST-07 and ST-09 to ST-16, each known or unknown with a reason; the moves | `machine/mod.rs` | supported |
 | SYS-24 | Complete file: `dry compile` | IR, profile | G-code for Klipper, Marlin or RepRapFirmware, its moves, length, filament and extents as SYS-23 reads them | `complete.rs`, `crates/cli/src/main.rs` | supported |
-| SYS-25 | Comparison of a complete file with Klipper: path, filament and speed of the design's lines; not temperature, fan, or what the start and the end do | the designs of `conformance/stage1/cases.json`, compiled by SYS-24 | pass or the first difference from the IR | `tools/klipper_emit_diff.py`, `tools/klipper`, `conformance/stage1` | supported |
+| SYS-25 | Comparison of a complete file with Klipper: path, filament and speed of the design's lines, and no move of any other line; not homing, temperature, fan, or what else the start and the end do | the designs of `conformance/stage1/cases.json`, compiled by SYS-24 | pass or the first difference from the IR | `tools/klipper_emit_diff.py`, `tools/klipper`, `conformance/stage1` | supported |
 
 ## State
 
