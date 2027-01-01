@@ -142,6 +142,8 @@ fn a_program_that_cannot_be_written_leaves_no_side_files() {
         &more,
     );
     assert_eq!(run.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert!(!said.contains("warning"), "about no file: {said}");
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
 }
 

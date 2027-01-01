@@ -1740,12 +1740,6 @@ fn run(cli: Cli) -> ExitCode {
                     return ExitCode::from(1);
                 }
             };
-            if !complete.facts.nozzle.is_some_and(|celsius| celsius > 0.0) {
-                eprintln!(
-                    "warning: as far as Dry can tell, nothing in {out} heats the nozzle before the first move that prints. \
-                     The temperature of a design is not written yet, so the start of the profile has to heat (`M109 S...`)."
-                );
-            }
             let write = |path: &str, text: String| {
                 write_program(path, |writer| {
                     (writer.write_all(text.as_bytes()))
@@ -1754,6 +1748,12 @@ fn run(cli: Cli) -> ExitCode {
             };
             // The program first: the others are about it.
             write(&out, complete.lines.join("\n"));
+            if !complete.facts.nozzle.is_some_and(|celsius| celsius > 0.0) {
+                eprintln!(
+                    "warning: as far as Dry can tell, nothing in {out} heats the nozzle before the first move that prints. \
+                     The temperature of a design is not written yet, so the start of the profile has to heat (`M109 S...`)."
+                );
+            }
             if let Some(path) = ir {
                 write(&path, toolpath.to_json());
             }
