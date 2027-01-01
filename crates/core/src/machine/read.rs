@@ -558,6 +558,7 @@ impl Spoken {
             kind,
             axes: [None; 3],
             e: None,
+            turn: (kind == super::Kind::Arc).then(|| self.turn()),
             fault: None,
         };
         let words = motion.axes.iter_mut().chain([&mut motion.e]);
@@ -571,6 +572,20 @@ impl Spoken {
             }
         }
         motion
+    }
+
+    fn turn(&self) -> Turn {
+        let along = |letter| match self.word(letter) {
+            Ok(value) => value.unwrap_or(Known(0.0)),
+            Err(_) => Unknown("the centre cannot be read"),
+        };
+        Turn {
+            clockwise: self.name == "G2",
+            to_centre: match self.text("R") {
+                Some(_) => [Unknown("R gives the radius of an arc and not its centre"); 2],
+                None => ["I", "J"].map(along),
+            },
+        }
     }
 
     /// The first of the terms whose word is there, worked out as far as the state is not needed.

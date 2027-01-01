@@ -1,7 +1,9 @@
 //! The state and how an event moves it.
 
 use super::cell::{Operand, Operator, Rules};
-use super::event::{Amount, Command, Event, Fault, Guarded, Line, Motion, Question, Stop, Whose};
+use super::event::{
+    Amount, Command, Event, Fault, Guarded, Line, Motion, Question, Stop, Turn, Whose,
+};
 use super::table::{EVERYTHING, START};
 use super::Value::{Known, Unknown};
 use super::{Firmware, Reason, Value};
@@ -186,6 +188,8 @@ pub struct Move {
     pub feedrate: Value<f64>,
     pub tool: Value<Tool>,
     pub temperature: Value<f64>,
+    /// Of an arc.
+    pub turn: Option<Turn>,
 }
 
 impl Move {
@@ -199,6 +203,7 @@ impl Move {
             feedrate: Unknown(reason),
             tool: Unknown(reason),
             temperature: Unknown(reason),
+            turn: None,
         }
     }
 }
@@ -449,7 +454,7 @@ impl State {
             Event::Retract => {
                 self.numbers[Field::Retracted as usize] = Unknown(LENGTH);
                 let at = self.place();
-                self.record(Kind::Line, at, Unknown(LENGTH), Unknown(RATE), step);
+                self.record((Kind::Line, None), at, Unknown(LENGTH), Unknown(RATE), step);
             }
             Event::Opaque(fields, reason) => self.forget(fields, reason),
             Event::OpaqueLine(fields, reason) => {
@@ -548,7 +553,16 @@ impl State {
         });
         let goes = named && (start != self.place() || !start.iter().all(Value::is_known));
         if goes || filament != Known(0.0) || motion.kind == Kind::Arc {
-            self.record(motion.kind, start, filament, feedrate, step);
+            let to_centre = |value| match self.plane {
+                Known(Plane::Xy) => product(value, units),
+                Known(_) => Unknown("the arc is not in the plane XY"),
+                Unknown(reason) => Unknown(reason),
+            };
+            let turn = motion.turn.map(|turn| Turn {
+                to_centre: turn.to_centre.map(to_centre),
+                ..turn
+            });
+            self.record((motion.kind, turn), start, filament, feedrate, step);
         }
         let left = difference(self.number(Field::Retracted), filament);
         self.numbers[Field::Retracted as usize] = left.map(|left| left.max(0.0));
@@ -564,7 +578,7 @@ impl State {
 
     fn record(
         &self,
-        kind: Kind,
+        (kind, turn): (Kind, Option<Turn>),
         start: [Value<f64>; 3],
         filament: Value<f64>,
         feedrate: Value<f64>,
@@ -578,6 +592,7 @@ impl State {
             feedrate,
             tool: self.tool,
             temperature: self.nozzle.of(self.tool),
+            turn,
         });
     }
 

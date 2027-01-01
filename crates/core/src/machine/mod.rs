@@ -1,8 +1,8 @@
 //! The one state of the printer (ADR 0004, step 4): [`read()`] gives the events of a line, [`State::step`] moves the state.
 //!
-//! **Nothing uses it yet.** Import, verify, rewrite and emit move to it one at a time. What a command does stands in
-//! `table.rs`, which `conformance/machine-model/rust_table.py` makes from `effects.toml`; here is only how to read it.
-//! `tools/state_model_diff.py` compares the state after every line with the interpreter of the machine model.
+//! `complete.rs` reads with it what Dry wrote. Import, verify, rewrite and emit move to it one at a time. What a command
+//! does stands in `table.rs`, which `conformance/machine-model/rust_table.py` makes from `effects.toml`; here is only how
+//! to read it. `tools/state_model_diff.py` compares the state after every line with the interpreter of the machine model.
 //!
 //! It uses nothing else of the crate, so that `examples/run_programs.rs` can include it without a public interface.
 
@@ -17,9 +17,11 @@ mod tests;
 mod unnamed;
 
 pub use read::read;
+#[allow(unused_imports)]
+// `Field` is for `complete.rs`, `Tool` for the example, which has its own copy of this module
+pub use state::{Field, Tool};
 pub use state::{Kind, Move, PerTool, State, Step};
-#[allow(unused_imports)] // only the example uses these two so far
-pub use {state::Tool, unnamed::Machine};
+pub use unnamed::Machine;
 
 /// Why a value is unknown: the words of the table, or [`FIRMWARES_DIFFER`].
 pub type Reason = &'static str;

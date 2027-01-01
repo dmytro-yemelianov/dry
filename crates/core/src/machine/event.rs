@@ -83,7 +83,18 @@ pub struct Motion {
     pub kind: Kind,
     pub axes: [Option<Value<f64>>; 3],
     pub e: Option<Value<f64>>,
+    /// Of an arc.
+    pub turn: Option<Turn>,
     pub fault: Option<Fault>,
+}
+
+/// How an arc gets from its start to its end.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Turn {
+    pub clockwise: bool,
+    /// From the start to the centre along X and Y: of a [`Motion`] as `I` and `J` stand in the line, of a
+    /// [`super::Move`] in mm, and unknown unless the arc is in the plane XY.
+    pub to_centre: [Value<f64>; 2],
 }
 
 /// A number of the line and what the state still does to it.
