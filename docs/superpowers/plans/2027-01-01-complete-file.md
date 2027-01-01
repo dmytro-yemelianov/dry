@@ -285,7 +285,8 @@ dry compile DESIGN --profile PROFILE -o OUT.gcode [--ir IR.json] [--facts FACTS.
   moves is a travel and the retraction follows it, because `compile` refuses a design that pulls filament before a move
   has said where the head is)
 - Create: `conformance/stage1/klipper.profile.json` (a copy of `conformance/profile-matrix/klipper-pla-corexy/profile.json`
-  with `start_gcode` `["G28", "M140 S60", "M109 S220", "M190 S60"]` and `end_gcode` `["M104 S0", "M140 S0", "M84"]`)
+  with `start_gcode` `["G28", "M140 S60", "M109 S220", "M190 S60"]` and `end_gcode` `["M104 S0", "M140 S0", "M107", "M84"]`;
+  `M107` came with #440, when the design's fan reached the file)
 - Create: `conformance/stage1/arc.json` (`{"ops": [...]}`: one layer of a circle of radius 10 mm made of four printing
   arcs; `conformance/gallery/arc_vase.json` cannot serve, all its 61 segments are travel without filament)
 - Create: `conformance/stage1/cases.json` (`[{"design": "conformance/gcode/square.json"}, {"design":
@@ -376,8 +377,8 @@ pub fn in_effect(toolpath: &Toolpath, profile: &Profile) -> Result<Toolpath, Com
 - Before a segment whose `fan` is `Some(f)` and differs from the fan the state holds, or the state does not know it:
   `M106 S{n}` with `n = round(f × 255)`.
 - Numbers are written with `num()`. A `None` writes nothing.
-- If, at the first move that moves filament (a print, a prime or a retraction), the state does not know a nozzle target
-  above 0, the result is
+- If the state does not know a nozzle target above 0 at the first move that moves filament (a print, a prime or a
+  retraction), or at any later move that pushes filament forward (a print or a prime), the result is
   `CompleteError::NoNozzleTemperature`. Its message says which it is (the target is 0 or was never set, or a named
   command left it unknown) and names both ways out: state the temperature in the design, or heat in the start with a
   command whose effect the machine state knows. What it knows is what the machine model says, and the texts follow the
@@ -386,6 +387,9 @@ pub fn in_effect(toolpath: &Toolpath, profile: &Profile) -> Result<Toolpath, Com
   warning and its tests go, in a commit of their own with `Test-change:` trailers.
 - A start that heats without waiting (`M104`) and a design that states the same temperature give no line, so nothing
   in the file waits for the heat. That is the profile's to decide; `docs/14-known-limitations.md` says so.
+- A retraction after the design cooled the nozzle (`temperature 0`, then retract) is allowed: it is how a print ends.
+  A temperature or a fan that a design states after its last move reaches no segment of the IR and is not written; the
+  end sequence of the profile owns cooling down and stopping the fan, and `docs/14-known-limitations.md` says so.
 - The advice of #438 for a value the design left unknown ("take it back at the end of the design") is wrong when
   nothing can take it back (a trailing `G17` on Marlin, `M900` or `G29` on Klipper): it then says to remove the command
   or to move it out of the design.
