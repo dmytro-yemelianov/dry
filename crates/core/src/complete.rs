@@ -8,9 +8,11 @@ use crate::emit::{
     emit_stream, format_number as num, EmitParams, FirmwareFlavor, SplineFlatteningIterator,
 };
 use crate::ir::{SegmentKind, Toolpath};
-use crate::machine::{Field, Firmware, Kind, Machine, Move, Value};
+use crate::machine::{
+    read, Distance, Event, Field, Firmware, Kind, Machine, Move, State, Stop, Value,
+};
 use crate::profile::{GcodeProcedure, Profile};
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::fmt;
 
 /// The writer rounds to 6 decimals, so a number of the file is this close to the one of the IR.
@@ -52,6 +54,8 @@ pub struct FileFacts {
     pub printed_length: f64,
     pub filament: f64,
     pub extents: [[f64; 2]; 3],
+    /// Nozzle temperature in °C at the first move that prints. `None`: nobody knows it.
+    pub nozzle: Option<f64>,
 }
 
 /// Why there is no file.
@@ -59,11 +63,14 @@ pub struct FileFacts {
 pub enum CompleteError {
     /// The profile names no firmware, or one that is not Klipper, Marlin or Duet.
     Firmware(String),
+    /// The profile has no start sequence, or one without a command.
     NoStart,
+    /// The same of the end sequence.
     NoEnd,
     /// The design has no move that prints.
     Empty,
-    /// The firmware refuses a command of the file, because it finds no number behind `word`.
+    /// The firmware refuses a command of the file, or the command ends the print before the file does. `word` says what is
+    /// wrong with it.
     Refused {
         line: usize,
         word: String,
@@ -83,12 +90,16 @@ impl fmt::Display for CompleteError {
                 f,
                 "{what}: a complete file can be written for klipper, marlin and duet"
             ),
-            Self::NoStart => f.write_str("the profile has no start sequence (`start_gcode`)"),
-            Self::NoEnd => f.write_str("the profile has no end sequence (`end_gcode`)"),
+            Self::NoStart => {
+                f.write_str("the start sequence of the profile (`start_gcode`) has no command")
+            }
+            Self::NoEnd => {
+                f.write_str("the end sequence of the profile (`end_gcode`) has no command")
+            }
             Self::Empty => f.write_str("the design has no move that prints"),
             Self::Refused { line, word } => write!(
                 f,
-                "line {line} of the file: the firmware refuses the command, there is no number behind {word}"
+                "line {line} of the file: the firmware refuses the command: {word}"
             ),
             Self::ReadBack { line, what } => write!(f, "line {line} of the file: {what}"),
             Self::Emit(what) => write!(f, "the motion cannot be written: {what}"),
@@ -114,9 +125,9 @@ pub fn complete_file(
         };
         return Err(CompleteError::Firmware(what));
     };
-    firmware(flavor)?;
-    let start = profile.start_gcode.as_ref().ok_or(CompleteError::NoStart)?;
-    let end = profile.end_gcode.as_ref().ok_or(CompleteError::NoEnd)?;
+    let firmware = firmware(flavor)?;
+    let start = procedure(&profile.start_gcode, firmware).ok_or(CompleteError::NoStart)?;
+    let end = procedure(&profile.end_gcode, firmware).ok_or(CompleteError::NoEnd)?;
     let params = EmitParams {
         relative_e: true,
         flavor,
@@ -125,13 +136,13 @@ pub fn complete_file(
     let motion = emit_stream(toolpath.segments.iter().cloned().map(Ok), &params)
         .map_err(|error| CompleteError::Emit(error.to_string()))?;
 
-    let mut lines = procedure(start);
+    let mut lines = start;
     lines.extend(MODES.iter().chain(&[BEFORE]).map(|line| line.to_string()));
     let first = lines.len() + 1;
     lines.extend(motion);
     let design_lines = (first, lines.len());
     lines.push(AFTER.to_string());
-    lines.extend(procedure(end));
+    lines.extend(end);
 
     let (moves, facts) = read_back(&lines, flavor, toolpath, design_lines)?;
     Ok(CompleteFile {
@@ -143,12 +154,14 @@ pub fn complete_file(
 }
 
 /// Reads the file as the firmware does and compares the moves of `design_lines` (1-based, both included) with the
-/// segments of the toolpath: the kind, each end coordinate, the filament, the start where it is known, and of an arc the
-/// direction and the centre. Of these moves everything has to be known but the start of the first.
+/// segments of the toolpath: the kind, each end coordinate, the filament, the feedrate, the start where it is known, and of an
+/// arc the direction, the centre and whether it goes round. Of these moves everything has to be known but the start of the
+/// first. After them the modes have to be those the file states before them, for the end sequence is written for these.
 ///
 /// # Errors
 ///
-/// [`CompleteError::ReadBack`] for the first difference, [`CompleteError::Refused`] for a refused command anywhere,
+/// [`CompleteError::ReadBack`] for the first difference, [`CompleteError::Refused`] for a command anywhere that the
+/// firmware refuses or that ends the print while commands follow,
 /// [`CompleteError::Empty`] if nothing prints, [`CompleteError::Firmware`] and [`CompleteError::Emit`].
 pub fn read_back(
     lines: &[String],
@@ -164,7 +177,7 @@ pub fn read_back(
         return Err(read_otherwise(last, what));
     }
     let mut wanted = Vec::new().into_iter();
-    let mut ended: Option<(usize, String)> = None;
+    let mut ended: Option<(usize, Stop)> = None;
     let mut before_first = true;
     let mut moves = Vec::new();
     let mut printed = Printed::default();
@@ -179,11 +192,25 @@ pub fn read_back(
         }
         let (step, _) = machine.line(text);
         if let Some(word) = step.refused.first() {
-            let word = word.to_string();
+            let word = format!("no number behind {word}");
             return Err(CompleteError::Refused { line, word });
         }
-        if let (None, Value::Known(Some(stop))) = (&ended, machine.state().stopped) {
-            ended = Some((line, stop.to_string()));
+        let unheard = match (ended, machine.state().stopped) {
+            (Some(_), _) => !read(text, firmware).commands.is_empty(),
+            (None, Value::Known(Some(stop))) => {
+                ended = Some((line, stop));
+                !matches!(stop, Stop::Told(_)) || goes_on(text, firmware)
+            }
+            _ => false,
+        };
+        if let (true, Some((line, stop))) = (unheard, ended) {
+            let word = match stop {
+                Stop::Told(why) => {
+                    format!("it ends the print ({why}), and the commands after it never run")
+                }
+                fault => fault.to_string(),
+            };
+            return Err(CompleteError::Refused { line, word });
         }
         for one in &step.moves {
             if (first..=last).contains(&line) {
@@ -200,21 +227,21 @@ pub fn read_back(
                 feedrate: known(one.feedrate),
             });
         }
+        if line == last {
+            modes_left(machine.state()).map_err(|what| read_otherwise(line, what))?;
+        }
     }
     let missing = wanted.len();
     if missing > 0 {
-        let (line, why) = match ended {
-            Some((line, stop)) if line <= last => (line, format!("the print ends here ({stop}): ")),
-            _ => (last, String::new()),
-        };
-        let what = format!("{why}the last {missing} moves of the design are not in the file");
-        return Err(read_otherwise(line, what));
+        let what = format!("the last {missing} moves of the design are not in the file");
+        return Err(read_otherwise(last, what));
     }
     let extents = printed.extents.ok_or(CompleteError::Empty)?;
     let facts = FileFacts {
         printed_length: printed.length,
         filament: printed.filament,
         extents,
+        nozzle: printed.nozzle,
     };
     Ok((moves, facts))
 }
@@ -230,13 +257,55 @@ fn firmware(flavor: FirmwareFlavor) -> Result<Firmware, CompleteError> {
     }
 }
 
-/// The lines of a procedure, also where an entry of its list holds several.
-fn procedure(of: &GcodeProcedure) -> Vec<String> {
+/// Whether a command stands behind the one that ends the print, on the same line.
+fn goes_on(text: &str, firmware: Firmware) -> bool {
+    let commands = read(text, firmware).commands;
+    let ends = commands.iter().position(|command| {
+        let mut events = command.events.iter();
+        events.any(|one| one.when.is_empty() && matches!(one.event, Event::Stop(_)))
+    });
+    ends.map_or(commands.len() > 1, |at| at + 1 < commands.len())
+}
+
+/// What is wrong with the modes that the design leaves to the end sequence: they are not [`MODES`].
+fn modes_left(state: &State) -> Result<(), String> {
+    let mode = |name: &str, now: Result<bool, &str>, stated: &str| {
+        match now {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!(
+            "the design changes the mode of {name} and leaves it so, and the end sequence is written for {stated}"
+        )),
+        Err(reason) => Err(format!(
+            "after the design the mode of {name} is not known: {reason}"
+        )),
+    }
+    };
+    fn is<T: PartialEq>(value: Value<T>, stated: T) -> Result<bool, &'static str> {
+        match value {
+            Value::Known(value) => Ok(value == stated),
+            Value::Unknown(reason) => Err(reason),
+        }
+    }
+    let [absolute, mm, relative] = MODES;
+    mode(
+        "the coordinates",
+        is(state.distance, Distance::Absolute),
+        absolute,
+    )?;
+    mode("the units", is(state.number(Field::Units), 1.0), mm)?;
+    mode("`E`", is(state.e_mode, Distance::Relative), relative)
+}
+
+/// The lines of a procedure, also where an entry of its list holds several. `None` if no command is among them.
+fn procedure(of: &Option<GcodeProcedure>, firmware: Firmware) -> Option<Vec<String>> {
     let split = |entry: String| match entry.contains('\n') {
         true => GcodeProcedure::Single(entry).to_lines(),
         false => vec![entry],
     };
-    of.to_lines().into_iter().flat_map(split).collect()
+    let entries = of.as_ref()?.to_lines();
+    let lines: Vec<_> = entries.into_iter().flat_map(split).collect();
+    let command = |line: &String| !read(line, firmware).commands.is_empty();
+    lines.iter().any(command).then_some(lines)
 }
 
 fn read_otherwise(line: usize, what: String) -> CompleteError {
@@ -265,8 +334,9 @@ struct Wanted {
     start: [Option<f64>; 3],
     end: [Option<f64>; 3],
     filament: f64,
-    /// Of an arc: whether it is clockwise, and from its start to its centre.
-    turn: Option<(bool, [Option<f64>; 2])>,
+    feedrate: f64,
+    /// Of an arc: whether it is clockwise, and its centre.
+    turn: Option<(bool, [f64; 2])>,
 }
 
 /// The segments that move the head or push filament, where the head stands `at` before the first. The numbers decide as
@@ -293,16 +363,14 @@ fn moves_of(toolpath: &Toolpath, at: [Option<f64>; 3]) -> Result<Vec<Wanted>, Co
             }
         }
         let centre = segment.centre.filter(|_| segment.kind == SegmentKind::Arc);
-        let turn = centre.map(|centre| {
-            let along = |n: usize| start[n].map(|start| centre[n].value() - start);
-            (segment.clockwise, [along(0), along(1)])
-        });
+        let turn = centre.map(|centre| (segment.clockwise, centre.map(|at| at.value())));
         let filament = segment.filament.value();
         if goes || turn.is_some() || written(filament) != 0.0 {
             moves.push(Wanted {
                 start,
                 end: stated,
                 filament,
+                feedrate: segment.speed.value(),
                 turn,
             });
         }
@@ -317,9 +385,10 @@ fn compare(
     is_first: bool,
     firmware: Firmware,
 ) -> Result<(), String> {
+    let no_tool = firmware == Firmware::RepRapFirmware && matches!(read.tool, Value::Unknown(_));
     let value = |name: &str, value: Value<f64>| match value {
         Value::Known(value) => Ok(value),
-        Value::Unknown(reason) => Err(unknown(name, reason, firmware)),
+        Value::Unknown(reason) => Err(unknown(name, reason, no_tool)),
     };
     let same = |name: &str, read: f64, wanted: Option<f64>| match wanted {
         Some(wanted) if !agrees(read, wanted) => Err(format!(
@@ -334,7 +403,7 @@ fn compare(
         value(name, end)?;
     }
     let filament = value("the filament of the move", read.filament)?;
-    value("the feedrate of the move", read.feedrate)?;
+    let feedrate = value("the feedrate of the move", read.feedrate)?;
     let Some(wanted) = wanted else {
         return Err("it moves, and the move is not in the design".to_string());
     };
@@ -347,7 +416,8 @@ fn compare(
         same(&ends[n], value(&ends[n], read.end[n])?, wanted.end[n])?;
     }
     same("the filament of the move", filament, Some(wanted.filament))?;
-    let (turn, (clockwise, to_centre)) = match (read.turn, wanted.turn) {
+    same("the feedrate of the move", feedrate, Some(wanted.feedrate))?;
+    let (turn, (clockwise, centre)) = match (read.turn, wanted.turn) {
         (None, None) if read.kind == Kind::Line => return Ok(()),
         (Some(turn), Some(wanted)) => (turn, wanted),
         _ => return Err("one of the file and the design has an arc here, the other not".into()),
@@ -366,27 +436,56 @@ fn compare(
             way(clockwise)
         ));
     }
+    // The start and the end of the arc as seen from its centre.
+    let (mut in_file, mut in_design) = ([[0.0; 2]; 2], [[0.0; 2]; 2]);
     for (n, axis) in AXES.iter().take(2).enumerate() {
         let name = format!("{axis} from the start of the arc to its centre");
-        let read = value(&name, turn.to_centre[n])?;
-        if to_centre[n].is_none() {
+        let to_centre = value(&name, turn.to_centre[n])?;
+        let start = value(&format!("{axis} at the start of the arc"), read.start[n])?;
+        let end = value(&ends[n], read.end[n])?;
+        let (Some(from), Some(to)) = (wanted.start[n], wanted.end[n]) else {
             return Err(format!(
-                "the design does not say in {axis} where the arc starts"
+                "the design does not say in {axis} where the arc starts and ends"
             ));
-        }
-        same(&name, read, to_centre[n])?;
+        };
+        same(&name, to_centre, Some(centre[n] - from))?;
+        // In this order the ends of a whole circle stay the same numbers.
+        (in_file[0][n], in_file[1][n]) = (-to_centre, (end - start) - to_centre);
+        (in_design[0][n], in_design[1][n]) = (from - centre[n], to - centre[n]);
+    }
+    // Everything above agrees also if the ends are so close that rounding them makes a whole turn of nothing.
+    let [in_file, in_design] = [in_file, in_design].map(|arc| sweep(arc, clockwise));
+    if (in_file - in_design).abs() > PI {
+        let (whole, nothing) = match in_file > in_design {
+            true => ("file", "design"),
+            false => ("design", "file"),
+        };
+        return Err(format!(
+            "the arc is a whole circle in the {whole}, and in the {nothing} it has almost no length: its start and its end \
+             are so close together that writing them with 6 decimals decides it"
+        ));
     }
     Ok(())
 }
 
-fn unknown(name: &str, reason: &str, firmware: Firmware) -> String {
-    let tool = match firmware {
-        Firmware::RepRapFirmware => ", with a tool selected before the axes are homed (`T0`)",
-        _ => "",
+/// How far an arc turns between two places seen from its centre. The same place makes a whole circle, as for the resolver
+/// and the firmware.
+fn sweep([start, end]: [[f64; 2]; 2], clockwise: bool) -> f64 {
+    let [from, to] = [start, end].map(|[x, y]| libm::atan2(y, x));
+    match (if clockwise { from - to } else { to - from }) % TAU {
+        swept if swept <= 0.0 => swept + TAU,
+        swept => swept,
+    }
+}
+
+fn unknown(name: &str, reason: &str, no_tool: bool) -> String {
+    let tool = match no_tool {
+        true => ". A tool is selected with `T0`, before the axes are homed",
+        false => "",
     };
     format!(
-        "{name} is not known: {reason}. Dry cannot know what a macro or the configuration of the printer does. State the \
-         value with a plain command after the macro, or use a start sequence of plain commands{tool}"
+        "{name} is not known: {reason}. Dry writes a file only if it knows where each move ends, what it pushes and how fast \
+         it is, so state what is missing with a plain command before this line{tool}"
     )
 }
 
@@ -396,6 +495,7 @@ struct Printed {
     length: f64,
     filament: f64,
     extents: Option<[[f64; 2]; 3]>,
+    nozzle: Option<f64>,
 }
 
 impl Printed {
@@ -415,6 +515,9 @@ impl Printed {
             return Err("it prints, and nobody knows from where".to_string());
         };
         let start = [x, y, z];
+        if self.extents.is_none() {
+            self.nozzle = known(one.temperature);
+        }
         let mut points = vec![start, end];
         let plane = match one.turn.map(|turn| turn.to_centre.map(known)) {
             None => libm::hypot(end[0] - start[0], end[1] - start[1]),
@@ -447,10 +550,8 @@ fn arc(
     let (centre, radius) = ([start[0] + i, start[1] + j], libm::hypot(i, j));
     let from = libm::atan2(-j, -i);
     let turned = move |to: f64| (if clockwise { from - to } else { to - from }).rem_euclid(TAU);
-    let sweep = match start[..2] == end[..2] {
-        true => TAU, // a whole circle
-        false => turned(libm::atan2(end[1] - centre[1], end[0] - centre[0])),
-    };
+    let seen = [[-i, -j], [end[0] - start[0] - i, end[1] - start[1] - j]];
+    let sweep = sweep(seen, clockwise);
     let sides = [
         (0.0, [1.0, 0.0]),
         (1.0, [0.0, 1.0]),

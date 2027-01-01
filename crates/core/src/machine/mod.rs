@@ -17,11 +17,14 @@ mod tests;
 mod unnamed;
 
 pub use read::read;
-#[allow(unused_imports)]
-// `Field` is for `complete.rs`, `Tool` for the example, which has its own copy of this module
-pub use state::{Field, Tool};
 pub use state::{Kind, Move, PerTool, State, Step};
 pub use unnamed::Machine;
+#[allow(unused_imports)]
+// `Tool` is for the example, which has its own copy of this module, the others for `complete.rs`
+pub use {
+    event::{Event, Stop},
+    state::{Distance, Field, Tool},
+};
 
 /// Why a value is unknown: the words of the table, or [`FIRMWARES_DIFFER`].
 pub type Reason = &'static str;

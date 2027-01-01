@@ -343,6 +343,22 @@ fn a_segment_that_rounds_to_no_move_is_no_difference() {
 }
 
 #[test]
+fn an_arc_from_where_nobody_knows_is_refused() {
+    let off = Op::Extruder { on: false };
+    let ops = [
+        off,
+        to(10.0, 0.0),
+        quarter_arc(),
+        extruder_on(),
+        to(0.0, 20.0),
+    ];
+    let mut tp = design_ir(&ops);
+    tp.segments.remove(0); // the IR says from where the arc goes, and the file does not
+    let (_, what) = refusal(complete_file(&tp, &profile("marlin")));
+    assert!(what.contains("X at the start of the arc"), "{what}");
+}
+
+#[test]
 fn a_dwell_and_a_comment_are_no_moves() {
     let mut tp = ir("square");
     tp.segments.insert(2, manual("; half way"));
@@ -424,6 +440,166 @@ fn a_refused_command_is_named_wherever_it_stands() {
         let tp = with_manual_gcode_first(ir("square"), bad);
         let (line, _) = refused(complete_file(&tp, &profile(flavor)));
         assert_eq!(line, good.design_lines.0, "{flavor} {bad}");
+    }
+}
+
+#[test]
+fn a_command_may_end_the_print_only_as_the_last_one() {
+    for (flavor, stop) in [("klipper", "M112"), ("marlin", "M112"), ("duet", "M0")] {
+        let with_end = |lines: &[&str]| {
+            let mut p = profile(flavor);
+            let lines = lines.iter().map(|line| line.to_string()).collect();
+            p.end_gcode = Some(GcodeProcedure::Lines(lines));
+            complete_file(&ir("square"), &p)
+        };
+        let f = with_end(&["M104 S0", stop, "; the end", ""]).unwrap();
+        let (line, word) = refused(with_end(&["M104 S0", stop, "; the end", "M140 S0"]));
+        assert_eq!(line, f.design_lines.1 + 3, "{flavor}");
+        assert!(word.contains("never run"), "{word}");
+        let p = with_start(profile(flavor), &["G28", stop]);
+        assert_eq!(refused(complete_file(&ir("square"), &p)).0, 2, "{flavor}");
+    }
+    // RepRapFirmware runs every command of a line.
+    let with_end = |line: &str| {
+        let mut p = profile("duet");
+        p.end_gcode = Some(GcodeProcedure::Lines(vec![line.to_string()]));
+        complete_file(&ir("square"), &p)
+    };
+    with_end("M104 S0 M0").unwrap();
+    refused(with_end("M0 M104 S0"));
+}
+
+#[test]
+fn a_design_that_leaves_another_mode_behind_is_refused() {
+    for flavor in FIRMWARES {
+        for (mode, name) in [("G91", "coordinates"), ("M82", "`E`")] {
+            let mut tp = ir("square");
+            tp.segments.push(manual(mode));
+            let mut p = profile(flavor);
+            p.end_gcode = Some(GcodeProcedure::Single("G1 X0 Y200 F3000\nM104 S0".into()));
+            let (_, what) = refusal(complete_file(&tp, &p));
+            assert!(what.contains(name), "{flavor} {mode}: {what}");
+            // The end may do so itself, and so may the design if it takes it back.
+            tp.segments.push(manual("G90\nM83"));
+            complete_file(&tp, &p).unwrap();
+        }
+    }
+    let mut tp = ir("square");
+    tp.segments.push(manual("G20"));
+    let (_, what) = refusal(complete_file(&tp, &profile("duet")));
+    assert!(what.contains("units"), "{what}");
+}
+
+#[test]
+fn another_speed_than_that_of_the_design_is_caught() {
+    for flavor in FIRMWARES {
+        let mut tp = ir("square");
+        tp.segments.insert(2, manual("G1 F60"));
+        let (_, what) = refusal(complete_file(&tp, &profile(flavor)));
+        assert!(what.contains("feedrate"), "{flavor}: {what}");
+        let p = with_start(profile(flavor), &["T0", "G28", "M220 S50"]);
+        if flavor != "klipper" {
+            let (_, what) = refusal(complete_file(&ir("square"), &p));
+            assert!(what.contains("feedrate"), "{flavor}: {what}");
+        }
+    }
+    let p = with_start(profile("klipper"), &["G28", "M220 S50"]);
+    let (_, what) = refusal(complete_file(&ir("square"), &p));
+    assert!(what.contains("feedrate"), "{what}");
+}
+
+#[test]
+fn an_arc_is_a_whole_circle_in_the_file_only_if_it_is_one_in_the_design() {
+    for flavor in FIRMWARES {
+        let p = profile(flavor);
+        // Its ends are written as the same point, and it prints almost nothing.
+        let mut design = Design::new().geometry(1.6, 1.0);
+        let nothing = arc([10.0, 4.9e-7], false);
+        design.ops.extend([
+            extruder_on(),
+            to(0.0, 0.0),
+            to(10.0, -4.9e-7),
+            nothing,
+            to(20.0, 0.0),
+        ]);
+        let tp = resolve_checked(&design, &ResolveParams::default()).unwrap();
+        let (_, what) = refusal(complete_file(&tp, &p));
+        assert!(what.contains("whole circle"), "{flavor}: {what}");
+        // Circles whose end is worked out with an angle: it may come out just behind the start or just before it.
+        let (mut whole, mut none) = (0, 0);
+        for degrees in 0..360 {
+            let from = f64::from(degrees).to_radians();
+            let end = from + std::f64::consts::TAU;
+            let [from, end] = [from, end].map(|a| [10.0 * a.cos(), 10.0 * a.sin()]);
+            let circle = [
+                extruder_on(),
+                to(0.0, 0.0),
+                to(from[0], from[1]),
+                arc(end, false),
+            ];
+            let tp = design_ir(&circle);
+            let read = complete_file(&tp, &p);
+            if tp.segments[2].length.value() > 1.0 {
+                let wanted = length(&tp);
+                assert!((read.unwrap().facts.printed_length - wanted).abs() < 1e-5);
+                whole += 1;
+            } else {
+                let (_, what) = refusal(read);
+                assert!(what.contains("whole circle"), "{flavor}: {what}");
+                none += 1;
+            }
+        }
+        assert!(whole > 100 && none > 10, "{whole} {none}");
+        // A circle in the design, of which the file leaves only the gap between its rounded ends.
+        let (a, b) = (7.0710680, 7.0710684995);
+        let ops = [extruder_on(), to(a, b), arc([a + 2e-9, b + 1e-9], false)];
+        let (_, what) = refusal(complete_file(&design_ir(&ops), &p));
+        assert!(what.contains("whole circle"), "{flavor}: {what}");
+    }
+}
+
+#[test]
+fn a_start_or_an_end_without_a_command_is_none() {
+    for nothing in ["", " \n\t\n", "; heat it yourself\n\n ; home it"] {
+        let nothing = Some(GcodeProcedure::Single(nothing.to_string()));
+        for flavor in FIRMWARES {
+            let mut p = profile(flavor);
+            p.start_gcode = nothing.clone();
+            let read = complete_file(&ir("square"), &p);
+            assert!(matches!(read, Err(CompleteError::NoStart)), "{read:?}");
+            let mut p = profile(flavor);
+            p.end_gcode = nothing.clone();
+            let read = complete_file(&ir("square"), &p);
+            assert!(matches!(read, Err(CompleteError::NoEnd)), "{read:?}");
+        }
+    }
+}
+
+#[test]
+fn the_advice_names_no_macro_where_there_is_none() {
+    let p = with_start(profile("duet"), &["G28"]);
+    let (_, what) = refusal(complete_file(&ir("square"), &p));
+    assert!(what.contains("config.g") && what.contains("T0"), "{what}");
+    assert!(!what.contains("macro"), "{what}");
+    let p = with_start(profile("marlin"), &["G28", "M600"]);
+    let (_, what) = refusal(complete_file(&ir("square"), &p));
+    assert!(!what.contains("macro") && !what.contains("T0"), "{what}");
+}
+
+#[test]
+fn the_nozzle_temperature_is_that_of_the_first_printing_move() {
+    for flavor in FIRMWARES {
+        let nozzle = |heat: &str| {
+            let p = with_start(profile(flavor), &["G28", heat]);
+            let p = match flavor {
+                "duet" => with_start(p, &["T0", "G28", heat]),
+                _ => p,
+            };
+            complete_file(&ir("square"), &p).unwrap().facts.nozzle
+        };
+        assert_eq!(nozzle("M109 S210"), Some(210.0), "{flavor}");
+        assert_eq!(nozzle("M104 S0"), Some(0.0), "{flavor}");
+        assert_eq!(nozzle("; cold"), None, "{flavor}");
     }
 }
 
