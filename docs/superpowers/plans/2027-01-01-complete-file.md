@@ -47,9 +47,10 @@ its templates, and `.stos/spike-bambu/check.py` reads the result back without Dr
 
 ## Review Focus
 
-1. **A start sequence that calls a macro or a command the machine model does not know** (Klipper's `START_PRINT`). The
-   file is still written; the modes are stated after it; the nozzle temperature must then come from the design. Test in
-   Task 4.
+1. **A start sequence after which the machine state does not know where the head is or how much filament a move
+   pushes** (Klipper's `START_PRINT` macro leaves offsets, flow and tool unknown; RepRapFirmware without a selected tool
+   pushes filament only if `config.g` selected one). `compile` refuses, names the first value it does not know and the
+   machine state's reason, and writes nothing. A findings row records the limit. Tests in Task 2 and Task 4.
 2. **A verbatim line in the design that changes a mode** (`manual_gcode` with `M82` or `G91`). The moves after it read
    back differently, and `compile` refuses and names the line. Test in Task 2.
 3. **A design outside the profile's build volume, or with no move at all.** `compile` refuses, writes no file, and names
@@ -144,7 +145,12 @@ pub struct CompleteFile {
     /// Of the design's motion, as read back from the file. Millimetres.
     pub facts: FileFacts,
 }
-pub struct FileMove { pub line: usize, pub start: [Option<f64>; 3], pub end: [f64; 3], pub filament: f64, pub feedrate: f64 }
+/// `None` is a value the machine state does not know. It occurs only outside `design_lines`, and in the start of the
+/// first move.
+pub struct FileMove {
+    pub line: usize, pub start: [Option<f64>; 3], pub end: [Option<f64>; 3],
+    pub filament: Option<f64>, pub feedrate: Option<f64>,
+}
 /// `extents` are of the moves that print: [[x lo, x hi], [y lo, y hi], [z lo, z hi]].
 pub struct FileFacts { pub printed_length: f64, pub filament: f64, pub extents: [[f64; 2]; 3] }
 pub enum CompleteError {
@@ -182,6 +188,15 @@ dry compile DESIGN --profile PROFILE -o OUT.gcode [--ir IR.json] [--facts FACTS.
 - `read_back` steps every line through `Machine::start(Some(firmware))`. The moves made by the lines of `design_lines`
   must equal, in order, the segments of the toolpath that move or push filament: each end coordinate and each filament
   amount within 0.0000005, and a start only where the state knows it. A `refused` word anywhere is `Refused`.
+- A value of a design move that the machine state does not know is not equal: it is `ReadBack`, and `what` gives the
+  value and the state's reason. So a file whose start leaves the position, the offsets, the flow or the tool unknown is
+  refused. The start of the first move is the one exception.
+- The centre and the direction of an arc come from what `machine::read` gives for that line, or from `machine::Move` if
+  they are added to it there; `complete.rs` holds no reader of G-code words of its own. An arc is refused unless the
+  state knows the plane to be XY.
+- An entry of a start or end list that holds a line break is split into its lines, as `GcodeProcedure::to_lines` does for
+  a single string, so that one element of `lines` is one line of the file.
+- A move prints if it pushes filament and the head moves; filament pushed in place counts in `filament` only.
 - `complete_file` calls `read_back` on what it wrote and returns its error. There is no way to get lines that were not
   read back.
 
@@ -199,6 +214,7 @@ dry compile DESIGN --profile PROFILE -o OUT.gcode [--ir IR.json] [--facts FACTS.
     assert_eq!(f.lines[f.design_lines.1], "; end of design motion");   // the line after the last design line
     assert_eq!(f.design_lines.1 - f.design_lines.0 + 1, 5);             // square.json has 5 expected lines
 }
+// `profile("duet")` puts `T0` first in the start: RepRapFirmware pushes no filament while no tool is selected.
 #[test] fn the_file_reads_back_as_the_ir_on_every_firmware() {
     for flavor in ["klipper", "marlin", "duet"] {
         let tp = ir("square"); let f = complete_file(&tp, &profile(flavor)).unwrap();
@@ -216,6 +232,11 @@ dry compile DESIGN --profile PROFILE -o OUT.gcode [--ir IR.json] [--facts FACTS.
 #[test] fn a_verbatim_line_that_changes_a_mode_is_caught() {       // Review Focus 2
     let tp = with_manual_gcode_first(ir("square"), "M82");
     assert!(matches!(complete_file(&tp, &profile("marlin")), Err(CompleteError::ReadBack { .. })));
+}
+#[test] fn a_start_that_leaves_the_filament_unknown_is_refused() {  // Review Focus 1
+    let no_tool = with_start(profile("duet"), &["G28"]);
+    let Err(CompleteError::ReadBack { what, .. }) = complete_file(&ir("square"), &no_tool) else { panic!() };
+    assert!(what.contains("tool"), "{what}");
 }
 #[test] fn a_printing_arc_reads_back() {                              // Review Focus 5
     let tp = design_ir(&[extruder_on(), quarter_arc()]);               // one printing `Op::Arc`, written in the test
@@ -366,10 +387,13 @@ pub fn in_effect(toolpath: &Toolpath, profile: &Profile) -> Result<Toolpath, Com
 #[test] fn nothing_that_heats_is_refused() {
     assert!(matches!(complete_file(&ir("square"), &profile("marlin")), Err(CompleteError::NoNozzleTemperature)));
 }
-#[test] fn a_macro_in_the_start_leaves_the_design_to_heat() {        // Review Focus 1
+#[test] fn a_macro_in_the_start_is_refused_with_its_reason() {       // Review Focus 1
     let p = with_start(profile("klipper"), &["START_PRINT"]);
-    assert!(matches!(complete_file(&ir("square"), &p), Err(CompleteError::NoNozzleTemperature)));
-    let f = complete_file(&design_ir(&[temp(220.0), line()]), &p).unwrap();
+    let Err(CompleteError::ReadBack { what, .. }) = complete_file(&design_ir(&[temp(220.0), line()]), &p) else { panic!() };
+    assert!(what.contains("START_PRINT") || what.contains("macro"), "{what}");
+}
+#[test] fn a_start_that_does_not_heat_leaves_the_design_to_heat() {
+    let f = complete_file(&design_ir(&[temp(220.0), line()]), &with_start(profile("marlin"), &["G28"])).unwrap();
     assert!(f.lines.contains(&"M109 S220".to_string()) && f.lines.contains(&"M83".to_string()));
 }
 #[test] fn what_is_in_effect_is_what_the_start_leaves() {
@@ -383,7 +407,7 @@ pub fn in_effect(toolpath: &Toolpath, profile: &Profile) -> Result<Toolpath, Com
   Task 2's tests that use the `ender3` profile, whose start does not heat, get a start that does: `with_start` in
   `complete_file.rs`, and `conformance/stage1/klipper.profile.json` (Task 3) in `crates/cli/tests/compile.rs`. This is
   a change to tests of this plan, not to an old expectation.
-- [ ] **Step 2: Run them.** `cargo test -p dry-core --test complete_file`. Expected: the six fail.
+- [ ] **Step 2: Run them.** `cargo test -p dry-core --test complete_file`. Expected: the seven fail.
 - [ ] **Step 3: Implement** by cutting the segments into runs of equal temperature and fan and calling
   `emit_gcode_resuming` once a run with one `ModalState`.
 - [ ] **Step 4: Extend the Klipper check**: the vase case changes the fan and states a temperature, so its commands must
@@ -439,7 +463,9 @@ pub fn in_effect(toolpath: &Toolpath, profile: &Profile) -> Result<Toolpath, Com
 - Produces: `pub fn picture_svg(moves: &[FileMove], design_lines: (usize, usize)) -> String`.
 
 **Pinned:**
-- The picture is drawn from `moves`, which the machine state read from the file. It never takes the toolpath.
+- The picture is drawn from `moves`, which the machine state read from the file. It never takes the toolpath. A move
+  with an end the state does not know (`None`, only in the start and end sequences) is not drawn; the picture says how
+  many there are.
 - One SVG, 1200 × 1200, two views side by side: from above (X, Y) and from the side (X, Z). Printing moves of the design
   are solid lines with `stroke-opacity="0.5"`, so that a line printed twice is darker. Moves without filament are dashed
   and grey. Moves of the start and end sequences have the class `sequence` and a third colour.
