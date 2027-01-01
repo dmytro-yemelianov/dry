@@ -1149,3 +1149,119 @@ fn a_fan_that_already_turns_so_is_not_repeated() {
         }
     }
 }
+
+fn unretract() -> Op {
+    Op::Unretract {
+        distance: Some(2.0),
+        speed: Some(1800.0),
+    }
+}
+
+fn retract() -> Op {
+    Op::Retract {
+        distance: Some(0.8),
+        speed: Some(1800.0),
+    }
+}
+
+#[test]
+fn filament_does_not_move_before_something_heats() {
+    for flavor in FIRMWARES {
+        let start = ["T0", "G28"];
+        let cold_start = match flavor {
+            "duet" => with_start(profile(flavor), &start),
+            _ => with_start(profile(flavor), &start[1..]),
+        };
+        for moves_filament in [unretract(), retract()] {
+            let place = Op::Move {
+                x: Some(0.0),
+                y: Some(0.0),
+                z: Some(5.0),
+            };
+            let late = [place.clone(), moves_filament.clone(), temp(220.0), line()];
+            let tp = design_ir(&late);
+            let why = cold(complete_file(&tp, &cold_start));
+            let says = if flavor == "duet" {
+                "`T0`"
+            } else {
+                "no command"
+            };
+            assert!(why.contains(says) && why.contains("filament"), "{why}");
+            assert_eq!(cold(in_effect(&tp, &cold_start)), why);
+            // A start that heats is enough.
+            let f = complete_file(&tp, &warm(flavor)).unwrap();
+            assert_eq!(channels(&f), ["M109 S220"], "{flavor}");
+
+            let first = [temp(220.0), place, moves_filament, line()];
+            let f = complete_file(&design_ir(&first), &cold_start).unwrap();
+            assert_eq!(channels(&f), ["M109 S220"], "{flavor}");
+            let at = |is: &dyn Fn(&&String) -> bool| f.lines.iter().position(|l| is(&l)).unwrap();
+            let heat = at(&|l| *l == "M109 S220");
+            assert!(heat < at(&|l| l.starts_with("G1") && l.contains(" E")));
+        }
+    }
+}
+
+#[test]
+fn a_temperature_still_waits_behind_a_prime() {
+    let ops = [temp(220.0), to(0.0, 0.0), unretract(), temp(205.0), line()];
+    let f = complete_file(&design_ir(&ops), &profile("marlin")).unwrap();
+    assert_eq!(channels(&f), ["M109 S220", "M109 S205"]);
+}
+
+#[test]
+fn what_a_verbatim_line_heats_is_in_effect() {
+    let temperatures = |tp: &Toolpath, p: &Profile| -> Vec<_> {
+        let read = in_effect(tp, p).unwrap();
+        read.segments.iter().map(|s| s.temperature).collect()
+    };
+    for flavor in FIRMWARES {
+        let p = match flavor {
+            "duet" => with_start(profile(flavor), &["T0", "G28"]),
+            _ => profile(flavor),
+        };
+        // The verbatim segment itself finds what was there before it.
+        let mut tp = with_manual_gcode_first(ir("square"), "M104 S220");
+        let mut wanted = vec![Some(220.0); 6];
+        wanted[0] = None;
+        assert_eq!(temperatures(&tp, &p), wanted, "{flavor}");
+
+        tp.segments.insert(4, manual("M104 S200"));
+        wanted.insert(5, Some(200.0));
+        wanted[6] = Some(200.0);
+        assert_eq!(temperatures(&tp, &p), wanted, "{flavor}");
+
+        // What a segment states stays, and is what an unset one behind it gets.
+        tp.segments[5].temperature = Some(190.0);
+        wanted[5] = Some(190.0);
+        wanted[6] = Some(190.0);
+        assert_eq!(temperatures(&tp, &p), wanted, "{flavor}");
+    }
+}
+
+#[test]
+fn what_is_in_effect_has_no_other_answer_than_the_file() {
+    let mut no_end = warm("marlin");
+    no_end.end_gcode = None;
+    let travel = design_ir(&[to(0.0, 0.0), to(10.0, 0.0)]);
+    let moved = with_manual_gcode_first(ir("square"), "G91");
+    for (tp, p) in [
+        (ir("square"), profile("marlin")),
+        (ir("square"), profile("grbl")),
+        (ir("square"), no_end),
+        (travel, warm("marlin")),
+        (moved, warm("klipper")),
+        (
+            ir("square"),
+            with_start(profile("klipper"), &["START_PRINT"]),
+        ),
+        (
+            ir("square"),
+            with_start(profile("klipper"), &["G28", "G1 X"]),
+        ),
+        (design_ir(&[temp(215.5), line()]), profile("marlin")),
+    ] {
+        let refusal = complete_file(&tp, &p).unwrap_err();
+        assert_eq!(in_effect(&tp, &p), Err(refusal));
+    }
+}
