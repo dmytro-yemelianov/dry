@@ -281,7 +281,9 @@ dry compile DESIGN --profile PROFILE -o OUT.gcode [--ir IR.json] [--facts FACTS.
 **Files:**
 - Create: `conformance/stage1/vase.py` (the trial vase as code: standard library only, prints `{"ops": [...]}`; taken
   from `.stos/spike-bambu/design.py`, with the centre at X 100 Y 100 and no hand-written fan line; it states a nozzle
-  temperature of 215 and turns the fan on after the first layer, as operations of the design)
+  temperature of 215 and turns the fan on after the first layer, as operations of the design; its first operation that
+  moves is a travel and the retraction follows it, because `compile` refuses a design that pulls filament before a move
+  has said where the head is)
 - Create: `conformance/stage1/klipper.profile.json` (a copy of `conformance/profile-matrix/klipper-pla-corexy/profile.json`
   with `start_gcode` `["G28", "M140 S60", "M109 S220", "M190 S60"]` and `end_gcode` `["M104 S0", "M140 S0", "M84"]`)
 - Create: `conformance/stage1/arc.json` (`{"ops": [...]}`: one layer of a circle of radius 10 mm made of four printing
@@ -291,6 +293,9 @@ dry compile DESIGN --profile PROFILE -o OUT.gcode [--ir IR.json] [--facts FACTS.
 - Create: `tools/klipper_emit_diff.py`
 - Modify: `.github/workflows/ci.yml` (one step in the job `klipper`, after the two it has)
 - Modify: `docs/17-provenance-and-licensing.md` (a ledger row for `conformance/stage1/`: written here, no third party)
+- Modify: `docs/system.md` (a part row for this comparison, as SYS-14 is for `tools/klipper_motion_diff.py`; no `REQ-*`
+  row, because such a row may cite only Rust tests and no Rust test shows what Klipper does), `docs/findings.md` and
+  `docs/14-known-limitations.md` (the design that pulls filament before its first move, a `gap`)
 - Test: `tools/tests/test_klipper_emit_diff.py`
 
 **Interfaces:**
