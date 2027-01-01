@@ -165,3 +165,31 @@ fn two_outputs_at_the_same_path_are_a_usage_error() {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     }
 }
+
+#[test]
+fn what_nothing_heats_is_refused_and_a_design_that_states_its_temperature_is_heated() {
+    let dir = folder("cold");
+    let cold = repo("spec/examples/profiles/ender3-pla-marlin.json");
+    let out = dir.join("o.gcode");
+    let run = compile(&repo(SQUARE), &cold, &out, &[]);
+    assert_eq!(run.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&run.stderr);
+    for words in ["nozzle", "in the design", "M109"] {
+        assert!(said.contains(words), "{words}: {said}");
+    }
+    assert!(!out.exists());
+
+    let fixture: Value = serde_json::from_str(&read(&repo(SQUARE))).unwrap();
+    let mut ops = fixture["l1"]["ops"].as_array().unwrap().clone();
+    ops.insert(0, json!({"op": "temperature", "nozzle": 205.0}));
+    ops.insert(1, json!({"op": "fan", "speed": 0.5}));
+    let design = dir.join("design.json");
+    std::fs::write(&design, json!({ "ops": ops }).to_string()).unwrap();
+    let run = compile(&design, &cold, &out, &[]);
+    assert_eq!(run.status.code(), Some(0));
+    assert!(run.stderr.is_empty());
+    let text = read(&out);
+    let at = |line: &str| text.lines().position(|l| l == line).expect(line);
+    assert_eq!(at("M109 S205"), at("; design motion, written by Dry") + 1);
+    assert_eq!(at("M106 S128"), at("M109 S205") + 1);
+}
