@@ -1,6 +1,6 @@
 //! A complete file for a printer: what it holds, and that the machine state reads it back as the IR.
 
-use dry_core::complete::{complete_file, read_back, CompleteError};
+use dry_core::complete::{complete_file, read_back, CompleteError, CompleteFile};
 use dry_core::ir::{Segment, SegmentKind};
 use dry_core::profile::GcodeProcedure;
 use dry_core::resolve::Op;
@@ -393,27 +393,38 @@ fn a_design_line_that_is_missing_is_caught() {
     assert!(what.contains("not in the file"), "{what}");
 }
 
-#[test]
-fn a_command_that_ends_the_print_is_named() {
-    let p = with_start(profile("klipper"), &["G28", "G1 X"]);
-    let (line, what) = refusal(complete_file(&ir("square"), &p));
-    assert_eq!(line, 2);
-    assert!(what.contains("no number behind X"), "{what}");
+/// The line and the word of a command that the firmware refuses.
+fn refused(result: Result<CompleteFile, CompleteError>) -> (usize, String) {
+    match result {
+        Err(CompleteError::Refused { line, word }) => (line, word),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]
 fn a_refused_command_is_named_wherever_it_stands() {
-    let p = with_start(profile("duet"), &["T0", "G28", "M104 S"]);
-    let Err(CompleteError::Refused { line, word }) = complete_file(&ir("square"), &p) else {
-        panic!("it was accepted")
-    };
-    assert_eq!((line, word.as_str()), (3, "S"));
-    let mut p = profile("duet");
-    p.end_gcode = Some(GcodeProcedure::Lines(vec!["M104 S".to_string()]));
-    assert!(matches!(
-        complete_file(&ir("square"), &p),
-        Err(CompleteError::Refused { .. })
-    ));
+    // Klipper ends the print at a word without its number, RepRapFirmware leaves the command out.
+    for (flavor, bad, why) in [
+        ("klipper", "G1 X", "no number behind X"),
+        ("klipper", "M104 S", "no number behind S"),
+        ("duet", "M104 S", "no number behind S"),
+        ("duet", "G1 X", "no number behind X"),
+    ] {
+        let mut p = profile(flavor);
+        let good = complete_file(&ir("square"), &p).unwrap();
+        p.end_gcode = Some(GcodeProcedure::Lines(vec![bad.into(), "M104 S0".into()]));
+        let (line, word) = refused(complete_file(&ir("square"), &p));
+        assert_eq!(line, good.design_lines.1 + 2, "{flavor} {bad}");
+        assert_eq!(word, why, "{flavor} {bad}");
+        // Also if nothing stands behind it.
+        p.end_gcode = Some(GcodeProcedure::Lines(vec!["M104 S0".into(), bad.into()]));
+        refused(complete_file(&ir("square"), &p));
+        let p = with_start(profile(flavor), &["T0", "G28", bad]);
+        assert_eq!(refused(complete_file(&ir("square"), &p)), (3, why.into()));
+        let tp = with_manual_gcode_first(ir("square"), bad);
+        let (line, _) = refused(complete_file(&tp, &profile(flavor)));
+        assert_eq!(line, good.design_lines.0, "{flavor} {bad}");
+    }
 }
 
 #[test]
