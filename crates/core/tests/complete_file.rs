@@ -1138,3 +1138,17 @@ fn what_is_in_effect_needs_a_start_that_is_known_to_heat() {
     let read = in_effect(&travel, &profile("grbl"));
     assert!(matches!(read, Err(CompleteError::Firmware(_))));
 }
+
+#[test]
+fn a_fan_that_already_turns_so_is_not_repeated() {
+    let ops = [temp(210.0), fan(0.5), line(), temp(205.0), line()];
+    for flavor in FIRMWARES {
+        let f = complete_file(&design_ir(&ops), &warm(flavor)).unwrap();
+        assert_eq!(channels(&f), ["M106 S128", "M104 S205"], "{flavor}");
+        let p = heated_start(profile(flavor), &["T0", "G28", "M106 S128"]);
+        if flavor != "klipper" {
+            let f = complete_file(&design_ir(&ops), &p).unwrap();
+            assert_eq!(channels(&f), ["M104 S205"], "{flavor}");
+        }
+    }
+}
