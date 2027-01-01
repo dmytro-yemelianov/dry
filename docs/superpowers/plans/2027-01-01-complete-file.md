@@ -29,8 +29,9 @@ its templates, and `.stos/spike-bambu/check.py` reads the result back without Dr
 
 - Printing on 3 axes only. Frozen, with no new work: CNC, laser, plasma, robots and 5 axes, lathe, the hosted service,
   Studio, the licence issuer, new proofs. A defect found there is a row in `docs/findings.md`, not work.
-- What `dry emit` writes today does not change. No existing golden file or expectation changes, so no commit of this plan
-  carries a `Test-change:` trailer.
+- What `dry emit` writes today does not change. No golden file or expectation that a card finds on main changes. A card
+  that changes an expectation it wrote itself in an earlier commit puts the change in a commit of its own with the
+  `Test-change:` trailer, as `docs/workflow.md` asks (#438 did, in f337cbe7).
 - Clean room (`docs/CLEANROOM.md`): no slicer source is read to write Dry code, and no vendor text goes into Dry's code,
   profiles or releases.
 - One card at a time, through `tools/card.py` as `docs/workflow.md` says. `crates/core` and `conformance/` go to
@@ -299,7 +300,7 @@ dry compile DESIGN --profile PROFILE -o OUT.gcode [--ir IR.json] [--facts FACTS.
 - Produces:
 
 ```python
-# tools/klipper_emit_diff.py DRY      exit 0 same motion, 1 a difference or a control not noticed, 2 a fault of the setup
+# tools/klipper_emit_diff.py DRY [--local SOURCE]      exit 0 same motion, 1 a difference or a control not noticed, 2 a fault of the setup
 def ir_moves(ir: dict) -> list[tuple[tuple, float, float]]:
     """(end x, y, z), filament in mm, speed in mm/s, for every segment that moves or pushes filament."""
 def difference(wanted: list, klipper: list) -> str | None:
@@ -314,7 +315,11 @@ CONTROLS: list[tuple[str, Callable[[list[str], tuple[int, int]], list[str]]]]
 - `CONTROLS`, each applied to the file of the first case, each must be reported or the tool prints `NOT NOTICED: <name>`
   and exits 1: the `M83` line removed; one `E` word doubled; 0.01 added to one `X`; one move removed; two neighbouring
   moves swapped; one `F` word halved.
-- Linux only, as `klipper_check.sh` is. On another system it exits 2 and says so.
+- `tools/klipper_emit_diff.py DRY` is Linux only, as `klipper_check.sh` is; on another system it exits 2 and says so.
+  `tools/klipper_emit_diff.py DRY --local SOURCE` reads the files with Klipper's own G-code handling
+  (`tools/klipper/local.py`; SOURCE is a Klipper source tree at the commit `klipper_check.sh` pins), as
+  `tools/klipper_state_diff.py --local SOURCE` does, and says in its output that it is the stand-in. CI runs the form
+  without `--local`; only that run counts for gate 2.
 
 - [ ] **Step 1: Write the failing tests** in `tools/tests/test_klipper_emit_diff.py` (no Klipper needed): `ir_moves` of
   a three-segment IR with a travel, a print and a retraction gives three moves with speeds divided by 60;
