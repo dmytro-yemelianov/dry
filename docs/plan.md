@@ -19,7 +19,7 @@ measured before, raise the number without a new defect, and fewer programs lower
 |---|---|---|---|---|---|---|---|
 | P0 | Measure: a machine model, the engine compared with it, and this plan | #417 done, #421 done, #423 done, #428 done | 0 of 0 |  |  |  | done |
 | P1 | F93: a rewrite with a firmware profile keeps the filament of a file that states no mode of `E` | #424 done | 1 of 1 | 6601 | 0 |  | done |
-| P2 | One machine state for import and rewrite, taken from the effects table. Position, and what a macro, a tool change or an unknown command leaves unknown | #434 done, #437 done, #438 | 0 of 6 | 27903 | 27827 | F32, F56, F59, F63, F84, F99 | **now** |
+| P2 | One machine state for import and rewrite, taken from the effects table. Position, and what a macro, a tool change or an unknown command leaves unknown | #434 done, #437 done, #438 done, #439 | 0 of 6 | 27903 | 27827 | F32, F56, F59, F63, F84, F99 | **now** |
 | P3 | The same state: units, distance and `E` modes by firmware | none yet | 2 of 3 | 5484 | 5412 | F83 | next |
 | P4 | The same state: which commands of a line the firmware runs, and how it reads their words | none yet | 0 of 10 | 19195 | 18911 | F73, F74 (not measured), F75, F77, F78, F81, F86, F87, F90, F94 | next |
 | P5 | The same state: feedrate, speed and flow factors, temperature, fan, tool. F57 and F58 touch every value, so P2 to P4 already lower them and P5 ends them | none yet | 0 of 8 | 100370 | 99895 | F6, F57, F58, F76, F82, F89, F91, F92 | next |
@@ -38,13 +38,12 @@ measured rests on its test alone. A step is done if its findings, those it began
 
 Moved since the start: none.
 
-Open and in no step, because they are gaps, tests or questions: F7, F8, F9, F10, F36, F40, F61, F62, F64, F65, F66, F67, F68, F85, F88, F101, F102, F103, F104, F105, F106, F108.
+Open and in no step, because they are gaps, tests or questions: F7, F8, F9, F10, F36, F40, F61, F62, F64, F65, F66, F67, F68, F85, F88, F101, F102, F103, F104, F105, F106, F108, F109.
 
 ## What each card changed
 
 | Card | Defects found | Defects fixed | Wrong answers after it |
 |---|---|---|---|
-| #413 | F73, F75, F77, F78, F79 | F35 | not measured |
 | #417 | F80, F81 | 0 | not measured |
 | #419 | F82, F83, F86, F87 | F80 | not measured |
 | #421 | F89, F90, F91, F92, F93, F94, F95 | 0 | not measured |
@@ -53,4 +52,5 @@ Open and in no step, because they are gaps, tests or questions: F7, F8, F9, F10,
 | #424 | 0 | F79, F93, F95 | 132077: import 61626, rewrite 7500, verify 62951 |
 | #432 | 0 | 0 | 132077: import 61626, rewrite 7500, verify 62951 |
 | #434 | 0 | 0 | 132077: import 61626, rewrite 7500, verify 62951 |
-| #437 |  |  | not merged when this was written |
+| #437 | 0 | 0 | 132077: import 61626, rewrite 7500, verify 62951 |
+| #438 |  |  | not merged when this was written |

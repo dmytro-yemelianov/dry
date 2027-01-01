@@ -7,7 +7,7 @@ another document says something else about the current system, this one counts. 
 `tools/check_system.py` checks the tables in CI: every row can be read, every named test exists and runs, every
 named finding is open, no row is missing. It cannot tell whether a test really covers its rule; the reviewer has to. A cell with `-` means none.
 
-Rows: 23 SYS, 17 ST, 45 REQ.
+Rows: 24 SYS, 17 ST, 47 REQ.
 
 ## Parts
 
@@ -37,7 +37,8 @@ Paths without a folder are in `crates/core/src`.
 | SYS-20 | Studio | - | - | `web` | frozen |
 | SYS-21 | Hosted service | - | - | `services/cloud`, `containers/verify-runner` | frozen |
 | SYS-22 | Licence issuer | - | - | `tools/license-issuer` | frozen |
-| SYS-23 | Machine state ([ADR 0004](adr/0004-program-ir.md), step 4): built and compared with the machine model, **used by no part yet** | a line of G-code; the firmware, or none named | its events; the fields ST-01 to ST-07 and ST-09 to ST-16, each known or unknown with a reason; the moves | `machine/mod.rs` | supported |
+| SYS-23 | Machine state ([ADR 0004](adr/0004-program-ir.md), step 4): built and compared with the machine model, used by SYS-24 only | a line of G-code; the firmware, or none named | its events; the fields ST-01 to ST-07 and ST-09 to ST-16, each known or unknown with a reason; the moves | `machine/mod.rs` | supported |
+| SYS-24 | Complete file: `dry compile` | IR, profile | G-code for Klipper, Marlin or RepRapFirmware, its moves, length, filament and extents as SYS-23 reads them | `complete.rs`, `crates/cli/src/main.rs` | supported |
 
 ## State
 
@@ -137,6 +138,10 @@ rule. For each line and rule the machine model says whether the limit is broken,
 counted apart. A move that the review names, or a check it leaves open, is not an error. `tools/verify_model_diff.py` lists
 every rule and says of those that G-code cannot break why they are not compared. Emit is not compared yet.
 
+REQ-46 and REQ-47 rest on these rows of the [machine model](../conformance/machine-model/README.md), on all three firmwares:
+`G90`, `G21`, `M82` and `M83`, `G0` and `G1`, `G2` and `G3`. What the start and end of a profile do rests on the rows of
+their commands, and a command without one leaves values unknown.
+
 A rule is met when it names a test and no open finding. Test paths start in `crates/`. Verify is held to the state it is
 given: a wrong state from import counts under the rule for import.
 
@@ -187,3 +192,5 @@ given: a wrong state from import counts under the rule for import.
 | REQ-43 | Simulated time, length and filament follow from the moves. A move without a feedrate has no time. | simulate | ST-07 | `core/tests/conformance_simulate.rs::simulate_matches_the_fullcontrol_oracle`, `core/tests/simulate_metrics_refinement.rs::native_simulate_refines_generated_lean_simulate_corpus` | - |
 | REQ-44 | A file in which verify finds an error is not uploaded, unless forced. | CLI, verify | - | - | F65 |
 | REQ-45 | The limits of speed, corners, the first layer and travel judge every move that the firmware makes, whichever command or words write it. | verify, import | - | - | F96, F97, F100 |
+| REQ-46 | A complete file holds, in this order, the start of the profile, the modes `G90`, `G21` and `M83`, the motion of the design as emit writes it, and the end of the profile. Without a start, an end, a move that prints, or Klipper, Marlin or RepRapFirmware as the firmware there is no file. | emit, CLI | ST-03, ST-04, ST-05 | `core/tests/complete_file.rs::a_complete_file_has_start_modes_motion_and_end`, `core/tests/complete_file.rs::an_entry_with_a_line_break_becomes_its_lines`, `core/tests/complete_file.rs::what_cannot_be_a_complete_file_is_refused`, `cli/tests/compile.rs::compile_writes_a_file_from_a_design`, `cli/tests/compile.rs::compile_takes_a_bare_design_and_the_filament_of_the_profile` | - |
+| REQ-47 | A complete file is read back through the machine state before anyone gets it. Each move of the design has the ends, the filament, the direction and the centre of its segment, to the rounding of the writer (0.0000005 for each number). A difference, a command that the firmware refuses, or a value of such a move that the state does not know refuses the file, and nothing is written. Only the start of the first move may be unknown. | emit, CLI | ST-01, ST-02, ST-03, ST-04, ST-05, ST-06, ST-07, ST-09, ST-13, ST-14, ST-15 | `core/tests/complete_file.rs::the_file_reads_back_as_the_ir_on_every_firmware`, `core/tests/complete_file.rs::a_printing_arc_reads_back`, `core/tests/complete_file.rs::the_extents_of_an_arc_are_those_of_its_curve`, `core/tests/complete_file.rs::a_file_without_m83_does_not_read_back`, `core/tests/complete_file.rs::a_verbatim_line_that_changes_a_mode_is_caught`, `core/tests/complete_file.rs::a_verbatim_line_that_moves_is_caught`, `core/tests/complete_file.rs::a_move_to_another_place_is_caught`, `core/tests/complete_file.rs::an_arc_that_turns_otherwise_than_in_the_design_is_caught`, `core/tests/complete_file.rs::an_arc_outside_the_plane_xy_is_refused`, `core/tests/complete_file.rs::a_start_that_leaves_the_filament_unknown_is_refused`, `core/tests/complete_file.rs::only_the_first_move_may_start_where_nobody_knows`, `core/tests/complete_file.rs::a_command_that_ends_the_print_is_named`, `core/tests/complete_file.rs::a_refused_command_is_named_wherever_it_stands`, `cli/tests/compile.rs::a_refused_file_is_not_written_and_says_what_to_do` | F109 |
