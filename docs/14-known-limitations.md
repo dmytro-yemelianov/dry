@@ -114,6 +114,22 @@ Also off since #402. Each refuses with an error or says what it did not check.
 - **FreeCAD module:** arcs carried the absolute centre as `I` and `J`, and splines and clothoids were
   dropped. Use `dry emit`.
 
+## Writing a complete file
+
+`dry compile` writes a file with the start and the end of the profile for Klipper, Marlin and RepRapFirmware, and reads it
+back before it writes it. What it does not do yet:
+
+- **It does not heat.** Temperature, fan and tool of a design are not written (F34, planned in #440). The start of the
+  profile has to heat the nozzle and the bed. If nothing in the file is known to heat the nozzle before the first printing
+  move, a `warning:` on stderr says so, and the file is written all the same.
+- **It does not run the verifier.** No limit of the profile is checked, not even the build volume (planned in #441).
+- **It refuses a start that it cannot follow** (F109): one that calls a Klipper macro such as `START_PRINT`, or that selects
+  no tool on RepRapFirmware. Write the start in plain commands, and on RepRapFirmware put `T0` before `G28`. After a
+  Klipper macro these state everything again: `SET_GCODE_OFFSET X=0 Y=0 Z=0`, `G28`, `M220 S100`, `M221 S100`.
+- **It refuses an arc whose ends are written as the same point** but that is no whole circle in the design (F110). `dry emit`
+  writes such an arc, and a printer drives the whole circle.
+- **The tilt of a toolframe is left out**, as in all 3-axis output.
+
 ## Rewriting an existing program
 
 `rewrite-gcode` and `upload --rewrite` replace plain motion and copy every other line. A line is
