@@ -79,7 +79,7 @@ pub enum CompleteError {
         what: String,
     },
     Emit(String),
-    /// Where the first move prints, no nozzle target above 0 is known. Why: what the target is, or the command that left it
+    /// Where filament moves first, no nozzle target above 0 is known. Why: what the target is, or the command that left it
     /// unknown.
     NoNozzleTemperature(String),
 }
@@ -106,7 +106,7 @@ impl fmt::Display for CompleteError {
             Self::Emit(what) => write!(f, "the motion cannot be written: {what}"),
             Self::NoNozzleTemperature(why) => write!(
                 f,
-                "nothing is known to heat the nozzle before the first move that prints: {why}. State the temperature in the \
+                "nothing is known to heat the nozzle before the first move of filament: {why}. State the temperature in the \
                  design, or heat in the start of the profile with a command whose effect Dry knows, such as `M109 S210` (on \
                  RepRapFirmware behind `T0`)"
             ),
@@ -125,7 +125,39 @@ pub fn complete_file(
     toolpath: &Toolpath,
     profile: &Profile,
 ) -> Result<CompleteFile, CompleteError> {
-    let (flavor, firmware, start) = beginning(profile)?;
+    compose(toolpath, profile).map(|(file, _)| file)
+}
+
+/// The toolpath with every unset nozzle temperature replaced by the nozzle target in force at that segment, as the
+/// machine state reads the complete file: what the start leaves, or what a verbatim line of the design set since. Where
+/// that is unknown it stays unset.
+///
+/// # Errors
+///
+/// Those of [`complete_file`], so [`CompleteError::NoNozzleTemperature`] when filament moves first and there is neither.
+pub fn in_effect(toolpath: &Toolpath, profile: &Profile) -> Result<Toolpath, CompleteError> {
+    let (_, targets) = compose(toolpath, profile)?;
+    let mut toolpath = toolpath.clone();
+    for (segment, target) in toolpath.segments.iter_mut().zip(targets) {
+        segment.temperature = segment.temperature.or(target);
+    }
+    Ok(toolpath)
+}
+
+/// The file, and the nozzle target at each segment of the toolpath where it is known.
+fn compose(
+    toolpath: &Toolpath,
+    profile: &Profile,
+) -> Result<(CompleteFile, Vec<Option<f64>>), CompleteError> {
+    let Some(flavor) = profile.stated_flavor() else {
+        let what = match &profile.firmware.flavor {
+            Some(name) => format!("the firmware {name:?} of the profile is not known"),
+            None => "the profile names no firmware".to_string(),
+        };
+        return Err(CompleteError::Firmware(what));
+    };
+    let firmware = firmware(flavor)?;
+    let start = procedure(&profile.start_gcode, firmware).ok_or(CompleteError::NoStart)?;
     let end = procedure(&profile.end_gcode, firmware).ok_or(CompleteError::NoEnd)?;
     let params = EmitParams {
         relative_e: true,
@@ -140,77 +172,42 @@ pub fn complete_file(
     for line in &lines {
         machine.line(line);
     }
-    lines.extend(motion(toolpath, &params, machine)?);
+    let (motion, targets) = motion(toolpath, &params, machine)?;
+    lines.extend(motion);
     let design_lines = (first, lines.len());
     lines.push(AFTER.to_string());
     lines.extend(end);
 
     let (moves, facts) = read_back(&lines, flavor, toolpath, design_lines)?;
-    Ok(CompleteFile {
+    let file = CompleteFile {
         lines,
         design_lines,
         moves,
         facts,
-    })
-}
-
-/// The toolpath with every unset nozzle temperature replaced by the target that the profile's start sequence leaves. If
-/// that is unknown, what does not print stays without one.
-///
-/// # Errors
-///
-/// [`CompleteError::NoNozzleTemperature`] when a printing segment has neither, [`CompleteError::Firmware`] and
-/// [`CompleteError::NoStart`].
-pub fn in_effect(toolpath: &Toolpath, profile: &Profile) -> Result<Toolpath, CompleteError> {
-    let (_, firmware, start) = beginning(profile)?;
-    let mut machine = Machine::start(Some(firmware));
-    let mut nozzle = Nozzle::of(machine.state());
-    for (line, text) in (1..).zip(&start) {
-        machine.line(text);
-        nozzle.follow(line, text, machine.state());
-    }
-    let mut toolpath = toolpath.clone();
-    for segment in &mut toolpath.segments {
-        if segment.temperature.is_none() {
-            if segment.filament.value() > 0.0 && segment.length.value() > 0.0 {
-                nozzle.heats()?;
-            }
-            segment.temperature = known(nozzle.target);
-        }
-    }
-    Ok(toolpath)
-}
-
-/// The firmware of a profile and the lines of its start.
-fn beginning(profile: &Profile) -> Result<(FirmwareFlavor, Firmware, Vec<String>), CompleteError> {
-    let Some(flavor) = profile.stated_flavor() else {
-        let what = match &profile.firmware.flavor {
-            Some(name) => format!("the firmware {name:?} of the profile is not known"),
-            None => "the profile names no firmware".to_string(),
-        };
-        return Err(CompleteError::Firmware(what));
     };
-    let firmware = firmware(flavor)?;
-    let start = procedure(&profile.start_gcode, firmware).ok_or(CompleteError::NoStart)?;
-    Ok((flavor, firmware, start))
+    Ok((file, targets))
 }
 
 /// The lines of the design, where `machine` stands behind the line before them. A temperature or a fan that the machine
 /// does not hold already is written before its segment. Until the design has printed, the printer waits for the
-/// temperature.
+/// temperature. With them the nozzle target at each segment.
 fn motion(
     toolpath: &Toolpath,
     params: &EmitParams,
     mut machine: Machine,
-) -> Result<Vec<String>, CompleteError> {
+) -> Result<(Vec<String>, Vec<Option<f64>>), CompleteError> {
     let fault = |error: crate::codec::CodecError| CompleteError::Emit(error.to_string());
     // A verbatim line may change either, so it ends a run.
     let same = |a: &Segment, b: &Segment| {
         a.temperature == b.temperature && a.fan == b.fan && a.kind != SegmentKind::ManualGcode
     };
     let (mut lines, mut modal, mut printed) = (Vec::new(), ModalState::default(), false);
+    let mut targets = Vec::new();
     for run in toolpath.segments.chunk_by(same) {
         let (from, state) = (lines.len(), machine.state());
+        // For the segments that state none. Only a verbatim one changes it, and that is the last of its run.
+        let target = known(state.nozzle.of(state.tool));
+        targets.extend(run.iter().map(|_| target));
         if let Some(celsius) = run[0].temperature {
             let word = num_checked(celsius, "nozzle temperature").map_err(fault)?;
             if state.nozzle.of(state.tool) != Value::Known(written(celsius)) {
@@ -233,7 +230,7 @@ fn motion(
             printed = printed || step.moves.iter().any(prints);
         }
     }
-    Ok(lines)
+    Ok((lines, targets))
 }
 
 /// The `S` of `M106`: a whole number up to 255.
@@ -293,7 +290,8 @@ impl Nozzle {
 ///
 /// [`CompleteError::ReadBack`] for the first difference, [`CompleteError::Refused`] for a command anywhere that the
 /// firmware refuses or that ends the print while commands follow,
-/// [`CompleteError::NoNozzleTemperature`] if the first of these moves that prints has no nozzle target above 0,
+/// [`CompleteError::NoNozzleTemperature`] if the first of these moves that pushes or pulls filament has no nozzle target
+/// above 0,
 /// [`CompleteError::Empty`] if nothing prints, [`CompleteError::Firmware`] and [`CompleteError::Emit`].
 pub fn read_back(
     lines: &[String],
@@ -316,7 +314,7 @@ pub fn read_back(
     let mut before_first = true;
     let mut moves = Vec::new();
     let mut printed = Printed::default();
-    let mut nozzle = Nozzle::of(machine.state());
+    let (mut nozzle, mut heats) = (Nozzle::of(machine.state()), false);
     for (line, text) in (1..).zip(lines) {
         if text.contains(['\n', '\r']) {
             let what = "it holds a line break or a carriage return, so firmware may read two lines";
@@ -355,8 +353,9 @@ pub fn read_back(
                 let fan = machine.state().number(Field::Fan);
                 let otherwise = |what| read_otherwise(line, what);
                 compare(one, fan, wanted.next(), before_first, firmware).map_err(otherwise)?;
-                if printed.extents.is_none() && prints(one) {
+                if !heats && one.filament != Value::Known(0.0) {
                     nozzle.heats()?;
+                    heats = true;
                 }
                 printed.add(one).map_err(otherwise)?;
                 before_first = false;
