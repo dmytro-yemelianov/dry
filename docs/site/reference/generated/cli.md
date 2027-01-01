@@ -20,6 +20,7 @@ Commands:
   printer             Query Dry's hosted printer capability graph
   inspect             Parse + simulate a Dry IR file and print a concise summary
   simulate            Simulate a Dry IR file and print its metrics
+  compile             Write a complete printer file for a design: the start of the profile, the motion, the end
   emit                Emit motion g-code for a Dry IR file
   pack                Encode a Dry IR (JSON) file to the chunked streaming binary form
   unpack              Decode a `.dry` binary back to Dry IR JSON (lossless)
@@ -58,6 +59,7 @@ Options:
 | [`printer`](/reference/generated/cli/printer) |  | Query Dry's hosted printer capability graph |
 | [`inspect`](/reference/generated/cli/inspect) | [Simulate](/guide/simulate) | Parse + simulate a Dry IR file and print a concise summary |
 | [`simulate`](/reference/generated/cli/simulate) | [Simulate](/guide/simulate) | Simulate a Dry IR file and print its metrics |
+| [`compile`](/reference/generated/cli/compile) |  | Write a complete printer file for a design: the start of the profile, the motion, the end |
 | [`emit`](/reference/generated/cli/emit) | [Author a path](/guide/author) | Emit motion g-code for a Dry IR file |
 | [`pack`](/reference/generated/cli/pack) | [Lower to the Dry IR](/guide/lower) | Encode a Dry IR (JSON) file to the chunked streaming binary form |
 | [`unpack`](/reference/generated/cli/unpack) | [Lower to the Dry IR](/guide/lower) | Decode a `.dry` binary back to Dry IR JSON (lossless) |

@@ -151,6 +151,9 @@ fn one_move(moves: &[Option<&Move>]) -> Option<Move> {
         feedrate: agreed(there.iter().map(|one| one.feedrate)),
         tool: agreed(there.iter().map(|one| one.tool)),
         temperature: agreed(there.iter().map(|one| one.temperature)),
+        turn: first
+            .turn
+            .filter(|turn| there.iter().all(|one| one.turn == Some(*turn))),
     })
 }
 

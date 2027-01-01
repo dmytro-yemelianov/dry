@@ -10,7 +10,7 @@
 //! {rule: [source lines]}, "severities": [[rule, severity]]}`; the report names only the first move that a rule did not check, and here are all. Null is the
 //! same as without a firmware. The tool compares a part of all this with the CLI.
 //!
-//! The states are what the one machine state (`src/machine`, which nothing uses yet) is after each line, for Klipper,
+//! The states are what the one machine state (`src/machine`, with which `complete.rs` reads back what it wrote) is after each line, for Klipper,
 //! Marlin, RepRapFirmware and no firmware named: `{"states": {"new": [what a line left], "lines": [the four, each with a
 //! number for every line]}}`. The numbers count what was new, from the first program on.
 

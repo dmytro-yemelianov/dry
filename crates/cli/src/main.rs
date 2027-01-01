@@ -5,6 +5,8 @@ mod cloud;
 mod printer_registry;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use dry_core::complete::complete_file;
+use dry_core::resolve::ResolveParams;
 use dry_core::{
     apply_gated, emit_irbcam_to_writer, emit_otp_to_writer, emit_step_nc, emit_stream_to_writer,
     import_apt_reader_with_limits, import_apt_reader_with_map, import_gcode_reader_with_map,
@@ -474,6 +476,28 @@ enum Cmd {
         /// Print metrics as JSON instead of human-readable text.
         #[arg(long)]
         json: bool,
+    },
+    /// Write a complete printer file for a design: the start of the profile, the motion, the end.
+    ///
+    /// The file is read back as the firmware of the profile (klipper, marlin or duet) reads it, and is written only
+    /// if it makes the moves and pushes the filament of the design. Exit code 1 if not.
+    ///
+    /// Temperature, fan and tool of the design are not written yet, so the start of the profile has to heat.
+    Compile {
+        /// Design JSON, with its operations at `ops` or at `l1.ops`. Its `resolve_params` count before the profile.
+        design: String,
+        /// Machine/material profile JSON with `firmware.flavor`, `start_gcode` and `end_gcode`.
+        #[arg(long)]
+        profile: String,
+        /// Where to write the G-code.
+        #[arg(short, long)]
+        out: String,
+        /// Also write the resolved Dry IR JSON here.
+        #[arg(long)]
+        ir: Option<String>,
+        /// Also write here what was read back from the file: length, filament and extents, as JSON.
+        #[arg(long)]
+        facts: Option<String>,
     },
     /// Emit motion g-code for a Dry IR file.
     Emit {
@@ -1681,6 +1705,68 @@ fn run(cli: Cli) -> ExitCode {
                     m.extruded_volume.value(),
                     m.max_flow_rate.value()
                 );
+            }
+            ExitCode::SUCCESS
+        }
+        Cmd::Compile {
+            design: file,
+            profile: profile_file,
+            out,
+            ir,
+            facts,
+        } => {
+            let outputs: Vec<_> = [Some(&out), ir.as_ref(), facts.as_ref()]
+                .into_iter()
+                .flatten()
+                .collect();
+            for (n, path) in outputs.iter().enumerate() {
+                if outputs[..n].iter().any(|other| place(other) == place(path)) {
+                    die(format!(
+                        "two of --out, --ir and --facts are the same file: {path}"
+                    ));
+                }
+            }
+            let (design, params) = load_design(&file);
+            let Some(profile) = load_profile(Some(&profile_file)) else {
+                unreachable!("a path was given");
+            };
+            let params = params.unwrap_or_else(|| profile.resolve_params());
+            let toolpath = resolve_checked(&design, &params)
+                .unwrap_or_else(|e| die(format!("cannot resolve {file}: {e}")));
+            let complete = match complete_file(&toolpath, &profile) {
+                Ok(complete) => complete,
+                Err(refusal) => {
+                    eprintln!("error: {file} with {profile_file}: {refusal}. Nothing was written.");
+                    return ExitCode::from(1);
+                }
+            };
+            let write = |path: &str, text: String| {
+                write_program(path, |writer| {
+                    (writer.write_all(text.as_bytes()))
+                        .map_err(|e| format!("cannot write {path}: {e}"))
+                });
+            };
+            // The program first: the others are about it.
+            write(&out, complete.lines.join("\n"));
+            if !complete.facts.nozzle.is_some_and(|celsius| celsius > 0.0) {
+                eprintln!(
+                    "warning: as far as Dry can tell, nothing in {out} heats the nozzle before the first move that prints. \
+                     The temperature of a design is not written yet, so the start of the profile has to heat (`M109 S...`)."
+                );
+            }
+            if let Some(path) = ir {
+                write(&path, toolpath.to_json());
+            }
+            if let Some(path) = facts {
+                let read = &complete.facts;
+                let [x, y, z] = read.extents;
+                let facts = serde_json::json!({
+                    "design_lines": complete.design_lines,
+                    "printed_length_mm": read.printed_length,
+                    "filament_mm": read.filament,
+                    "extents": { "x": x, "y": y, "z": z },
+                });
+                write(&path, facts.to_string());
             }
             ExitCode::SUCCESS
         }
@@ -3667,6 +3753,41 @@ fn strings_at(value: &serde_json::Value, path: &[&str], field: &str) -> Vec<Stri
         .filter_map(|item| item.get(field).and_then(serde_json::Value::as_str))
         .map(str::to_owned)
         .collect()
+}
+
+/// The file that a path names, whether it exists or not.
+fn place(path: &str) -> std::path::PathBuf {
+    let path = std::path::Path::new(path);
+    let folder = match path.parent() {
+        Some(folder) if folder != std::path::Path::new("") => folder,
+        _ => std::path::Path::new("."),
+    };
+    fs::canonicalize(path)
+        .or_else(|_| Ok(fs::canonicalize(folder)?.join(path.file_name().unwrap_or_default())))
+        .unwrap_or_else(|_: std::io::Error| path.to_path_buf())
+}
+
+/// A design, and the parameters it is to be resolved with if the file has them.
+fn load_design(path: &str) -> (Design, Option<ResolveParams>) {
+    let text = fs::read_to_string(path).unwrap_or_else(|e| die(format!("cannot read {path}: {e}")));
+    let json: serde_json::Value = serde_json::from_str(&text)
+        .unwrap_or_else(|e| die(format!("{path} is no design JSON: {e}")));
+    let Some(ops) = json.get("ops").or_else(|| json.pointer("/l1/ops")) else {
+        if json.get("segments").is_some() || json.get("ir").is_some() {
+            die(format!(
+                "{path} is a resolved Dry IR and not a design. `dry emit` writes the motion of one"
+            ));
+        }
+        die(format!(
+            "{path} has no design operations at `ops` or `l1.ops`"
+        ));
+    };
+    let bad = |what: &str, e: serde_json::Error| -> ! { die(format!("bad {what} in {path}: {e}")) };
+    let ops = serde_json::from_value(ops.clone()).unwrap_or_else(|e| bad("design operations", e));
+    let params = json.get("resolve_params").map(|params| {
+        serde_json::from_value(params.clone()).unwrap_or_else(|e| bad("`resolve_params`", e))
+    });
+    (Design { ops }, params)
 }
 
 fn load_profile(path: Option<&str>) -> Option<Profile> {

@@ -16,6 +16,7 @@ pub mod channel;
 pub mod clothoid;
 pub mod codec;
 pub mod compare;
+pub mod complete;
 pub mod dexel;
 pub mod document;
 pub mod emit;
@@ -27,8 +28,6 @@ pub mod frame;
 pub mod gcode;
 pub mod generate;
 pub mod ir;
-// Nothing uses it before step 5 of ADR 0004. Whoever moves to it first takes the attribute away.
-#[allow(dead_code)]
 mod machine;
 pub mod multi_head;
 pub mod multi_robot;

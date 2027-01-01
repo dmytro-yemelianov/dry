@@ -1,7 +1,7 @@
 //! A few lines by hand. The generated programs, and those of `odd()`, are compared with the machine model by
 //! `tools/state_model_diff.py`; the values here come from the sources that `effects.toml` names.
 
-use super::event::{Amount, Event, Guarded, Question, Whose};
+use super::event::{Amount, Event, Guarded, Question, Turn, Whose};
 use super::read::by_name;
 use super::state::{Distance, Feed, Field, NUMBERS, TOOLS};
 use super::table::{EVERYTHING, NAMES};
@@ -93,6 +93,35 @@ fn a_line_has_the_commands_that_its_firmware_runs() {
     assert_eq!(events(Firmware::RepRapFirmware), [nozzle, fan]);
     let nozzle = set(Event::SetNozzle(Whose::Active(None), amount(255.0)));
     assert_eq!(events(Firmware::Klipper), [nozzle]);
+}
+
+#[test]
+fn an_arc_keeps_its_direction_and_its_centre() {
+    let turn = |firmware, program: &str| {
+        let (_, step, _) = ran(Some(firmware), &format!("{STATED}{program}"));
+        step.moves[0].turn
+    };
+    let of = |clockwise, x, y| {
+        Some(Turn {
+            clockwise,
+            to_centre: [x, y],
+        })
+    };
+    for firmware in Firmware::ALL {
+        let arc = turn(firmware, "G2 X12 Y12 I2 J0.5");
+        assert_eq!(arc, of(true, Known(2.0), Known(0.5)));
+        let arc = turn(firmware, "G3 X10 Y14 J2");
+        assert_eq!(arc, of(false, Known(0.0), Known(2.0)));
+        assert_eq!(turn(firmware, "G1 X12"), None);
+    }
+    let other = Unknown("the arc is not in the plane XY");
+    let radius = Unknown("R gives the radius of an arc and not its centre");
+    // Whether Marlin has G18 and G20 depends on the build.
+    let rrf = |program| turn(Firmware::RepRapFirmware, program);
+    let arc = rrf("G20\nG2 X1 Y1 I1 J0");
+    assert_eq!(arc, of(true, Known(25.4), Known(0.0)));
+    assert_eq!(rrf("G18\nG2 X12 Z1 I2 K0"), of(true, other, other));
+    assert_eq!(rrf("G2 X12 R8"), of(true, radius, radius));
 }
 
 #[test]

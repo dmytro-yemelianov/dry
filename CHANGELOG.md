@@ -10,6 +10,12 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
 ## [Unreleased]
 
 ### Added
+- **`dry compile DESIGN --profile PROFILE -o OUT.gcode`** writes a complete file for Klipper, Marlin or RepRapFirmware:
+  the start of the profile, `G90`, `G21`, `M83`, the motion of the design, the end of the profile. Before it is written,
+  the file is read back as that firmware reads it, and every move of the design must have its place, filament and speed;
+  otherwise nothing is written and the exit code is 1. `--ir` also writes the IR, `--facts` the length, filament and
+  extents that were read back. Temperature, fan and tool of a design are not written yet, with a warning if nothing heats the nozzle, and a start sequence that calls a Klipper
+  macro, or selects no tool on RepRapFirmware, is refused (F109). In the core: `complete::complete_file` and `read_back` (#438).
 - **`verify` says what it could not check.** The new rule `not-checked` (warning) names a rule in force that could not
   judge some moves, the value that is unknown, the number of moves and the first of them. There is one finding for
   each rule and value. Before, `bounds`, `speed`, `bead`, `bead-volume`, `monotonic-z`, the first-layer rules and

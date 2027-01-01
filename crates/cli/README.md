@@ -2,7 +2,7 @@
 
 [![License: BUSL-1.1](https://img.shields.io/badge/License-BUSL--1.1-blue.svg)](../../LICENSE)
 
-The command-line tool of Dry. It checks printer G-code before it is printed, and holds the tools around the Dry IR.
+The command-line tool of Dry, a toolpath compiler. A design is a program written as code. Dry lowers it to the Dry IR (a resolved toolpath in physical units), checks and simulates it, and writes the program for one machine.
 
 ---
 

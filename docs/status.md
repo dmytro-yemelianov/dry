@@ -7,8 +7,9 @@ At most 60 lines. How to work: [workflow.md](workflow.md).
 **Product (owner, 2027-01-01):** a toolpath compiler: a design written as code becomes the program for one machine.
 [00-vision-and-scope.md](00-vision-and-scope.md) says what it is and what comes first.
 
-**Goal:** the six points of stage 1 there, each computed by a script in CI. Dry does not yet write a complete printable
-file. [metrics.md](metrics.md) and [plan.md](plan.md) still count the defects and the suspended plan of the repairs.
+**Goal:** the six points of stage 1 there, each computed by a script in CI. `dry compile` writes start, motion and end and
+reads them back; temperatures and fan are missing. [metrics.md](metrics.md) and [plan.md](plan.md) still count the
+defects and the suspended plan of the repairs.
 
 | Card | What | State |
 |---|---|---|
@@ -19,8 +20,8 @@ file. [metrics.md](metrics.md) and [plan.md](plan.md) still count the defects an
 | #391 | Follow-ups from the rewrite review | waits |
 | #436 | The machine state carries what import and verify need (ADR 0004, step 4) | waits |
 | #437 | The accepted text lands: Dry is the toolpath compiler again; stage 1 and its plan | done, #444 |
-| #438 | A complete file: `dry compile` | next |
-| #439 | Klipper executes what `compile` wrote | waits |
+| #438 | A complete file: `dry compile` | done, #445 |
+| #439 | Klipper executes what `compile` wrote | next |
 | #440 | Nozzle temperature and fan are written (F34) | waits |
 | #441 | `compile` checks a design against the profile | waits |
 | #442 | A picture drawn from the file | waits |
