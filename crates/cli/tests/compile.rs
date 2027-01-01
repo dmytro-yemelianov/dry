@@ -193,3 +193,27 @@ fn what_nothing_heats_is_refused_and_a_design_that_states_its_temperature_is_hea
     assert_eq!(at("M109 S205"), at("; design motion, written by Dry") + 1);
     assert_eq!(at("M106 S128"), at("M109 S205") + 1);
 }
+
+#[test]
+fn a_design_that_goes_cold_before_it_prints_is_refused() {
+    let dir = folder("went-cold");
+    let (design, out) = (dir.join("design.json"), dir.join("o.gcode"));
+    let ops = json!([
+        {"op": "temperature", "nozzle": 215},
+        {"op": "geometry", "width": 0.45, "height": 0.2},
+        {"op": "extruder", "on": false},
+        {"op": "move", "x": 100, "y": 100, "z": 0.2},
+        {"op": "retract", "distance": 0.8, "speed": 1800},
+        {"op": "manual_gcode", "text": "M104 S0"},
+        {"op": "temperature", "nozzle": 0},
+        {"op": "unretract", "distance": 0.8, "speed": 1800},
+        {"op": "extruder", "on": true},
+        {"op": "move", "x": 120, "y": 100, "z": 0.2},
+    ]);
+    std::fs::write(&design, json!({ "ops": ops }).to_string()).unwrap();
+    let run = compile(&design, &repo(PROFILE), &out, &[]);
+    assert_eq!(run.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert!(said.contains("`M104 S0`"), "{said}");
+    assert!(!out.exists());
+}

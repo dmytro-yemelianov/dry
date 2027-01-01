@@ -876,6 +876,20 @@ fn the_motion_is_what_emit_writes_without_the_temperature_and_the_fan() {
         (one.temperature, one.fan) = (of.temperature, of.fan);
         tp.segments.insert(at, one);
     }
+    // A blank verbatim line is a line too: first, last, alone in its run and beside others.
+    let blank = || manual("\n");
+    let mut nothing = blank();
+    nothing.manual_gcode = Some(String::new());
+    tp.segments.insert(0, blank());
+    tp.segments.insert(4, blank());
+    tp.segments.extend([
+        manual("; a"),
+        blank(),
+        blank(),
+        manual("; b"),
+        nothing,
+        blank(),
+    ]);
     for flavor in FIRMWARES {
         let p = profile(flavor);
         let f = complete_file(&tp, &p).unwrap();
@@ -1263,5 +1277,109 @@ fn what_is_in_effect_has_no_other_answer_than_the_file() {
     ] {
         let refusal = complete_file(&tp, &p).unwrap_err();
         assert_eq!(in_effect(&tp, &p), Err(refusal));
+    }
+}
+
+/// From the place where the head is, to a stated one.
+fn there(x: f64) -> Op {
+    Op::Move {
+        x: Some(x),
+        y: Some(50.0),
+        z: Some(0.2),
+    }
+}
+
+fn verbatim(text: &str) -> Op {
+    Op::ManualGcode {
+        text: text.to_string(),
+    }
+}
+
+/// Both answers for a design, which have to be one.
+fn cold_ops(ops: &[Op], p: &Profile) -> String {
+    let tp = design_ir(ops);
+    let why = cold(complete_file(&tp, p));
+    assert_eq!(cold(in_effect(&tp, p)), why);
+    why
+}
+
+#[test]
+fn filament_is_not_pushed_through_a_nozzle_that_went_cold() {
+    for flavor in FIRMWARES {
+        let p = warm(flavor);
+        let off = || [verbatim("M104 S0"), temp(0.0)];
+        // A heated prime or retraction, and a cold print. The line that turned it off is named.
+        let [by_hand, stated] = off();
+        for (ops, line) in [
+            (
+                vec![
+                    temp(215.0),
+                    there(0.0),
+                    retract(),
+                    by_hand,
+                    stated,
+                    unretract(),
+                    line(),
+                ],
+                "`M104 S0`",
+            ),
+            (
+                vec![temp(215.0), there(0.0), unretract(), temp(0.0), line()],
+                "`M109 S0`",
+            ),
+            // It has printed, and prints on.
+            (vec![temp(215.0), line(), temp(0.0), line()], "`M104 S0`"),
+            (vec![line(), verbatim("M104 S0"), line()], "`M104 S0`"),
+            // Or primes.
+            (
+                vec![temp(215.0), line(), temp(0.0), retract(), unretract()],
+                "`M104 S0`",
+            ),
+        ] {
+            let why = cold_ops(&ops, &p);
+            assert!(
+                why.contains("is 0") && why.contains(line),
+                "{flavor}: {why}"
+            );
+        }
+    }
+    // A target that was lost on the way.
+    for (flavor, lost) in [("duet", "M568 P0 A1"), ("marlin", "M104 I1")] {
+        for before in [unretract(), retract(), to(9.0, 9.0)] {
+            let ops = [
+                temp(215.0),
+                there(0.0),
+                extruder_on(),
+                before,
+                // It states none after this.
+                verbatim(lost),
+            ];
+            let mut tp = design_ir(&ops);
+            tp.segments.append(&mut design_ir(&[line()]).segments);
+            let why = cold(complete_file(&tp, &warm(flavor)));
+            assert!(why.contains(lost) && why.contains("unknown"), "{why}");
+            assert_eq!(cold(in_effect(&tp, &warm(flavor))), why);
+        }
+    }
+}
+
+#[test]
+fn a_print_may_end_with_a_retraction_from_a_nozzle_turned_off() {
+    for flavor in FIRMWARES {
+        for off in [temp(0.0), verbatim("M104 S0")] {
+            let mut tp = design_ir(&[line(), off, retract()]);
+            let last = tp.segments.len() - 1;
+            assert!(tp.segments[last].filament.value() < 0.0);
+            let f = complete_file(&tp, &warm(flavor)).unwrap();
+            assert_eq!(channels(&f), ["M104 S0"], "{flavor}");
+            let read = in_effect(&tp, &warm(flavor)).unwrap();
+            assert_eq!(read.segments[last].temperature, Some(0.0), "{flavor}");
+            // Nor does it matter for a retraction that nobody knows the target any more.
+            if flavor == "duet" {
+                tp.segments.insert(last, manual("M568 P0 A1"));
+                tp.segments[last + 1].temperature = None;
+                complete_file(&tp, &warm(flavor)).unwrap();
+            }
+        }
     }
 }
