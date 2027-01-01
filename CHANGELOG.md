@@ -12,10 +12,11 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
 ### Added
 - **`dry compile` writes the nozzle temperature and the fan of a design** before the first move they hold for, on
   Klipper, Marlin and RepRapFirmware: `M109` until the design has printed, `M104` after that, and `M106`. They are
-  read back at every move. A file that is not known to heat the nozzle before it prints, primes or retracts is refused
-  and no longer written with a warning. So is a value that the firmware takes for another one, such as 215.5 °C on
-  Marlin. The bed stays with the start of the profile. CI has Klipper hold the temperature and the fan of each move,
-  for the vase and a fourth design, and notice two more wrong files. `dry emit` still writes motion only, and its help
+  read back at every move. A file that is not known to heat the nozzle where the design prints, primes or first
+  retracts is refused and no longer written with a warning. So is a value that the firmware takes for another one,
+  such as 215.5 °C on Marlin. The bed stays with the start of the profile, and cooling down with its end: what a
+  design states after its last move is not written. CI has Klipper hold the temperature and the fan of each move, for
+  the vase and a fourth design, and notice two more wrong files. `dry emit` still writes motion only, and its help
   says so (F34). In the core: `complete::in_effect`, which gives each segment without a temperature the one that the
   file has there (#440).
 - **`dry compile DESIGN --profile PROFILE -o OUT.gcode`** writes a complete file for Klipper, Marlin or RepRapFirmware:

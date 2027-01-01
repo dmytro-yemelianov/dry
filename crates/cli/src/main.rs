@@ -482,8 +482,10 @@ enum Cmd {
     /// The file is read back as the firmware of the profile (klipper, marlin or duet) reads it, and is written only
     /// if it makes the moves and pushes the filament of the design. Exit code 1 if not.
     ///
-    /// The nozzle temperature and the fan of the design are written where they change. The start of the profile heats
-    /// the bed, and the nozzle if the design states no temperature. The tool of the design is not written.
+    /// The nozzle temperature and the fan of the design are written before the first move that they hold for, so what the
+    /// design states after its last move is not written: cooling down and stopping the fan is for the end of the profile.
+    /// The start of the profile heats the bed, and the nozzle if the design states no temperature. The tool of the design is
+    /// not written.
     Compile {
         /// Design JSON, with its operations at `ops` or at `l1.ops`. Its `resolve_params` count before the profile.
         design: String,
@@ -502,7 +504,8 @@ enum Cmd {
     },
     /// Emit motion g-code for a Dry IR file.
     ///
-    /// For a printer this is motion only: no start, no end, no temperature, no fan. `dry compile` writes a complete file.
+    /// For a printer this is motion only: no start, no end, no temperature, no fan, no tool change. `dry compile`
+    /// writes a complete file.
     Emit {
         file: String,
         /// Emit absolute extrusion (default is relative E).

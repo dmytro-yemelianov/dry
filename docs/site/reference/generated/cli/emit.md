@@ -11,7 +11,7 @@ Emit motion g-code for a Dry IR file
 ```text
 Emit motion g-code for a Dry IR file.
 
-For a printer this is motion only: no start, no end, no temperature, no fan. `dry compile` writes a complete file.
+For a printer this is motion only: no start, no end, no temperature, no fan, no tool change. `dry compile` writes a complete file.
 
 Usage: dry emit [OPTIONS] <FILE>
 
