@@ -1,0 +1,12 @@
+{
+  "ops": [
+    {"op": "geometry", "width": 0.45, "height": 0.2},
+    {"op": "extruder", "on": false},
+    {"op": "move", "x": 110.0, "y": 100.0, "z": 0.2},
+    {"op": "extruder", "on": true},
+    {"op": "arc", "cx": 100.0, "cy": 100.0, "x": 100.0, "y": 110.0, "z": 0.2, "clockwise": false},
+    {"op": "arc", "cx": 100.0, "cy": 100.0, "x": 90.0, "y": 100.0, "z": 0.2, "clockwise": false},
+    {"op": "arc", "cx": 100.0, "cy": 100.0, "x": 100.0, "y": 90.0, "z": 0.2, "clockwise": false},
+    {"op": "arc", "cx": 100.0, "cy": 100.0, "x": 110.0, "y": 100.0, "z": 0.2, "clockwise": false}
+  ]
+}

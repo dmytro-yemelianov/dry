@@ -29,8 +29,9 @@ its templates, and `.stos/spike-bambu/check.py` reads the result back without Dr
 
 - Printing on 3 axes only. Frozen, with no new work: CNC, laser, plasma, robots and 5 axes, lathe, the hosted service,
   Studio, the licence issuer, new proofs. A defect found there is a row in `docs/findings.md`, not work.
-- What `dry emit` writes today does not change. No existing golden file or expectation changes, so no commit of this plan
-  carries a `Test-change:` trailer.
+- What `dry emit` writes today does not change. No golden file or expectation that a card finds on main changes. A card
+  that changes an expectation it wrote itself in an earlier commit puts the change in a commit of its own with the
+  `Test-change:` trailer, as `docs/workflow.md` asks (#438 did, in f337cbe7).
 - Clean room (`docs/CLEANROOM.md`): no slicer source is read to write Dry code, and no vendor text goes into Dry's code,
   profiles or releases.
 - One card at a time, through `tools/card.py` as `docs/workflow.md` says. `crates/core` and `conformance/` go to
@@ -280,7 +281,9 @@ dry compile DESIGN --profile PROFILE -o OUT.gcode [--ir IR.json] [--facts FACTS.
 **Files:**
 - Create: `conformance/stage1/vase.py` (the trial vase as code: standard library only, prints `{"ops": [...]}`; taken
   from `.stos/spike-bambu/design.py`, with the centre at X 100 Y 100 and no hand-written fan line; it states a nozzle
-  temperature of 215 and turns the fan on after the first layer, as operations of the design)
+  temperature of 215 and turns the fan on after the first layer, as operations of the design; its first operation that
+  moves is a travel and the retraction follows it, because `compile` refuses a design that pulls filament before a move
+  has said where the head is)
 - Create: `conformance/stage1/klipper.profile.json` (a copy of `conformance/profile-matrix/klipper-pla-corexy/profile.json`
   with `start_gcode` `["G28", "M140 S60", "M109 S220", "M190 S60"]` and `end_gcode` `["M104 S0", "M140 S0", "M84"]`)
 - Create: `conformance/stage1/arc.json` (`{"ops": [...]}`: one layer of a circle of radius 10 mm made of four printing
@@ -290,6 +293,9 @@ dry compile DESIGN --profile PROFILE -o OUT.gcode [--ir IR.json] [--facts FACTS.
 - Create: `tools/klipper_emit_diff.py`
 - Modify: `.github/workflows/ci.yml` (one step in the job `klipper`, after the two it has)
 - Modify: `docs/17-provenance-and-licensing.md` (a ledger row for `conformance/stage1/`: written here, no third party)
+- Modify: `docs/system.md` (a part row for this comparison, as SYS-14 is for `tools/klipper_motion_diff.py`; no `REQ-*`
+  row, because such a row may cite only Rust tests and no Rust test shows what Klipper does), `docs/findings.md` and
+  `docs/14-known-limitations.md` (the design that pulls filament before its first move, a `gap`)
 - Test: `tools/tests/test_klipper_emit_diff.py`
 
 **Interfaces:**
@@ -299,7 +305,7 @@ dry compile DESIGN --profile PROFILE -o OUT.gcode [--ir IR.json] [--facts FACTS.
 - Produces:
 
 ```python
-# tools/klipper_emit_diff.py DRY      exit 0 same motion, 1 a difference or a control not noticed, 2 a fault of the setup
+# tools/klipper_emit_diff.py DRY [--local SOURCE]      exit 0 same motion, 1 a difference or a control not noticed, 2 a fault of the setup
 def ir_moves(ir: dict) -> list[tuple[tuple, float, float]]:
     """(end x, y, z), filament in mm, speed in mm/s, for every segment that moves or pushes filament."""
 def difference(wanted: list, klipper: list) -> str | None:
@@ -313,17 +319,22 @@ CONTROLS: list[tuple[str, Callable[[list[str], tuple[int, int]], list[str]]]]
   filament is compared with `DRIFT_TOLERANCE`.
 - `CONTROLS`, each applied to the file of the first case, each must be reported or the tool prints `NOT NOTICED: <name>`
   and exits 1: the `M83` line removed; one `E` word doubled; 0.01 added to one `X`; one move removed; two neighbouring
-  moves swapped; one `F` word halved.
-- Linux only, as `klipper_check.sh` is. On another system it exits 2 and says so.
+  moves swapped; one `F` word halved; a move put behind the design, in place of the comment there (a move that Klipper makes
+  for a line outside the design's lines is a difference: the pinned start and end hold no move).
+- `tools/klipper_emit_diff.py DRY` is Linux only, as `klipper_check.sh` is; on another system it exits 2 and says so.
+  `tools/klipper_emit_diff.py DRY --local SOURCE` reads the files with Klipper's own G-code handling
+  (`tools/klipper/local.py`; SOURCE is a Klipper source tree at the commit `klipper_check.sh` pins), as
+  `tools/klipper_state_diff.py --local SOURCE` does, and says in its output that it is the stand-in. CI runs the form
+  without `--local`; only that run counts for gate 2.
 
 - [ ] **Step 1: Write the failing tests** in `tools/tests/test_klipper_emit_diff.py` (no Klipper needed): `ir_moves` of
   a three-segment IR with a travel, a print and a retraction gives three moves with speeds divided by 60;
-  `difference(m, m)` is `None`; for each of the six controls, applied to a synthetic list of moves, `difference` returns
+  `difference(m, m)` is `None`; for each of the controls, applied to a synthetic list of moves, `difference` returns
   a string; an arc given as 50 chords against one IR arc move is `None`.
 - [ ] **Step 2: Run them.** `python3 -m unittest discover -s tools/tests -p 'test_klipper_emit_diff.py'`. Expected: import error.
 - [ ] **Step 3: Write the fixtures and the tool** to the interfaces above.
 - [ ] **Step 4: Run the unit tests, then the tool on Linux.** `python3 tools/klipper_emit_diff.py target/debug/dry`.
-  Expected: three cases `same motion`, six controls `noticed`, exit 0. If Klipper and the IR differ, stop and report: it
+  Expected: three cases `same motion`, seven controls `noticed`, exit 0. If Klipper and the IR differ, stop and report: it
   is a finding about the writer, not something to tune the tolerances for.
 - [ ] **Step 5: Add the CI step** `what Dry writes for a design moves as its IR says` with that command, and open the pull
   request with the title `test: Klipper executes the file that compile wrote and moves as the IR says`.

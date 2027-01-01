@@ -767,6 +767,9 @@ jobs:
       # The model that the engine will be checked against must itself agree with a firmware.
       - name: the machine model has Klipper's state after every line
         run: python3 tools/klipper_state_diff.py
+      # Gate 2 of stage 1 (docs/00-vision-and-scope.md): the file of `dry compile`, executed by Klipper.
+      - name: what Dry writes for a design moves as its IR says
+        run: python3 tools/klipper_emit_diff.py target/debug/dry
 
   krl:
     name: krl (external grammar accepts the robot goldens)

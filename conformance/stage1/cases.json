@@ -1,0 +1,5 @@
+[
+  {"design": "conformance/gcode/square.json"},
+  {"design": "conformance/stage1/arc.json"},
+  {"design": "conformance/stage1/vase.py"}
+]
