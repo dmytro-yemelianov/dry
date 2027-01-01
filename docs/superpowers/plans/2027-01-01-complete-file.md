@@ -363,8 +363,9 @@ CONTROLS: list[tuple[str, Callable[[list[str], tuple[int, int]], list[str]]]]
   or which command left the target unknown), and
 
 ```rust
-/// The toolpath with every unset nozzle temperature replaced by the target that the profile's start sequence leaves.
-/// `NoNozzleTemperature` when a printing segment has neither.
+/// The toolpath with every unset nozzle temperature replaced by the nozzle target in force at that segment, as the
+/// machine state reads the complete file: what the start leaves, or what a verbatim line of the design set since.
+/// Fails as `complete_file` fails, so `NoNozzleTemperature` when a segment that moves filament has neither.
 pub fn in_effect(toolpath: &Toolpath, profile: &Profile) -> Result<Toolpath, CompleteError>;
 ```
 
@@ -375,7 +376,8 @@ pub fn in_effect(toolpath: &Toolpath, profile: &Profile) -> Result<Toolpath, Com
 - Before a segment whose `fan` is `Some(f)` and differs from the fan the state holds, or the state does not know it:
   `M106 S{n}` with `n = round(f × 255)`.
 - Numbers are written with `num()`. A `None` writes nothing.
-- If, at the first printing move, the state does not know a nozzle target above 0, the result is
+- If, at the first move that moves filament (a print, a prime or a retraction), the state does not know a nozzle target
+  above 0, the result is
   `CompleteError::NoNozzleTemperature`. Its message says which it is (the target is 0 or was never set, or a named
   command left it unknown) and names both ways out: state the temperature in the design, or heat in the start with a
   command whose effect the machine state knows. What it knows is what the machine model says, and the texts follow the
