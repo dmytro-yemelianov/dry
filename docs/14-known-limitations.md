@@ -128,6 +128,8 @@ back before it writes it. What it does not do yet:
   Klipper macro these state everything again: `SET_GCODE_OFFSET X=0 Y=0 Z=0`, `G28`, `M220 S100`, `M221 S100`.
 - **It refuses an arc whose ends are written as the same point** but that is no whole circle in the design (F110). `dry emit`
   writes such an arc, and a printer drives the whole circle.
+- **It refuses a design whose verbatim G-code leaves a mode, an offset or a factor changed** (`G91`, `G92 X5`, `M220 S50`) or
+  unknown, as a Klipper macro does. The end of the profile relies on them, so take the change back in the design.
 - **The tilt of a toolframe is left out**, as in all 3-axis output.
 
 ## Rewriting an existing program
