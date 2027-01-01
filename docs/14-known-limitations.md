@@ -119,9 +119,16 @@ Also off since #402. Each refuses with an error or says what it did not check.
 `dry compile` writes a file with the start and the end of the profile for Klipper, Marlin and RepRapFirmware, and reads it
 back before it writes it. What it does not do yet:
 
-- **It does not heat.** Temperature, fan and tool of a design are not written (F34, planned in #440). The start of the
-  profile has to heat the nozzle and the bed. If nothing in the file is known to heat the nozzle before the first printing
-  move, a `warning:` on stderr says so, and the file is written all the same.
+- **It writes the nozzle temperature and the fan, and no more.** The tool of a design is not written (F34), and the bed is for
+  the start of the profile: a design has no bed temperature. `dry emit` writes none of them.
+- **It refuses a file that it does not know to heat the nozzle** before the first move that prints. State the temperature in the
+  design, or heat in the start with a command whose effect is known. On RepRapFirmware `T0` leaves the target unknown, for the
+  tool change files may set it. Behind it `M109 S210`, `G10 P0 S210` and `M568 P0 S210` leave it known, and `M568` with `A`
+  leaves it unknown.
+- **It does not know whether the printer waits.** The machine state holds targets, not waits. If the start heats with `M104 S220`
+  and the design states 220, there is no change to write, and nothing in the file waits for the heat. Use `M109` in the start.
+- **It refuses a temperature or a fan that the firmware would take for another one:** 215.5 °C on Marlin, which reads whole
+  degrees, and a fan of 1/255 on RepRapFirmware, where `M106 S1` is full speed.
 - **It does not run the verifier.** No limit of the profile is checked, not even the build volume (planned in #441).
 - **It refuses a start that it cannot follow** (F109): one that calls a Klipper macro such as `START_PRINT`, or that selects
   no tool on RepRapFirmware. Write the start in plain commands, and on RepRapFirmware put `T0` before `G28`. After a
@@ -131,7 +138,8 @@ back before it writes it. What it does not do yet:
 - **It refuses an arc whose ends are written as the same point** but that is no whole circle in the design (F110). `dry emit`
   writes such an arc, and a printer drives the whole circle.
 - **It refuses a design whose verbatim G-code leaves a mode, an offset or a factor changed** (`G91`, `G92 X5`, `M220 S50`) or
-  unknown, as a Klipper macro does. The end of the profile relies on them, so take the change back in the design.
+  unknown, as a Klipper macro does. The end of the profile relies on them, so take the change back in the design. What is unknown
+  has no command that surely brings it back (`G17` on Marlin, `M900` or `G29` on Klipper): remove it, or move it to the profile.
 - **The tilt of a toolframe is left out**, as in all 3-axis output.
 
 ## Rewriting an existing program
