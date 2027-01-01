@@ -1,0 +1,17 @@
+{
+  "ops": [
+    {"op": "temperature", "nozzle": 215.0},
+    {"op": "geometry", "width": 0.45, "height": 0.2},
+    {"op": "extruder", "on": false},
+    {"op": "move", "x": 100.0, "y": 100.0, "z": 0.2},
+    {"op": "extruder", "on": true},
+    {"op": "move", "x": 120.0, "y": 100.0, "z": 0.2},
+    {"op": "temperature", "nozzle": 205.5},
+    {"op": "move", "x": 120.0, "y": 120.0, "z": 0.2},
+    {"op": "fan", "speed": 0.5},
+    {"op": "arc", "cx": 120.0, "cy": 100.0, "x": 100.0, "y": 100.0, "z": 0.2, "clockwise": false},
+    {"op": "fan", "speed": 1.0},
+    {"op": "temperature", "nozzle": 200.0},
+    {"op": "move", "x": 110.0, "y": 110.0, "z": 0.2}
+  ]
+}
