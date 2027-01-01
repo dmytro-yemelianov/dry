@@ -92,8 +92,8 @@ its templates, and `.stos/spike-bambu/check.py` reads the result back without Dr
 - Modify: `docs/status.md` (milestone, product and goal: stage 1 of `docs/00`; "The order of the work" is the one of
   2027-01-01; the board names this card and Tasks 2–7, Task 2 as `next` and Tasks 3–7 as `waits`; old rows that are
   `done` leave the board so that the page keeps to 60 lines; "Waiting on the owner": the maker's exported file)
-- Modify: `docs/findings.md` (one new row: 24 of the 28 fixtures of `conformance/gallery/` never turn the extruder on,
-  their expected G-code is `G0` moves only, so their parity with FullControl is parity of travel; found 2027-01-01. And
+- Modify: `docs/findings.md` (one new row: 24 of the 28 fixtures of `conformance/gallery/` extrude nothing, their
+  expected G-code has no `E` word, so their parity with FullControl is parity of travel; found 2027-01-01. And
   F105 is reworded to what is true once `docs/00` is the compiler again; it stays open)
 - Modify: `CHANGELOG.md` (one entry under Unreleased: what Dry is)
 

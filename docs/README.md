@@ -4,7 +4,8 @@ Dry is a toolpath compiler: a design written as code is lowered to the Dry IR, c
 machine. It does not yet write a complete printable file. [`00-vision-and-scope.md`](00-vision-and-scope.md) says what it
 is and what comes first, and [`status.md`](status.md) where the work stands.
 
-> Many documents below date from a wider aim, many machines, and describe code that is frozen now. [`16-support-matrix.md`](16-support-matrix.md) says what is supported.
+> Many documents below date from a wider aim, many machines, and describe code that is frozen now.
+> [`16-support-matrix.md`](16-support-matrix.md) says what is supported.
 
 | Doc | What it covers |
 |---|---|

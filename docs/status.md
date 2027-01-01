@@ -17,6 +17,7 @@ file. [metrics.md](metrics.md) and [plan.md](plan.md) still count the defects an
 | #431 | Import forgets what a command may change (F32, F56, part of F57). Reviewed and not merged: its repair comes with the move of import | waits |
 | #434 | One machine state: `read` and `step`, compared with the machine model after every line (ADR 0004, step 4) | done, #435 |
 | #391 | Follow-ups from the rewrite review | waits |
+| #436 | The machine state carries what import and verify need (ADR 0004, step 4) | waits |
 | #437 | The accepted text lands: Dry is the toolpath compiler again; stage 1 and its plan | done, #444 |
 | #438 | A complete file: `dry compile` | next |
 | #439 | Klipper executes what `compile` wrote | waits |
@@ -28,7 +29,7 @@ file. [metrics.md](metrics.md) and [plan.md](plan.md) still count the defects an
 **The order of the work** (owner, 2027-01-01): stage 1, by [the plan for a complete file](superpowers/plans/2027-01-01-complete-file.md)
 (#438 to #443; gates 1, 2, 3 and 5). Beside it, step 0: a trial file on the X1C; if the printer takes it, the plan for
 its start and end (gate 4). Gate 6 is the print. Then stage 2. The order of 2026-12-30 and the repairs P2 to P9 are
-suspended; #431 and #391 wait.
+suspended; #431, #391 and #436 wait.
 
 **Frozen:** CNC, laser, plasma, robots, 5 axes, lathe, TPMS, Studio, the hosted service, the licence issuer, new proofs.
 

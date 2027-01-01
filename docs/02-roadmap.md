@@ -7,9 +7,10 @@ once Dry is self-consistent. Each phase has a goal, deliverables, and a hard **e
 proceed until it's green). Phases overlap where dependencies allow; the critical path is P0 → P1 → P2 → P6.
 
 > **Current gates (2027-01-01).** Stage 1 and then stage 2 of [what Dry is](00-vision-and-scope.md): one design, one
-> complete file, one real print; then the 28 gallery designs as complete files. They come before the "Next" row and the
-> plan of the repairs below, which is suspended ([status.md](status.md)). No complete printable file closed the gate of
-> any of phases 0–5; what was shown is parity of moves with FullControl.
+> complete file, one real print; then the 28 gallery designs as complete files. They come before core re-verification and
+> its plan of the repairs below, which are suspended ([status.md](status.md)). No complete printable file closed the gate
+> of any of phases 0–5. What was shown is parity of moves with FullControl for 3-axis printing designs only, mostly of
+> travel ([F108](findings.md)): 5-axis, CNC and robot output has no such parity, and L3 is not in the code.
 
 ## Version Horizons & Milestones Mapping
 
@@ -17,7 +18,7 @@ Roadmap deliverables and issue remediations map directly to **Semantic Versionin
 
 | Version Horizon | Target Milestone | Scope & Deliverables | Status |
 |---|---|---|---|
-| **`v0.1.0` – `v0.5.0`** | **Phases 0–5** | Rust kernel foundations, L0–L3 lowering, Python & TS SDKs, Wasm runtime, 5-axis toolframe kinematics, CNC & Robot emitters. | **Merged.** Shown: parity of moves with FullControl, no complete printable file |
+| **`v0.1.0` – `v0.5.0`** | **Phases 0–5** | Rust kernel foundations, L0–L3 lowering, Python & TS SDKs, Wasm runtime, 5-axis toolframe kinematics, CNC & Robot emitters. | **Merged.** Shown: parity of moves with FullControl for 3-axis printing designs only, mostly of travel ([F108](findings.md)). None for 5-axis, CNC or robot output. L3 is not in the code. No complete printable file |
 | **`v0.6.0`** | **Phase 6 / Baseline** | Commercial licensing (`crates/license`), offline Ed25519 token verification, cloud eval gate, and FullControl oracle retirement. | **Completed** |
 | **`v0.7.0`** | **Production Opening** | Historical FSL-1.1-MIT licensing, CNC lathe turning/facing, 3-tier verification architecture, in-browser Wasm verifier, 5-axis BVH drape, ISO/ASTM 3MF & STEP-NC AP238, DO-178C/IEC 62304 evidence kits, automated docs & book portal. | **Superseded by v0.9.0** |
 | **`v0.7.x`** | **Patch Horizon** | Bug fixes, security CVE remediations, link hygiene, documentation corrections, and test coverage expansions. | **Superseded by v0.9.0** |
@@ -28,7 +29,7 @@ Roadmap deliverables and issue remediations map directly to **Semantic Versionin
 | **`v0.11.0`** | **Post-audit remediation** | Engine-delegated compatibility across bindings, fail-closed cloud ingress, executable standalone/release and CLI smoke-test gates, capability-manifest completeness, honest proof-strength metadata, direction-sensitive RAPID `MoveC` geometry with structural drift coverage, and an enforced 85% workspace line-coverage floor. | **Released** |
 | **`v0.12.0`** | **Feature release** | OpenToolpath (`.otp`) output, APT-CL import and review in the CLI, further Lean theorems, and image promotion by verified digest. Released 2026-09-09; the last release before the 2026-12-28 review. | **Released** |
 | **`v0.13.0`** | **Safety train** | Unsafe outputs disabled, imported cuts and moves after homing preserved, `rewrite-gcode` limited to lines it fully understands, and a LinuxCNC comparison of CNC programs before and after a rewrite. | **Released** |
-| **Next** | **Core re-verification** | Every path listed as Supported has an independent check of its output; everything else is Experimental or disabled. See below. | **Next milestone** |
+| **Unreleased** | **Core re-verification** | Every path listed as Supported has an independent check of its output; everything else is Experimental or disabled. See below. | **Suspended since 2027-01-01**; stage 1 comes first |
 | **`v1.0.0`** | **Major LTS Release** | Every Supported path has an independent reference check in CI, no known defect in it changes machine motion without an error, Dry IR v1 is frozen, and the public API is stable. Lean proofs support this but do not replace it. | **Target** |
 
 ### Core re-verification (decided 2026-12-28)
