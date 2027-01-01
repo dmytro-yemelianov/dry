@@ -27,7 +27,7 @@
     "@types/node": "^22.0.0",
     "@types/three": "^0.185.0",
     "@vitejs/plugin-vue": "^5.2.4",
-    "@vue/test-utils": "^2.4.6",
+    "@vue/test-utils": "^2.6.0",
     "codemirror": "^6.0.1",
     "jsdom": "^31.3.0",
     "sucrase": "^3.35.0",
