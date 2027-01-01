@@ -16,6 +16,10 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
   otherwise nothing is written and the exit code is 1. `--ir` also writes the IR, `--facts` the length, filament and
   extents that were read back. Temperature, fan and tool of a design are not written yet, with a warning if nothing heats the nozzle, and a start sequence that calls a Klipper
   macro, or selects no tool on RepRapFirmware, is refused (F109). In the core: `complete::complete_file` and `read_back` (#438).
+- CI has Klipper execute the files that `dry compile` writes for three designs (a square, a circle of arcs and the trial
+  vase, `conformance/stage1/`), and every move of the design must have the place, filament and speed of the Dry IR.
+  Six files made wrong on purpose must be noticed. Temperature and fan are not compared yet. `dry compile` refuses a
+  design that retracts before its first move (F111) (#439).
 - **`verify` says what it could not check.** The new rule `not-checked` (warning) names a rule in force that could not
   judge some moves, the value that is unknown, the number of moves and the first of them. There is one finding for
   each rule and value. Before, `bounds`, `speed`, `bead`, `bead-volume`, `monotonic-z`, the first-layer rules and

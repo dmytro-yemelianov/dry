@@ -41,6 +41,7 @@ licenses (MIT, Apache-2.0, BSD-3-Clause).
 | `conformance/vectors/` | authored for the Dry IR v0 spec (slice A) | **authored clean-room** | `UPDATE_VECTORS=1 cargo test -p dry-core --test spec_vectors` |
 | `conformance/reports/` | authored for the report contract (slice D) | **authored clean-room** | `UPDATE_REPORTS=1 cargo test -p dry-core --test report_goldens` |
 | `conformance/reports/cnc/` | authored for the P5.3 CNC slice | **authored clean-room** | `UPDATE_GOLDEN=1 cargo test -p dry-core --test cnc_pocket_e2e` |
+| `conformance/stage1/` | written here for gate 2 of stage 1: three designs to compile and a Klipper profile; nothing from a third party | **authored clean-room** | hand-maintained |
 | `spec/examples/profiles/` | authored example profiles (slice D) | **authored clean-room** | hand-maintained |
 | `examples/` | authored pilot examples (slice F) | **authored clean-room** | hand-maintained |
 | `conformance/slicer-corpus/` | genuine OrcaSlicer output (2 combinations), sliced locally from Dry-authored parametric STLs | **third-party output, descriptive only** (no slicer/vendor code copied or shipped, but — unlike the FullControl rows above — not a functional-output match Dry's engine is judged against; see `conformance/slicer-corpus/README.md`) | `tools/slicer_corpus/slice_matrix.sh` |

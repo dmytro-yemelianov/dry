@@ -126,6 +126,8 @@ back before it writes it. What it does not do yet:
 - **It refuses a start that it cannot follow** (F109): one that calls a Klipper macro such as `START_PRINT`, or that selects
   no tool on RepRapFirmware. Write the start in plain commands, and on RepRapFirmware put `T0` before `G28`. After a
   Klipper macro these state everything again: `SET_GCODE_OFFSET X=0 Y=0 Z=0`, `G28`, `M220 S100`, `M221 S100`.
+- **It refuses a design that retracts or primes before its first move** (F111): after `G28` it does not know where the head
+  is. Move first, then retract.
 - **It refuses an arc whose ends are written as the same point** but that is no whole circle in the design (F110). `dry emit`
   writes such an arc, and a printer drives the whole circle.
 - **It refuses a design whose verbatim G-code leaves a mode, an offset or a factor changed** (`G91`, `G92 X5`, `M220 S50`) or
