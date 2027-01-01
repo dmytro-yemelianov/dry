@@ -79,8 +79,8 @@ pub enum CompleteError {
         what: String,
     },
     Emit(String),
-    /// Where filament moves first, no nozzle target above 0 is known. Why: what the target is, or the command that left it
-    /// unknown.
+    /// Where filament moves first, or is pushed later, no nozzle target above 0 is known. Why: what the target is and since
+    /// when, or the command that left it unknown.
     NoNozzleTemperature(String),
 }
 
@@ -106,9 +106,9 @@ impl fmt::Display for CompleteError {
             Self::Emit(what) => write!(f, "the motion cannot be written: {what}"),
             Self::NoNozzleTemperature(why) => write!(
                 f,
-                "nothing is known to heat the nozzle before the first move of filament: {why}. State the temperature in the \
-                 design, or heat in the start of the profile with a command whose effect Dry knows, such as `M109 S210` (on \
-                 RepRapFirmware behind `T0`)"
+                "nothing is known to heat the nozzle where filament moves: {why}. State a temperature above 0 in the design \
+                 before that, or heat in the start of the profile with a command whose effect Dry knows, such as `M109 S210` \
+                 (on RepRapFirmware behind `T0`)"
             ),
         }
     }
@@ -224,7 +224,13 @@ fn motion(
                 lines.push(format!("M106 S{}", num(part_of_255(fan))));
             }
         }
-        lines.extend(emit_span(run, params, &mut modal).map_err(fault)?);
+        let of_run = emit_span(run, params, &mut modal).map_err(fault)?;
+        // No text is no line, and for `emit_span` a blank verbatim line alone is no text.
+        let verbatim = run.last().and_then(|last| last.manual_gcode.as_ref());
+        if of_run.is_empty() && verbatim.is_some_and(|text| text.lines().next().is_some()) {
+            lines.push(String::new());
+        }
+        lines.extend(of_run);
         for line in &lines[from..] {
             let (step, _) = machine.line(line);
             printed = printed || step.moves.iter().any(prints);
@@ -244,36 +250,40 @@ fn prints(one: &Move) -> bool {
         && (one.turn.is_some() || one.start != one.end)
 }
 
-/// The target of the active nozzle, and the line that left it unknown.
+/// The target of the active nozzle, and the line that left it so.
 struct Nozzle {
     target: Value<f64>,
-    lost: Option<(usize, String)>,
+    since: Option<(usize, String)>,
 }
 
 impl Nozzle {
     fn of(state: &State) -> Self {
         Nozzle {
             target: state.nozzle.of(state.tool),
-            lost: None,
+            since: None,
         }
     }
 
     fn follow(&mut self, line: usize, text: &str, state: &State) {
         let now = state.nozzle.of(state.tool);
         if now != self.target {
-            self.lost = (!now.is_known()).then(|| (line, text.trim().to_string()));
+            self.since = Some((line, text.trim().to_string()));
             self.target = now;
         }
     }
 
-    fn heats(&self) -> Result<(), CompleteError> {
-        let why = match (self.target, &self.lost) {
+    /// For a move of filament in this line.
+    fn heats(&self, line: usize) -> Result<(), CompleteError> {
+        let why = match (self.target, &self.since) {
             (Value::Known(celsius), _) if celsius > 0.0 => return Ok(()),
-            (Value::Known(celsius), _) => format!("its target is {} °C there", num(celsius)),
-            (Value::Unknown(reason), Some((line, text))) => {
-                format!("line {line} of the file, `{text}`, left its target unknown ({reason})")
-            }
-            (Value::Unknown(_), None) => "no command before it sets a target".to_string(),
+            (Value::Known(celsius), Some((since, text))) => format!(
+                "at line {line} of the file its target is {} °C, since line {since}, `{text}`",
+                num(celsius)
+            ),
+            (Value::Unknown(reason), Some((since, text))) => format!(
+                "at line {line} of the file its target is unknown, since line {since}, `{text}` ({reason})"
+            ),
+            (_, None) => format!("no command before line {line} of the file sets its target"),
         };
         Err(CompleteError::NoNozzleTemperature(why))
     }
@@ -290,8 +300,8 @@ impl Nozzle {
 ///
 /// [`CompleteError::ReadBack`] for the first difference, [`CompleteError::Refused`] for a command anywhere that the
 /// firmware refuses or that ends the print while commands follow,
-/// [`CompleteError::NoNozzleTemperature`] if the first of these moves that pushes or pulls filament has no nozzle target
-/// above 0,
+/// [`CompleteError::NoNozzleTemperature`] if no nozzle target above 0 is known at the first of these moves that pushes
+/// or pulls filament, or at a later one that pushes it,
 /// [`CompleteError::Empty`] if nothing prints, [`CompleteError::Firmware`] and [`CompleteError::Emit`].
 pub fn read_back(
     lines: &[String],
@@ -314,7 +324,7 @@ pub fn read_back(
     let mut before_first = true;
     let mut moves = Vec::new();
     let mut printed = Printed::default();
-    let (mut nozzle, mut heats) = (Nozzle::of(machine.state()), false);
+    let (mut nozzle, mut filament_moved) = (Nozzle::of(machine.state()), false);
     for (line, text) in (1..).zip(lines) {
         if text.contains(['\n', '\r']) {
             let what = "it holds a line break or a carriage return, so firmware may read two lines";
@@ -353,10 +363,13 @@ pub fn read_back(
                 let fan = machine.state().number(Field::Fan);
                 let otherwise = |what| read_otherwise(line, what);
                 compare(one, fan, wanted.next(), before_first, firmware).map_err(otherwise)?;
-                if !heats && one.filament != Value::Known(0.0) {
-                    nozzle.heats()?;
-                    heats = true;
+                // A print may end with a retraction from a nozzle that the design has turned off.
+                let (pushes, moves) =
+                    known(one.filament).map_or((true, true), |e| (e > 0.0, e != 0.0));
+                if pushes || moves && !filament_moved {
+                    nozzle.heats(line)?;
                 }
+                filament_moved = filament_moved || moves;
                 printed.add(one).map_err(otherwise)?;
                 before_first = false;
             }
