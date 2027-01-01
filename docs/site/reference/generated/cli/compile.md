@@ -11,7 +11,7 @@ Write a complete printer file for a design: the start of the profile, the motion
 
 The file is read back as the firmware of the profile (klipper, marlin or duet) reads it, and is written only if it makes the moves and pushes the filament of the design. Exit code 1 if not.
 
-Temperature, fan and tool of the design are not written yet, so the start of the profile has to heat.
+The nozzle temperature and the fan of the design are written where they change. The start of the profile heats the bed, and the nozzle if the design states no temperature. The tool of the design is not written.
 
 Usage: dry compile [OPTIONS] --profile <PROFILE> --out <OUT> <DESIGN>
 

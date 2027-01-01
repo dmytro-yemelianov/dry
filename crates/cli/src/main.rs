@@ -502,7 +502,7 @@ enum Cmd {
     },
     /// Emit motion g-code for a Dry IR file.
     ///
-    /// Motion only: no start, no end, no temperature, no fan. `dry compile` writes a complete printer file.
+    /// For a printer this is motion only: no start, no end, no temperature, no fan. `dry compile` writes a complete file.
     Emit {
         file: String,
         /// Emit absolute extrusion (default is relative E).
