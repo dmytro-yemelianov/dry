@@ -23,7 +23,7 @@ pub use unnamed::Machine;
 // `Tool` is for the example, which has its own copy of this module, the others for `complete.rs`
 pub use {
     event::{Event, Stop},
-    state::{Distance, Field, Tool},
+    state::{Field, Tool},
 };
 
 /// Why a value is unknown: the words of the table, or [`FIRMWARES_DIFFER`].

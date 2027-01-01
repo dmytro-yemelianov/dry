@@ -8,9 +8,7 @@ use crate::emit::{
     emit_stream, format_number as num, EmitParams, FirmwareFlavor, SplineFlatteningIterator,
 };
 use crate::ir::{SegmentKind, Toolpath};
-use crate::machine::{
-    read, Distance, Event, Field, Firmware, Kind, Machine, Move, State, Stop, Value,
-};
+use crate::machine::{read, Event, Field, Firmware, Kind, Machine, Move, State, Stop, Value};
 use crate::profile::{GcodeProcedure, Profile};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::fmt;
@@ -69,8 +67,8 @@ pub enum CompleteError {
     NoEnd,
     /// The design has no move that prints.
     Empty,
-    /// The firmware refuses a command of the file, or the command ends the print before the file does. `word` says what is
-    /// wrong with it.
+    /// The firmware refuses a command of the file, or the command ends the print before the file does. `word` is the word it
+    /// stumbles over, or what is wrong with the command.
     Refused {
         line: usize,
         word: String,
@@ -156,7 +154,8 @@ pub fn complete_file(
 /// Reads the file as the firmware does and compares the moves of `design_lines` (1-based, both included) with the
 /// segments of the toolpath: the kind, each end coordinate, the filament, the feedrate, the start where it is known, and of an
 /// arc the direction, the centre and whether it goes round. Of these moves everything has to be known but the start of the
-/// first. After them the modes have to be those the file states before them, for the end sequence is written for these.
+/// first. After them the modes, the offsets and the factors have to be what they were before, for the end sequence relies on
+/// them.
 ///
 /// # Errors
 ///
@@ -178,6 +177,9 @@ pub fn read_back(
     }
     let mut wanted = Vec::new().into_iter();
     let mut ended: Option<(usize, Stop)> = None;
+    let mut before = machine.state().clone();
+    // Since which line each of them is not as the design found it.
+    let mut changed = [None; 13];
     let mut before_first = true;
     let mut moves = Vec::new();
     let mut printed = Printed::default();
@@ -189,6 +191,7 @@ pub fn read_back(
         if line == first {
             let at = [Field::X, Field::Y, Field::Z].map(|axis| known(machine.state().number(axis)));
             wanted = moves_of(toolpath, at)?.into_iter();
+            before = machine.state().clone();
         }
         let (step, _) = machine.line(text);
         if let Some(word) = step.refused.first() {
@@ -227,8 +230,24 @@ pub fn read_back(
                 feedrate: known(one.feedrate),
             });
         }
-        if line == last {
-            modes_left(machine.state()).map_err(|what| read_otherwise(line, what))?;
+        if (first..=last).contains(&line) {
+            let now = left_behind(&before, machine.state());
+            for (since, (_, change)) in changed.iter_mut().zip(&now) {
+                *since = change.as_ref().and(since.or(Some(line)));
+            }
+            let earliest = changed
+                .iter()
+                .zip(&now)
+                .filter_map(|(since, (name, change))| Some(((*since)?, name, change.as_ref()?)));
+            if let (true, Some((since, name, change))) =
+                (line == last, earliest.min_by_key(|(since, ..)| *since))
+            {
+                let what = format!(
+                    "after this line of the design {name} {change}, and it stays so, but the end sequence is written for what \
+                     the design found. Take it back at the end of the design"
+                );
+                return Err(read_otherwise(since, what));
+            }
         }
     }
     let missing = wanted.len();
@@ -267,33 +286,40 @@ fn goes_on(text: &str, firmware: Firmware) -> bool {
     ends.map_or(commands.len() > 1, |at| at + 1 < commands.len())
 }
 
-/// What is wrong with the modes that the design leaves to the end sequence: they are not [`MODES`].
-fn modes_left(state: &State) -> Result<(), String> {
-    let mode = |name: &str, now: Result<bool, &str>, stated: &str| {
+/// What the end sequence relies on and a design may not leave changed: the modes, the offsets and the factors. Each with
+/// what is wrong with it `now`, if it is not as it was `before`. The place of the head, `E`, the feedrate, the temperatures, the
+/// fan and the tool are for the design to change.
+fn left_behind(before: &State, now: &State) -> [(&'static str, Option<String>); 13] {
+    fn change<T: PartialEq>(before: Value<T>, now: Value<T>) -> Option<String> {
         match now {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(format!(
-            "the design changes the mode of {name} and leaves it so, and the end sequence is written for {stated}"
-        )),
-        Err(reason) => Err(format!(
-            "after the design the mode of {name} is not known: {reason}"
-        )),
-    }
-    };
-    fn is<T: PartialEq>(value: Value<T>, stated: T) -> Result<bool, &'static str> {
-        match value {
-            Value::Known(value) => Ok(value == stated),
-            Value::Unknown(reason) => Err(reason),
+            Value::Unknown(reason) if before.is_known() => Some(format!("is not known: {reason}")),
+            Value::Known(_) if before != now => Some("is another one".to_string()),
+            _ => None,
         }
     }
-    let [absolute, mm, relative] = MODES;
-    mode(
-        "the coordinates",
-        is(state.distance, Distance::Absolute),
-        absolute,
-    )?;
-    mode("the units", is(state.number(Field::Units), 1.0), mm)?;
-    mode("`E`", is(state.e_mode, Distance::Relative), relative)
+    let number = |field| change(before.number(field), now.number(field));
+    let tools = before.flow.tools.iter().chain(&now.flow.tools);
+    let flow = tools
+        .map(|(tool, _)| change(before.flow.get(*tool), now.flow.get(*tool)))
+        .fold(change(before.flow.every, now.flow.every), Option::or);
+    [
+        (
+            "the mode of the coordinates",
+            change(before.distance, now.distance),
+        ),
+        ("the mode of `E`", change(before.e_mode, now.e_mode)),
+        ("the meaning of `F`", change(before.f_mode, now.f_mode)),
+        ("the units", number(Field::Units)),
+        ("the plane of arcs", change(before.plane, now.plane)),
+        ("the offset of X", number(Field::Ox)),
+        ("the offset of Y", number(Field::Oy)),
+        ("the offset of Z", number(Field::Oz)),
+        ("the offset of X that homing keeps", number(Field::Hx)),
+        ("the offset of Y that homing keeps", number(Field::Hy)),
+        ("the offset of Z that homing keeps", number(Field::Hz)),
+        ("the speed factor", number(Field::Speed)),
+        ("the flow factor", flow),
+    ]
 }
 
 /// The lines of a procedure, also where an entry of its list holds several. `None` if no command is among them.

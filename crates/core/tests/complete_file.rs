@@ -491,6 +491,56 @@ fn a_design_that_leaves_another_mode_behind_is_refused() {
 }
 
 #[test]
+fn what_the_end_relies_on_is_left_as_the_design_found_it() {
+    let every = &FIRMWARES[..];
+    for (flavors, left, name) in [
+        (every, "G92 X5", "the offset of X"),
+        (every, "G92 Z0", "the offset of Z"),
+        (every, "M220 S50", "the speed factor"),
+        (every, "M221 S90", "the flow factor"),
+        (every, "G91", "the mode of the coordinates"),
+        (every, "M82", "the mode of `E`"),
+        (&["duet"], "G20", "the units"),
+        (&["duet"], "G18", "the plane"),
+        (&["duet"], "G93", "the meaning of `F`"),
+        (&["klipper"], "SET_GCODE_OFFSET Z=0.1", "the offset of Z"),
+        (
+            &["klipper"],
+            "AFTER_PRINT",
+            "is not known: a macro may do anything",
+        ),
+    ] {
+        for flavor in flavors {
+            let mut tp = ir("square");
+            tp.segments
+                .push(manual(&format!("; the last\n{left}\n; really")));
+            let p = profile(flavor);
+            let good = complete_file(&ir("square"), &p).unwrap();
+            let (line, what) = refusal(complete_file(&tp, &p));
+            assert!(what.contains(name), "{flavor} {left}: {what}");
+            assert_eq!(line, good.design_lines.1 + 2, "{flavor} {left}");
+        }
+    }
+    // The line from which it stays so, and not one that was taken back.
+    let mut tp = ir("square");
+    tp.segments.push(manual("G91\nG90\nG91"));
+    let good = complete_file(&ir("square"), &profile("marlin")).unwrap();
+    let (line, _) = refusal(complete_file(&tp, &profile("marlin")));
+    assert_eq!(line, good.design_lines.1 + 3);
+    // The rest is the design's to change, and so is what it takes back or only says again.
+    for flavor in FIRMWARES {
+        let mut tp = ir("square");
+        tp.segments.push(manual(
+            "G92 E0\nM104 S0\nM106 S0\nM140 S0\nG1 F600\nM220 S50\nM220 S100\nM221 S90\nM221 S100\nG90\nM83",
+        ));
+        complete_file(&tp, &profile(flavor)).unwrap();
+    }
+    // What the design found counts, and not what is usual: here the plane is XZ before and after it.
+    let p = with_start(profile("duet"), &["T0", "G28", "G18"]);
+    complete_file(&ir("square"), &p).unwrap();
+}
+
+#[test]
 fn another_speed_than_that_of_the_design_is_caught() {
     for flavor in FIRMWARES {
         let mut tp = ir("square");
