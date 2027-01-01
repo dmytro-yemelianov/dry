@@ -1117,15 +1117,12 @@ fn the_advice_for_what_stays_unknown_is_not_to_take_it_back() {
 
 #[test]
 fn what_is_in_effect_needs_a_start_that_is_known_to_heat() {
-    let p = with_start(profile("klipper"), &["M109 S210", "START_PRINT"]);
+    let p = with_start(profile("marlin"), &["M109 S210", "M109 I1"]);
     let why = cold(in_effect(&ir("square"), &p));
-    assert!(
-        why.contains("line 2") && why.contains("`START_PRINT`"),
-        "{why}"
-    );
+    assert!(why.contains("line 2") && why.contains("`M109 I1`"), "{why}");
     let stated = design_ir(&[temp(205.0), line()]);
     assert_eq!(in_effect(&stated, &p).unwrap(), stated);
-    // Only what prints has to have one.
+    // A travel before it has none.
     let travel = design_ir(&[to(0.0, 0.0), temp(205.0), line()]);
     let read = in_effect(&travel, &p).unwrap();
     assert_eq!(read.segments[0].temperature, None);
