@@ -349,14 +349,18 @@ CONTROLS: list[tuple[str, Callable[[list[str], tuple[int, int]], list[str]]]]
 - Modify: `crates/core/src/complete.rs`
 - Modify: `crates/cli/src/main.rs` (the help of `emit` says it writes motion only and names `compile`; if a test pins
   that help text, `emit`'s help stays as it is and the help of `compile` says it instead)
-- Modify: `docs/system.md`, `docs/findings.md` (F34), `conformance/stage1/cases.json` and `tools/klipper_emit_diff.py`
-  (a case with a temperature and a fan change)
-- Test: `crates/core/tests/complete_file.rs`, `tools/tests/test_klipper_emit_diff.py`
+- Modify: `docs/system.md`, `docs/findings.md` (F34 is narrowed, not closed: `dry emit` still writes motion only; F109
+  gains what a RepRapFirmware start must heat with), `docs/14-known-limitations.md`, `conformance/stage1/cases.json` and
+  `tools/klipper_emit_diff.py` (a case with a temperature and a fan change)
+- Modify: `docs/site/reference/generated/` (regenerated with `npm run reference` in `docs/site` if a help text changes).
+  `crates/core/src/emit/gcode.rs` does not change: the existing `emit_span` writes a run.
+- Test: `crates/core/tests/complete_file.rs`, `crates/cli/tests/compile.rs`, `tools/tests/test_klipper_emit_diff.py`
 
 **Interfaces:**
 - Consumes: Task 2's `complete_file`; `Segment::{temperature, fan}` (`Option<f64>`; the fan is 0..1);
   `machine::State` fields `nozzle`, and `Field::Fan`.
-- Produces: one more variant, `CompleteError::NoNozzleTemperature`, and
+- Produces: one more variant, `CompleteError::NoNozzleTemperature(String)` (the string says why: what the state holds
+  or which command left the target unknown), and
 
 ```rust
 /// The toolpath with every unset nozzle temperature replaced by the target that the profile's start sequence leaves.
@@ -372,9 +376,23 @@ pub fn in_effect(toolpath: &Toolpath, profile: &Profile) -> Result<Toolpath, Com
   `M106 S{n}` with `n = round(f × 255)`.
 - Numbers are written with `num()`. A `None` writes nothing.
 - If, at the first printing move, the state does not know a nozzle target above 0, the result is
-  `CompleteError::NoNozzleTemperature`.
-- These lines are inside `design_lines`. `read_back` checks that after the last design line the state holds the last
-  temperature and fan the design stated.
+  `CompleteError::NoNozzleTemperature`. Its message says which it is (the target is 0 or was never set, or a named
+  command left it unknown) and names both ways out: state the temperature in the design, or heat in the start with a
+  command whose effect the machine state knows. What it knows is what the machine model says, and the texts follow the
+  model: on RepRapFirmware `T0` leaves the target unknown, and after it `G10 P0 S…`, `M568 P0 S…` and `M109 S…` leave it
+  known; `M568` with `A` leaves it unknown. The warning of #438 that a file does not heat becomes this refusal: the
+  warning and its tests go, in a commit of their own with `Test-change:` trailers.
+- A start that heats without waiting (`M104`) and a design that states the same temperature give no line, so nothing
+  in the file waits for the heat. That is the profile's to decide; `docs/14-known-limitations.md` says so.
+- The advice of #438 for a value the design left unknown ("take it back at the end of the design") is wrong when
+  nothing can take it back (a trailing `G17` on Marlin, `M900` or `G29` on Klipper): it then says to remove the command
+  or to move it out of the design.
+- These lines are inside `design_lines`. `read_back` checks at every design move that the machine state holds the
+  nozzle target and the fan of its segment, as the firmware reads the lines written: the temperature as `num()` wrote
+  it, the fan as the whole `S` written. So 215.5 °C on Marlin (it reads 215) and a fan of 1/255 on RepRapFirmware
+  (`M106 S1` is full speed there) are refused, and a fan of 0.5 (`S128`) is not.
+- The design lines without their `M104`, `M109` and `M106` lines are exactly the lines `emit_stream` writes for the
+  design; a test holds that for a design with several temperature and fan changes.
 
 - [ ] **Step 1: Write the failing tests.**
 
@@ -396,7 +414,7 @@ pub fn in_effect(toolpath: &Toolpath, profile: &Profile) -> Result<Toolpath, Com
     assert!(!f.lines[f.design_lines.0 - 1..f.design_lines.1].iter().any(|l| l.starts_with("M10")));
 }
 #[test] fn nothing_that_heats_is_refused() {
-    assert!(matches!(complete_file(&ir("square"), &profile("marlin")), Err(CompleteError::NoNozzleTemperature)));
+    assert!(matches!(complete_file(&ir("square"), &profile("marlin")), Err(CompleteError::NoNozzleTemperature(_))));
 }
 #[test] fn a_macro_in_the_start_is_refused_with_its_reason() {       // Review Focus 1
     let p = with_start(profile("klipper"), &["START_PRINT"]);
@@ -412,18 +430,18 @@ pub fn in_effect(toolpath: &Toolpath, profile: &Profile) -> Result<Toolpath, Com
     assert!(tp.segments.iter().all(|s| s.temperature == Some(220.0)));
     let stated = in_effect(&design_ir(&[temp(205.0), line()]), &with_start(profile("marlin"), &["M109 S220"])).unwrap();
     assert!(stated.segments.iter().filter(|s| !s.travel).all(|s| s.temperature == Some(205.0)));
-    assert!(matches!(in_effect(&ir("square"), &profile("marlin")), Err(CompleteError::NoNozzleTemperature)));
+    assert!(matches!(in_effect(&ir("square"), &profile("marlin")), Err(CompleteError::NoNozzleTemperature(_))));
 }
 ```
   Task 2's tests that use the `ender3` profile, whose start does not heat, get a start that does: `with_start` in
   `complete_file.rs`, and `conformance/stage1/klipper.profile.json` (Task 3) in `crates/cli/tests/compile.rs`. This is
   a change to tests of this plan, not to an old expectation.
 - [ ] **Step 2: Run them.** `cargo test -p dry-core --test complete_file`. Expected: the seven fail.
-- [ ] **Step 3: Implement** by cutting the segments into runs of equal temperature and fan and calling
-  `emit_gcode_resuming` once a run with one `ModalState`.
+- [ ] **Step 3: Implement** by cutting the segments into runs of equal temperature and fan and writing each run with
+  the existing `emit_span`, carrying the modal state from run to run.
 - [ ] **Step 4: Extend the Klipper check**: the vase case changes the fan and states a temperature, so its commands must
-  stand between the same moves in Klipper's reading as in the IR. Two more controls: the `M109` line removed; an `M106`
-  moved one move later.
+  stand between the same moves in Klipper's reading as in the IR. Two more controls, applied to the vase's file because
+  the square has neither command: the `M109` line removed; an `M106` moved one move later. That makes nine.
 - [ ] **Step 5: Run everything of Tasks 2–4 and open the pull request** with the title
   `feat(core): the nozzle temperature and the fan of a design are written (F34)`.
 
