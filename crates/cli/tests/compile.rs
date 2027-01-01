@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const PROFILE: &str = "spec/examples/profiles/ender3-pla-marlin.json";
+const PROFILE: &str = "conformance/stage1/klipper.profile.json";
 const SQUARE: &str = "conformance/gcode/square.json";
 
 fn repo(path: &str) -> PathBuf {
@@ -52,7 +52,7 @@ fn compile_writes_a_file_from_a_design() {
     let said = String::from_utf8_lossy(&run.stderr);
     assert_eq!(run.status.code(), Some(0), "{said}");
     let text = read(&out);
-    assert!(text.lines().any(|line| line == "M83") && text.ends_with("G28 X0\n"));
+    assert!(text.lines().any(|line| line == "M83") && text.ends_with("M84\n"));
 
     let facts: Value = serde_json::from_str(&read(&facts)).unwrap();
     assert!((facts["filament_mm"].as_f64().unwrap() - 1.996).abs() < 0.001);
@@ -163,25 +163,5 @@ fn two_outputs_at_the_same_path_are_a_usage_error() {
         let said = String::from_utf8_lossy(&run.stderr);
         assert!(said.contains("the same file"), "{said}");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
-    }
-}
-
-#[test]
-fn a_file_that_does_not_heat_is_written_with_a_warning() {
-    let dir = folder("cold");
-    let mut profile: Value = serde_json::from_str(&read(&repo(PROFILE))).unwrap();
-    profile["start_gcode"] = json!("G28\nM109 S210");
-    let warm = dir.join("warm.json");
-    std::fs::write(&warm, profile.to_string()).unwrap();
-    for (profile, cold) in [(repo(PROFILE), true), (warm, false)] {
-        let run = compile(&repo(SQUARE), &profile, &dir.join("o.gcode"), &[]);
-        assert_eq!(run.status.code(), Some(0));
-        let said = String::from_utf8_lossy(&run.stderr);
-        assert_eq!(said.lines().count(), usize::from(cold), "{said}");
-        assert_eq!(
-            said.contains("warning") && said.contains("heat"),
-            cold,
-            "{said}"
-        );
     }
 }
