@@ -45,6 +45,16 @@ pub struct FileMove {
     pub end: [Option<f64>; 3],
     pub filament: Option<f64>,
     pub feedrate: Option<f64>,
+    /// Of an arc. `None` for a straight move.
+    pub turn: Option<FileTurn>,
+}
+
+/// How an arc gets from its start to its end.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileTurn {
+    pub clockwise: bool,
+    /// From the start to the centre along X and Y, in mm. `None` is a value the machine state does not know.
+    pub to_centre: [Option<f64>; 2],
 }
 
 /// A move prints if it pushes filament and the head moves. `filament` is of all moves, so a prime in place counts and a
@@ -379,6 +389,10 @@ pub fn read_back(
                 end: one.end.map(known),
                 filament: known(one.filament),
                 feedrate: known(one.feedrate),
+                turn: one.turn.map(|turn| FileTurn {
+                    clockwise: turn.clockwise,
+                    to_centre: turn.to_centre.map(known),
+                }),
             });
         }
         if (first..=last).contains(&line) {
