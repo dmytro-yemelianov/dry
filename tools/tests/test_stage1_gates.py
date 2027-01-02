@@ -38,6 +38,8 @@ segments = [
 metrics = {"filament_length": 4.5, "extruding_distance": line + arc}
 
 if argv[0] == "simulate":
+    if wrong == "simulate fails":
+        sys.exit("error: simulate cannot read it")
     print(json.dumps(metrics))
     sys.exit()
 
@@ -52,6 +54,8 @@ profile = json.load(open(path("--profile")))
 modes = ["G90", "G21", "M83"]
 if wrong == "no M83":
     modes.remove("M83")
+if wrong.startswith("mode "):  # that line is another one, and the others stay where they are
+    modes[int(wrong.split()[1])] = "; not it"
 start, end = profile["start_gcode"], profile["end_gcode"]
 if wrong == "start":
     start = start[1:]
@@ -77,6 +81,18 @@ if wrong == "nothing prints":
     segments = [segment(low, high, 0.0)]
 if wrong == "extents":
     facts["extents"]["y"][1] = max(low[1], high[1])  # of the ends of the arc, not of its curve
+if wrong.startswith("extent "):
+    axis, bound = wrong.split()[1:]
+    facts["extents"][axis][int(bound)] += 0.01
+if wrong == "off filament":
+    facts["filament_mm"] += 0.00001
+if wrong == "off length":
+    facts["printed_length_mm"] += 0.00001
+if wrong == "many, sums":
+    facts["filament_mm"] += 0.00001
+    facts["printed_length_mm"] += 0.00001
+if wrong == "spline":
+    segments.append(segment(high, high, 0.0, kind="spline"))
 out = path("-o")
 open(out, "w").write("\\n".join(lines) + "\\n")
 open(path("--ir"), "w").write(json.dumps({"version": 0, "segments": segments}))
@@ -87,9 +103,14 @@ if wrong == "nothing prints":
     views = {view: ['<polyline class="travel"/>'] for view in views}
 if wrong.startswith("picture "):
     views[wrong.split()[1]].remove('<polyline class="print"/>')
+if wrong.startswith("more "):
+    views[wrong.split()[1]].append('<polyline class="print"/>')
+if wrong.startswith("no view "):
+    del views[wrong.split()[2]]
 if wrong != "no picture":
     groups = "".join(f'<g id="{view}">{"".join(parts)}</g>' for view, parts in views.items())
-    open(os.path.splitext(out)[0] + ".svg", "w").write(f'<svg xmlns="http://www.w3.org/2000/svg">{groups}</svg>')
+    end_tag = "" if wrong == "broken picture" else "</svg>"
+    open(os.path.splitext(out)[0] + ".svg", "w").write(f'<svg xmlns="http://www.w3.org/2000/svg">{groups}{end_tag}')
 '''
 
 
@@ -180,6 +201,55 @@ class Stage1Gates(unittest.TestCase):
 
     def test_no_picture_fails_gate_5(self):
         self.fails("no picture", 5, ["no picture"])
+
+    def test_each_mode_line_is_compared(self):
+        for n, mode in enumerate(("G90", "G21", "M83")):
+            with self.subTest(mode):
+                self.fails(f"mode {n}", 1, [f"not the '{mode}' of the mode lines"])
+
+    def test_each_bound_of_each_extent_is_compared(self):
+        for axis in "xyz":
+            for bound in (0, 1):
+                with self.subTest(axis=axis, bound=bound):
+                    self.fails(f"extent {axis} {bound}", 3, [f"extents in {axis}"])
+
+    def test_a_sum_may_be_off_by_half_a_millionth_for_each_segment(self):
+        self.fails("off filament", 3, ["filament_mm"])  # 5 segments
+        self.fails("off length", 3, ["printed_length_mm"])
+        code, lines = self.gates("many, sums")  # 105 segments
+        self.assertEqual(code, 0, lines)
+
+    def test_a_picture_without_a_view_or_with_an_element_too_many_fails_gate_5(self):
+        for view in ("above", "side"):
+            with self.subTest(view):
+                self.fails(f"no view {view}", 5, [f"no view {view}"])
+                self.fails(f"more {view}", 5, [view, "3 print elements"])
+
+    def test_a_check_that_cannot_be_made_is_not_one_that_holds(self):
+        for wrong, gate, says in (("broken picture", 5, "ParseError"), ("simulate fails", 3, "simulate cannot read")):
+            with self.subTest(wrong):
+                self.fails(wrong, gate, [says])
+
+    def test_a_spline_is_refused_and_not_passed_over(self):
+        code, lines = self.gates("spline")
+        self.assertEqual(code, 1)
+        for n in (3, 5):
+            self.assertTrue(lines[n].startswith("fails"), lines[n])
+            self.assertIn("spline", lines[n])
+
+    def test_no_design_is_a_fault(self):
+        (self.folder / "cases.json").write_text("[]")
+        with mock.patch.object(tool, "STAGE1", self.folder):
+            code, out, err = self.run_tool()
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("no design", err)
+
+    def test_a_wrong_call_is_a_fault(self):
+        for argv in ([], ["--klipper"], [self.dry, "--other"], [self.dry, "--local", "/source"],
+                     [self.dry, "--klipper", "--local"]):
+            with self.subTest(argv), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(tool.main(argv), 2)
+                self.assertIn("tools/stage1_gates.py DRY", err.getvalue())
 
     def test_a_refused_design_fails_gates_1_3_and_5_without_a_traceback(self):
         code, out, err = self.run_tool(wrong="refuses")
