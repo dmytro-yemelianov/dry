@@ -262,8 +262,9 @@ def compiled(dry, design, out):
         made.write_bytes(subprocess.run([sys.executable, str(path)], check=True, stdout=subprocess.PIPE).stdout)
         path = made
     ir, facts = out.with_suffix(".ir.json"), out.with_suffix(".facts.json")
+    # What it states about the design is no part of this comparison; what it refuses or warns of goes to stderr.
     subprocess.run([dry, "compile", str(path), "--profile", str(STAGE1 / "klipper.profile.json"), "-o", str(out),
-                    "--ir", str(ir), "--facts", str(facts)], check=True)
+                    "--ir", str(ir), "--facts", str(facts)], check=True, stdout=subprocess.DEVNULL)
     return ir_moves(json.loads(ir.read_text())), json.loads(facts.read_text())["design_lines"]
 
 

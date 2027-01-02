@@ -4,7 +4,9 @@ import contextlib
 import io
 import json
 import math
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -258,6 +260,31 @@ class KlipperEmitDiff(unittest.TestCase):
                       [(end, filament * 1.01, speed) for end, filament, speed in chords],
                       arc(radius=10.01)):  # which ends elsewhere too
             self.noticed(wanted, [wanted[0], *other, wanted[2]])
+
+    def test_what_compile_says_is_not_part_of_the_output(self):
+        with tempfile.TemporaryDirectory() as folder:
+            dry, said = Path(folder, "dry"), Path(folder, "said")
+            dry.write_text(f"""#!{sys.executable}
+import sys
+def path(flag):
+    return sys.argv[sys.argv.index(flag) + 1]
+open(path("--ir"), "w").write('{{"segments": []}}')
+open(path("--facts"), "w").write('{{"design_lines": [1, 2]}}')
+print("printed length: 1.000 mm")
+""")
+            dry.chmod(0o755)
+            # The process writes to file descriptor 1 itself, past `sys.stdout`.
+            sys.stdout.flush()
+            kept = os.dup(1)
+            with open(said, "w") as file:
+                os.dup2(file.fileno(), 1)
+                try:
+                    made = tool.compiled(str(dry), "design.json", Path(folder, "case.gcode"))
+                finally:
+                    os.dup2(kept, 1)
+                    os.close(kept)
+            self.assertEqual(made, ([], [1, 2]))
+            self.assertEqual(said.read_text(), "")
 
 
 if __name__ == "__main__":
