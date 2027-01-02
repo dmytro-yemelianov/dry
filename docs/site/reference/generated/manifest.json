@@ -23,7 +23,7 @@
     },
     "cliMain": {
       "path": "crates/cli/src/main.rs",
-      "sha256": "61f21566c01b0a2639b6a079022f03757d55fc05f5816e68e8c98851e1e43db1"
+      "sha256": "fcebb6ec2c75f660a57ba8673082a93603adb05b2cbd7b9aba10b63ac8810723"
     },
     "cliCookbook": {
       "path": "docs/15-cli-cookbook.md",
@@ -35,7 +35,7 @@
     },
     "profilesReports": {
       "path": "docs/11-profiles-and-reports.md",
-      "sha256": "a5d8ad3fc59b5cacbba83fba04ffc7f3aeeb843d83ffc023b575d4fc983d19d2"
+      "sha256": "a96707fa9f0d8446c14d6cb1a852618e0d993e35d91a05f0ae2396348143ab5c"
     },
     "supportMatrix": {
       "path": "docs/16-support-matrix.md",
@@ -45,7 +45,7 @@
   "dynamic": {
     "cliHelp": {
       "command": "cargo run -q -p dry-cli -- --help",
-      "sha256": "e8ed3558e324d1fbe861ac5eea1d530214dfebea0a9d83ef0b4f014e41d6ca87"
+      "sha256": "3d98523f0f131a85fa136c193913f02021e429cb40fd05ac3cc91cb8c0577cf1"
     }
   }
 }

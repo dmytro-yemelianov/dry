@@ -1,10 +1,11 @@
 //! A complete file for a printer: the start sequence of the profile, the modes, the motion of the design, the end
 //! sequence in the mode of `E` that the profile means. The start owns the cold start, the design owns the print: its
-//! nozzle temperature and its fan are written where they change. Whatever is written is read back through the machine
-//! state ([`crate::machine`]) before anyone gets it, so what a firmware makes of the file is known to be the design.
+//! nozzle temperature and its fan are written where they change, and until it has printed the printer waits for the
+//! nozzle before filament moves. Whatever is written is read back through the machine state ([`crate::machine`]) before
+//! anyone gets it, so what a firmware makes of the file is known to be the design.
 //!
-//! Nothing here sets the bed, selects a tool or tilts one: a design that needs another tool than the active one, or a
-//! tilted one, gets no file.
+//! Nothing here sets the bed, selects a tool or tilts one: a design that needs another tool than the active one, or
+//! states another orientation than (0, 0, 1), gets no file.
 
 use crate::emit::{
     emit_span, format_number as num, format_number_checked as num_checked, EmitParams,
@@ -12,7 +13,7 @@ use crate::emit::{
 };
 use crate::ir::{Segment, SegmentKind, Toolpath};
 use crate::machine::{
-    read, Distance, Event, Field, Firmware, Kind, Machine, Move, State, Stop, Tool, Value,
+    read, Distance, Event, Field, Firmware, Kind, Machine, Move, State, Stop, Tool, Value, Whose,
 };
 use crate::profile::{GcodeProcedure, Profile};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -24,8 +25,8 @@ const ROUNDING: f64 = 0.0000005;
 const MODES: [&str; 3] = ["G90", "G21", "M83"];
 const BEFORE: &str = "; design motion, written by Dry";
 const AFTER: &str = "; end of design motion";
-/// For an end that is written for absolute `E`. Without `G92 E0` its `G1 E-1` would pull back the whole print.
-const ABSOLUTE_E: [&str; 2] = ["M82", "G92 E0"];
+/// Before every end, for it may make `E` absolute itself: its `G1 E-1` would pull back the whole print.
+const FROM_ZERO: &str = "G92 E0";
 const AXES: [&str; 3] = ["X", "Y", "Z"];
 
 /// A file that [`read_back`] accepted.
@@ -196,8 +197,10 @@ fn compose(
 
     let mut lines = start;
     let mut machine = Machine::start(Some(firmware));
+    let mut waited = Waited::default();
     for line in &lines {
         machine.line(line);
+        waited.follow(line, machine.state(), firmware);
     }
     let relative = relative_e(machine.state(), firmware);
     for line in MODES.iter().chain(&[BEFORE]) {
@@ -205,13 +208,14 @@ fn compose(
         lines.push(line.to_string());
     }
     let first = lines.len() + 1;
-    let (motion, targets) = motion(toolpath, &params, &mut machine)?;
+    let (motion, targets) = motion(toolpath, &params, firmware, &mut machine, waited)?;
     lines.extend(motion);
     let design_lines = (first, lines.len());
     lines.push(AFTER.to_string());
     if !relative {
-        lines.extend(ABSOLUTE_E.map(str::to_string));
+        lines.push("M82".to_string());
     }
+    lines.push(FROM_ZERO.to_string());
     lines.extend(end);
     for line in &lines[design_lines.1..] {
         machine.line(line);
@@ -223,7 +227,7 @@ fn compose(
         .iter()
         .filter(|one| one.turn.is_some() && of_design.contains(&one.line));
     let mut warnings: Vec<_> = what_arcs_need(arcs.count(), firmware).into_iter().collect();
-    warnings.extend(still_hot(machine.state()));
+    warnings.extend(still_hot(machine.state(), firmware));
     let file = CompleteFile {
         lines,
         design_lines,
@@ -259,12 +263,18 @@ fn what_arcs_need(arcs: usize, firmware: Firmware) -> Option<String> {
 }
 
 /// The nozzles and the bed that the file is known to leave with a target above 0, and the command that turns each off.
-fn still_hot(state: &State) -> Vec<String> {
+fn still_hot(state: &State, firmware: Firmware) -> Vec<String> {
+    let after = match firmware {
+        Firmware::RepRapFirmware => {
+            ". This firmware runs `stop.g` after a job, or turns the heaters off if there is none"
+        }
+        _ => "",
+    };
     let hot = |what: &str, target, off: &str| {
         let celsius = known(target).filter(|celsius| *celsius > 0.0)?;
         Some(format!(
             "after the last line of the file the target of {what} is still {} °C. `{off}` in the end of the profile \
-             turns it off",
+             turns it off{after}",
             num(celsius)
         ))
     };
@@ -283,13 +293,40 @@ fn still_hot(state: &State) -> Vec<String> {
     active.into_iter().chain(others).chain(bed).collect()
 }
 
-/// The lines of the design. `machine` stands behind the line before them, and behind the last of them afterwards. A
-/// temperature or a fan that the machine does not hold already is written before its segment. Until the design has
-/// printed, the printer waits for the temperature. With them the nozzle target at each segment.
+/// The nozzles whose target the printer has waited for since it was set. The machine state does not hold it (ST-10).
+#[derive(Default)]
+struct Waited(Vec<Value<Tool>>);
+
+impl Waited {
+    /// `state` stands behind this line. An `M109` below `if`, or one that asks the state anything, may not run. Whatever
+    /// else changes a target leaves it 0 or unknown.
+    fn follow(&mut self, text: &str, state: &State, firmware: Firmware) {
+        for command in read(text, firmware).commands {
+            for one in &command.events {
+                let tool = match one.event {
+                    Event::SetNozzle(Whose::Active(_), _) => state.tool,
+                    Event::SetNozzle(Whose::Tool(tool), _) => tool.map(Tool::Number),
+                    _ => continue,
+                };
+                self.0.retain(|waited| *waited != tool);
+                if command.name == "M109" && one.when.is_empty() && state.block.is_none() {
+                    self.0.push(tool);
+                }
+            }
+        }
+    }
+}
+
+/// The lines of the design. `machine` and `waited` stand behind the line before them, and `machine` behind the last of
+/// them afterwards. A temperature or a fan that the machine does not hold already is written before its segment. Until the
+/// design has printed, the printer waits for the temperature, and before filament moves also for one that something else
+/// has set and nothing has waited for. With them the nozzle target at each segment.
 fn motion(
     toolpath: &Toolpath,
     params: &EmitParams,
+    firmware: Firmware,
     machine: &mut Machine,
+    mut waited: Waited,
 ) -> Result<(Vec<String>, Vec<Option<f64>>), CompleteError> {
     let fault = |error: crate::codec::CodecError| CompleteError::Emit(error.to_string());
     // A verbatim line may change either, so it ends a run.
@@ -300,16 +337,24 @@ fn motion(
     let mut targets = Vec::new();
     for run in toolpath.segments.chunk_by(same) {
         let (from, state) = (lines.len(), machine.state());
-        // For the segments that state none. Only a verbatim one changes it, and that is the last of its run.
-        let target = known(state.nozzle.of(state.tool));
-        targets.extend(run.iter().map(|_| target));
-        if let Some(celsius) = run[0].temperature {
+        let mut target = state.nozzle.of(state.tool);
+        if let Some(celsius) = run[0].temperature.or(known(target)) {
             let word = num_checked(celsius, "nozzle temperature").map_err(fault)?;
-            if state.nozzle.of(state.tool) != Value::Known(written(celsius)) {
+            let wanted = Value::Known(written(celsius));
+            let changes = run[0].temperature.is_some() && target != wanted;
+            // Before a travel it would heat for a target that the design may lower behind it. `M109 S` of Marlin and
+            // RepRapFirmware does not wait for the nozzle to cool.
+            let moves = run.iter().any(|one| one.filament.value() != 0.0);
+            let waits =
+                !printed && moves && written(celsius) > 0.0 && !waited.0.contains(&state.tool);
+            if changes || waits {
                 let command = if printed { "M104" } else { "M109" };
                 lines.push(format!("{command} S{word}"));
+                target = wanted;
             }
         }
+        // For the segments that state none. Only a verbatim one changes it, and that is the last of its run.
+        targets.extend(run.iter().map(|_| known(target)));
         if let Some(fan) = run[0].fan {
             if !(0.0..=1.0).contains(&fan) {
                 let what = format!("the fan is {fan}, and it goes from 0 to 1");
@@ -328,6 +373,9 @@ fn motion(
         lines.extend(of_run);
         for line in &lines[from..] {
             let (step, _) = machine.line(line);
+            if !printed {
+                waited.follow(line, machine.state(), firmware);
+            }
             printed = printed || step.moves.iter().any(prints);
         }
     }
@@ -398,8 +446,8 @@ impl Nozzle {
 /// firmware refuses or that ends the print while commands follow, [`CompleteError::NotHomed`],
 /// [`CompleteError::NoNozzleTemperature`] if no nozzle target above 0 is known at the first of these moves that pushes
 /// or pulls filament, or at a later one that pushes it,
-/// [`CompleteError::Empty`] if nothing prints, [`CompleteError::Firmware`], and [`CompleteError::Emit`] also for a tilted
-/// segment.
+/// [`CompleteError::Empty`] if nothing prints, [`CompleteError::Firmware`], and [`CompleteError::Emit`] also for a
+/// segment with another orientation than (0, 0, 1).
 pub fn read_back(
     lines: &[String],
     flavor: FirmwareFlavor,
@@ -567,13 +615,13 @@ fn both(a: [bool; 3], b: [bool; 3]) -> [bool; 3] {
     [0, 1, 2].map(|axis| a[axis] || b[axis])
 }
 
-/// The file has three axes, so no segment may be tilted.
+/// The file has three axes, so no segment may have another orientation than theirs.
 fn upright(toolpath: &Toolpath) -> Result<(), CompleteError> {
     for (n, segment) in toolpath.segments.iter().enumerate() {
         if let Some([i, j, k]) = segment.orientation.filter(|of| *of != [0.0, 0.0, 1.0]) {
             return Err(CompleteError::Emit(format!(
-                "segment {n} of the design is tilted: its orientation is ({i}, {j}, {k}), and the file has three axes, \
-                 so only (0, 0, 1) fits"
+                "segment {n} of the design has the orientation ({i}, {j}, {k}), and the file has three axes, so only \
+                 (0, 0, 1) fits"
             )));
         }
     }

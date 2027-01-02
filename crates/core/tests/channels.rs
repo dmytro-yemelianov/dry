@@ -7,8 +7,8 @@
 #![allow(deprecated)]
 
 use dry_core::{
-    emit, resolve, simulate, verify, Contracts, Design, EmitParams, ResolveParams, SegmentKind,
-    Time,
+    emit, resolve, simulate, verify, Contracts, Design, EmitParams, Length, ResolveParams,
+    SegmentKind, Time,
 };
 
 fn design(ops: &str) -> Design {
@@ -202,6 +202,46 @@ fn cold_extrusion_is_flagged_below_min_temp() {
         .findings
         .iter()
         .any(|f| f.rule == "cold-extrusion"));
+}
+
+/// The nozzle pushes filament in an `unretract` as it does in a print, though it lays nothing down.
+#[test]
+fn a_cold_unretract_is_cold_extrusion_and_a_retraction_is_not() {
+    let c = Contracts {
+        min_temp: Some(170.0),
+        ..Contracts::default()
+    };
+    let said = |heat: &str, op: &str| {
+        let ops = format!(
+            r#"[{{"op":"geometry","width":0.6,"height":0.2}},{heat}{{"op":"move","x":0,"y":0,"z":0.2}},
+                {{"op":"{op}","distance":2,"speed":1800}}]"#
+        );
+        let tp = resolve(&design(&ops), &ResolveParams::default());
+        assert!(tp.segments[1].filament.value() != 0.0 && tp.segments[1].volume.value() == 0.0);
+        let report = verify(&tp, &c);
+        let cold = report
+            .findings
+            .iter()
+            .filter(|f| f.rule == "cold-extrusion");
+        let said: Vec<_> = cold.map(|f| (f.segment, f.message.clone())).collect();
+        assert_eq!(report.ok(), said.is_empty());
+        said
+    };
+    let at = |celsius: u32| format!(r#"{{"op":"temperature","nozzle":{celsius}}},"#);
+    for (heat, got) in [(at(169), "169"), (at(0), "0"), (String::new(), "unset")] {
+        let wanted = format!("extruding at nozzle temperature {got} (< 170 °C)");
+        assert_eq!(said(&heat, "unretract"), [(Some(1), wanted)]);
+        assert!(said(&heat, "retract").is_empty(), "{got}");
+    }
+    assert!(said(&at(170), "unretract").is_empty());
+
+    // What has volume stays judged, also where nobody says how much filament it takes.
+    let ops = r#"[{"op":"geometry","width":0.6,"height":0.2},{"op":"extruder","on":true},
+        {"op":"move","x":0,"y":0,"z":0.2},{"op":"move","x":10,"y":0,"z":0.2}]"#;
+    let mut tp = resolve(&design(ops), &ResolveParams::default());
+    tp.segments[1].filament = Length::ZERO;
+    let report = verify(&tp, &c);
+    assert!(report.findings.iter().any(|f| f.rule == "cold-extrusion"));
 }
 
 #[test]

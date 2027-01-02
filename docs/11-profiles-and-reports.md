@@ -169,7 +169,7 @@ are warnings.
 | `max-flow` | error | volumetric flow exceeds the ceiling, on a move that deposits along a path | `material.max_volumetric_flow_mm3_s` |
 | `speed` | error | an extruding feedrate is outside the allowed range | `machine.feedrate_range` |
 | `monotonic-z` | error | Z decreases where it must be non-decreasing, at the end of a move or anywhere along a spline | `process.monotonic_z` |
-| `cold-extrusion` | error | extruding below the minimum nozzle temperature, in a `G0` as well | `material.min_nozzle_temperature_c` |
+| `cold-extrusion` | error | pushing filament below the minimum nozzle temperature, in a `G0` or an authored `unretract` as well | `material.min_nozzle_temperature_c` |
 | `retraction-distance` | error | a **pure** (stationary) retraction distance exceeds the limit | `process.max_retraction_distance` |
 | `retraction-speed` | error | a **pure** (stationary) retraction/unretraction speed exceeds the limit | `process.max_retraction_speed` |
 | `travel-without-retraction` | **warning** | a travel run exceeds the allowed distance without a retraction | `process.max_travel_without_retraction` |
@@ -343,7 +343,8 @@ so neither distinguishes rows 1 and 2. The **geometric length** does, and the ru
   ceiling — and scoring it as a bead compares its volume against `length × width × height = 0`.
   `max-flow` deliberately does *not* also require `travel: false`: OrcaSlicer writes its purge lines as
   `G0` with an `E` word, and material pushed out that fast is a real flow event whatever the producer
-  called the move. `cold-extrusion` does not require it either: a `G0` pushes cold filament like a `G1`.
+  called the move. `cold-extrusion` does not require it either: a `G0` pushes cold filament like a `G1`. Nor does it
+  require a volume: an authored `unretract` has none and pushes filament all the same.
 - **A move from an unknown position** (`G1 X10 Y0 Z0.2 E50` as the first line of a file) has a path, but
   its length is unknown; a move before the first `F` has no known feedrate. The rules that need them report
   `not-checked`, see above. A prime or a retraction in place needs no position and gets no such warning.

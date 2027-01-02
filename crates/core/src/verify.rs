@@ -1662,8 +1662,10 @@ where
         if let Some(min) = c.min_temp {
             // an extruding move below the minimum nozzle temperature (or with none set) is cold extrusion.
             // `travel` does not exempt it, for the reason `max-flow` gives above: firmware drives the
-            // filament of a `G0` with an `E` word like any other.
-            if s.volume.value() > 0.0 && s.temperature.map(|t| t < min).unwrap_or(true) {
+            // filament of a `G0` with an `E` word like any other. Nor does a volume of 0: an authored
+            // unretract has none and pushes filament all the same (F33). A retraction pushes none.
+            let pushes = s.filament.value() > 0.0 || s.volume.value() > 0.0;
+            if pushes && s.temperature.map(|t| t < min).unwrap_or(true) {
                 let got = s
                     .temperature
                     .map(|t| format!("{t}"))

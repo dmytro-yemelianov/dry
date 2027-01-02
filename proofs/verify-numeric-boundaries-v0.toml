@@ -166,7 +166,12 @@ hash_mode = "file"
 # axes, an arc along its curve, and carries no tolerance. The first layer keeps its margin of 1e-4 mm; the checks
 # left open on it are dropped only for a layer lower by at least that. The gate of the optimiser reads the
 # findings of the same rules and adds no predicate of its own.
-sha256 = "03b4ca325a3ff51a29621d8af319d041cf8ca4451181ef5b005ed70ee385b1da"
+#
+# Re-pinned 2027-01-02 for #458. **This does change rule behaviour**: `cold-extrusion` also judges a segment that pushes
+# filament and has no volume, which an authored `unretract` is (F33). An import has a volume wherever it has positive
+# filament, so its findings stay. The rule is not tolerance-bearing: `filament > 0` is an exact comparison beside
+# `volume > 0`. No epsilon, constant or boundary `operation` text moved.
+sha256 = "289d565d1773057aae5b38ca8f6051e8bb49d5f94c6f4ec9353af18efb98dc91"
 
 [[source]]
 # The collision rule lives in its own file and is not wired into `Report`; pinning it keeps its

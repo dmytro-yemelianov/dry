@@ -487,9 +487,11 @@ enum Cmd {
     /// The nozzle temperature and the fan of the design are written before the first move that they hold for, so what the
     /// design states after its last move, dwell or verbatim line is not written, and each such operation is named on
     /// stderr: cooling down and stopping the fan is for the end of the profile. The start of the profile heats the bed, and
-    /// the nozzle if the design states no temperature. It also homes X, Y and Z and selects the tool: without that there is
-    /// no file, nor for a design that needs another tool than the active one or a tilted one. The end of the profile runs
-    /// with absolute `E` from 0, unless the start leaves `E` relative.
+    /// the nozzle if the design states no temperature. Until the design has printed, the printer waits for the nozzle
+    /// (`M109`) before filament moves, also if the start only sets it. The start also homes X, Y and Z and selects the tool:
+    /// without that there is no file, nor for a design that needs another tool than the active one or states another
+    /// orientation than (0, 0, 1). The end of the profile counts `E` from 0, and runs with absolute `E` unless the start
+    /// leaves it relative.
     ///
     /// The design is also verified against the limits of the profile, as `dry verify` does, with the temperatures that are
     /// in effect in the file. The start and the end of the profile are not verified. An error writes nothing, exit code 1;
@@ -497,8 +499,9 @@ enum Cmd {
     /// that the file leaves on.
     ///
     /// It also draws a picture of what the written file will draw, from above and from the side, out of the moves that
-    /// were read back. Without `--picture` it replaces only a picture that it drew itself. No output may be the design or
-    /// the profile itself. Either ends the run with exit code 2 before anything is read.
+    /// were read back. Without `--picture` it replaces only a picture that it drew itself, which it knows by a comment in
+    /// the file: one that was edited since is replaced too. Another file there ends the run with exit code 2 before anything
+    /// is read, and so does an output that is the design or the profile itself.
     ///
     /// On success it prints the printed length, the filament and the time of the design, the extent of its moves that
     /// print, and where the picture is. Travels reach further than the extent, so it is not all the room that the head
