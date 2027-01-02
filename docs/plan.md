@@ -48,7 +48,7 @@ awkward on purpose: the number does not say how often a real file is affected, o
 
 A finding is repaired if it is `fixed` in [findings.md](findings.md) **and** no wrong answer belongs to it any more. One that is not
 measured rests on its test alone. A `repair` step is done if its findings, those it began with included, are repaired and its cards merged.
-A `stage` step is done when every gate of stage 1 is built, their CI step passed on main and its cards are merged.
+A `stage` step is done when every gate of stage 1 is built, has run on main in a CI step that passed, and its cards are merged.
 A step that `waits` is set aside: it is neither now nor next.
 
 Moved since the start: none.

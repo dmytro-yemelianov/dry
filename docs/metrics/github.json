@@ -1,5 +1,5 @@
 {
- "collected_at": "2027-01-02T02:54Z",
+ "collected_at": "2027-01-02T03:01Z",
  "pull_requests": {
   "397": {
    "opened": "2026-12-28T23:46:16Z",
@@ -3128,6 +3128,12 @@
  "main_ci": {
   "commit": "07414520ed50",
   "gates": "success",
+  "built": [
+   1,
+   2,
+   3,
+   5
+  ],
   "jobs": {
    "TypeScript SDK (build + reproduces the oracle)": "success",
    "archived cloud feasibility spike (workers-rs wasm32 build)": "success",
