@@ -24,7 +24,7 @@ filler and gate 4) is written after step 0 shows that the X1C takes such a file.
 **Decided by the owner on 2027-01-02, while this plan ran:** the plan page must show stage 1, and the card tools must
 stop guessing. Task 7 gives the gates a name that the page can read. Task 8 makes `docs/plan.md` show stage 1, what is
 now and what waits. Task 9 repairs three things in the card tools that cost this plan checks and review rounds. Tasks 8
-and 9 change `tools/metrics.py` and `tools/card.py`. Targets, the steps of the repairs and their findings stay as they are.
+and 9 change `tools/metrics.py` and `tools/card.py`. Task 10 repairs what the final review of the whole plan found. Targets, the steps of the repairs and their findings stay as they are.
 
 **Step 0 runs beside this plan and needs no task here.** It waits for the maker's exported file. The tool is ready:
 `.stos/spike-bambu/from_export.py EXPORT MOTION IR OUT` refuses unless the export's own start and end are reproduced from
@@ -38,7 +38,9 @@ its templates, and `.stos/spike-bambu/check.py` reads the result back without Dr
   that changes an expectation it wrote itself in an earlier commit puts the change in a commit of its own with the
   `Test-change:` trailer, as `docs/workflow.md` asks (#438 did, in f337cbe7). Tasks 8 and 9 change the tools of the
   plan and of the cards on the owner's decision, so a test of `tools/tests/` found on main may have to change: each such
-  change goes into a commit of its own with the trailer. No expectation of the engine changes.
+  change goes into a commit of its own with the trailer. No expectation of the engine changes. Task 10 refuses files that
+  Tasks 2 to 6 accepted, so tests of `dry compile` whose start does not home, for example, get another start: in a commit
+  of its own with the trailer too.
 - Clean room (`docs/CLEANROOM.md`): no slicer source is read to write Dry code, and no vendor text goes into Dry's code,
   profiles or releases.
 - One card at a time, through `tools/card.py` as `docs/workflow.md` says. `crates/core` and `conformance/` go to
@@ -779,3 +781,91 @@ of its card or of its pull request. The guards say that `card.py check` does not
 - [ ] **Step 4: Run** both test files and `python3 tools/metrics.py check`. Expected: pass, exit 0.
 - [ ] **Step 5: Open the pull request** with the title
   `tools: a card does not guess its pull request number, and a check waits for a machine that is ready`.
+
+### Task 10: What the final review found at the edges of `dry compile`
+
+**Owner:** `kernel-engineer`. **Card slug:** `compile-edges`.
+
+The final review of the plan found the design's motion, filament, temperature and fan right in every file it made, and six
+faults around them. Each is silent today. This card is the one repair of that review; what is not listed here is a row of
+`docs/findings.md` or belongs to the next plan.
+
+**Files:**
+- Modify: `crates/core/src/complete.rs`, `crates/cli/src/main.rs`, `crates/cli/src/picture.rs`
+- Modify: `README.md`, `crates/cli/README.md`, `docs/14-known-limitations.md`, `docs/16-support-matrix.md`,
+  `docs/system.md`, `docs/findings.md`, `docs/status.md`, `docs/metrics/records.json`
+- Written by tools: `docs/metrics.md`, `docs/plan.md`, `docs/site/reference/generated/`
+- Test: `crates/core/tests/complete_file.rs`, `crates/cli/tests/compile.rs`
+
+**Interfaces:**
+- Produces: `CompleteFile.warnings: Vec<String>`, in the order of the file: what the reader of a good file must know. The
+  CLI prints each on stderr as `warning: PROFILE: TEXT`, writes the files and exits 0.
+- Produces: `CompleteError::NotHomed`, with the axes that no command homed.
+
+**Pinned, refusals** (exit 1, nothing written, the old files stay):
+- **Homing.** At the first move of the design, X, Y and Z have each been homed by an earlier line of the file, a verbatim
+  line of the design included. Otherwise the message names the axes and says to put `G28` in the start of the profile.
+  What is refused today for an unknown value (a start with a macro, F109) keeps its message, so this check comes after the
+  comparison of that move.
+- **Tool.** Where a segment states a tool, the machine state knows the active tool and it is that one. Otherwise the
+  message names both and says that Dry writes no tool change (F34) and that the start has to select the tool.
+- **Tilt.** A segment whose orientation is stated and is not exactly (0, 0, 1) is refused: the file has three axes.
+
+**Pinned, the end of the file:**
+- The end of the profile runs in the mode of `E` that the profile means, not in the design's `M83`. If the start is known
+  to leave `E` relative, nothing is added. Otherwise `M82` and `G92 E0` stand between `; end of design motion` and the end.
+- Why `G92 E0`, and why also for a start that says nothing: of the 635 ends of `conformance/profiles`, 95 move another
+  amount of filament under `M83` than under these two lines. All 95 are of profiles whose start says `M82` or nothing, and
+  that are written for absolute `E`; `G92 E10` and `G1 E7` pull 3 mm there and push 7 mm today. `M82` alone would leave
+  `E` at the sum of the print, and `G1 E-1` would pull back all of it.
+- `G90` and `G21` stay in force for the end, as a slicer leaves them. No start of the catalogue leaves `G91` or `G20`.
+
+**Pinned, warnings:**
+- **Arcs.** The design's moves, as read back, hold an arc, and the firmware is Klipper: how many, that Klipper runs
+  `G2` and `G3` only with a `[gcode_arcs]` section in `printer.cfg`, and that without it the arcs are missing and the move
+  after each starts elsewhere. On Marlin the same with `ARC_SUPPORT`, which is on by default and which small boards turn
+  off. None on RepRapFirmware.
+- **Heaters.** After the last line of the file a nozzle or bed target above 0 is known: which, how hot, and the command that
+  turns it off. An unknown target gives no warning.
+- **Filament.** The design brings its own `resolve_params` and its filament diameter is not the profile's: both numbers, and
+  that the design's is used. This one is of the CLI.
+
+**Pinned, the user's files:**
+- The design and the profile join the comparison of paths: no output may be one of them. Exit 2 before anything is read, like
+  two outputs at one place.
+- A picture that Dry draws holds a comment, `<!-- drawn by dry compile -->`. The default picture, `OUT` with the extension
+  `svg`, never replaces a file without it: exit 2 before anything is read, with a message that names the file, `--picture`
+  and `--no-picture`. A path given with `--picture` is replaced like `--out`.
+- Standard output gains the line `picture: PATH` when a picture was written.
+
+**Pinned, the docs:**
+- `README.md`, `crates/cli/README.md` and `docs/16` say what `dry compile` does today, that gates 1, 2, 3 and 5 hold, and that
+  nothing has been printed yet. The quickstart has a `dry compile` command that works from the root of the repository, and
+  says how a design of the Python SDK gets there. Run what you write.
+- `docs/14` names what a file of `dry compile` takes for granted: the sections and build options of arcs, that no built-in
+  command is replaced, that factors and offsets have their power-on values. `conformance/machine-model/README.md` has the
+  list. It says that `SET_GCODE_OFFSET X=0 Y=0 Z=0` also clears a `Z` offset the user tuned, and that an end that moves
+  filament more than once should state `M82` or `M83`.
+- `docs/findings.md`: a row, `fixed` with this card, for each of the six faults (arcs, files, the mode of `E` at the end,
+  tool, homing, `README.md`), and its number in `escaped` of the card that brought it in. Open rows of the kind `gap`: a
+  design's unknown fields are ignored (`{"op":"temperature","nozzle":215,"bed":60}` says nothing about the bed);
+  `dry verify` rejects the `--ir` of an accepted design whose start does the heating; the `dry-check-*` folders of
+  `tools/check_all.py` are never removed. F109 also says that the refusal names the value and not the line that lost it
+  (`M862.3` in the start, 73 starts of the catalogue).
+- `docs/system.md`: the requirement comes first, as always.
+
+- [ ] **Step 1: Write the failing tests.** In `complete_file.rs`, each for the firmwares it concerns: a start without `G28`,
+  and with `G28 X Y`, is refused and names the axes, and a verbatim `G28` of the design counts; a tool that the start did
+  not select is refused, before the first move and after it, and the one it did select passes; a tilted segment is refused;
+  the end `G92 E10`, `G1 E7` pulls 3 mm behind a start with `M82` and behind one that says nothing, and runs as it stands
+  behind one with `M83`; an arc warns on Klipper and Marlin and not on RepRapFirmware, and a straight design does not; the
+  end `M84` warns of both heaters, and an end that turns them off does not. Also the test that no card has: `ACTIVATE_EXTRUDER`
+  of Klipper in the design. In `compile.rs`: an output at the place of the design and of the profile; a default picture over
+  a foreign `.svg`, and over one of Dry's own; the line `picture:`; the two diameters.
+- [ ] **Step 2: Run them** and keep the output. Expected: every one fails for its own reason.
+- [ ] **Step 3: Implement.** Starts of older tests that do not home change in a commit of their own with the
+  `Test-change:` trailer.
+- [ ] **Step 4: Run** the tests of both crates, `python3 tools/stage1_gates.py DRY --klipper --local KLIPPER`, and
+  `npm run reference` in `docs/site` if a listed source changed. Expected: pass; gates 1, 2, 3 and 5 hold.
+- [ ] **Step 5: Open the pull request** with the title
+  `fix: dry compile homes, ends as the profile means, and keeps your files`.
