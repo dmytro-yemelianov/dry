@@ -443,7 +443,7 @@ def figures(d):
         add("Quality", name, f"{len(ids)}" + (f" ({', '.join(ids)})" if ids else ""))
     if len(merged) > LAST:   # against the state just before the latest cards
         change = len(bad) - merged[-LAST - 1]["open_defects"]
-        add("Quality", f"Change of that number over the {n}", f"{change:+d}", "below 0", change < 0 or not bad)
+        add("Quality", f"Change of the number of open defects over the {n}", f"{change:+d}", "below 0", change < 0 or not bad)
     unproved = [f["id"] for f in d["findings"] if f["state"] == "open" and f["id"] not in bad]
     add("Quality", "Other open findings (gaps, tests, not reproduced)", str(len(unproved)))
     add("Quality", "Fixed findings", str(sum(f["state"] == "fixed" for f in d["findings"])))

@@ -455,9 +455,9 @@ class Figures(unittest.TestCase):
         old = d["github"]["pull_requests"]["11"]
         for before, want in ((2, ("-1", "below 0", True)), (1, ("+0", "below 0", False)), (0, ("+1", "below 0", False))):
             old["open_defects"] = before
-            self.assertEqual(figure(d, "Change of that"), want)
+            self.assertEqual(figure(d, "Change of the number of open defects"), want)
         d["findings"], old["open_defects"] = [], 0
-        self.assertEqual(figure(d, "Change of that"), ("+0", "below 0", True))   # none left is good as well
+        self.assertEqual(figure(d, "Change of the number of open defects"), ("+0", "below 0", True))   # none left is good as well
 
     def test_found_fixed_and_brought_in_with_sums_of_the_latest_cards(self):
         d = self.six()
@@ -495,7 +495,7 @@ class Figures(unittest.TestCase):
         self.assertIn("| #10 | #11 | 15 | 2 | 40 min | 25 min | 2 |", metrics.render(data()))
 
     def test_no_change_is_claimed_without_enough_cards(self):
-        self.assertFalse([f for f in metrics.figures(data()) if f[1].startswith("Change of that")])
+        self.assertFalse([f for f in metrics.figures(data()) if f[1].startswith("Change of the number of open defects")])
 
     def test_a_job_that_does_not_block_is_named_and_a_skipped_one_is_not(self):
         self.assertEqual(figure(data(), "Jobs of ci.yml"), ("1: klipper (x)", "0", False))
