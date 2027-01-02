@@ -83,6 +83,8 @@ open(path("--ir"), "w").write(json.dumps({"version": 0, "segments": segments}))
 open(path("--facts"), "w").write(json.dumps(facts))
 views = {view: ['<polyline class="travel"/>', '<polyline class="print"/>', '<polyline class="print"/>',
                 '<polyline class="sequence dashed"/>'] for view in ("above", "side")}
+if wrong == "nothing prints":
+    views = {view: ['<polyline class="travel"/>'] for view in views}
 if wrong.startswith("picture "):
     views[wrong.split()[1]].remove('<polyline class="print"/>')
 if wrong != "no picture":
