@@ -20,10 +20,10 @@ pub use read::read;
 pub use state::{Kind, Move, PerTool, State, Step};
 pub use unnamed::Machine;
 #[allow(unused_imports)]
-// `Tool` is for the example, which has its own copy of this module, the others for `complete.rs`
+// For `complete.rs`. The example, which has its own copy of this module, uses `Tool` only
 pub use {
     event::{Event, Stop},
-    state::{Field, Tool},
+    state::{Distance, Field, Tool},
 };
 
 /// Why a value is unknown: the words of the table, or [`FIRMWARES_DIFFER`].

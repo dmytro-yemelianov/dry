@@ -1,16 +1,19 @@
 //! A complete file for a printer: the start sequence of the profile, the modes, the motion of the design, the end
-//! sequence. The start owns the cold start, the design owns the print: its nozzle temperature and its fan are written
-//! where they change. Whatever is written is read back through the machine state ([`crate::machine`]) before anyone gets it, so
-//! what a firmware makes of the file is known to be the design.
+//! sequence in the mode of `E` that the profile means. The start owns the cold start, the design owns the print: its
+//! nozzle temperature and its fan are written where they change. Whatever is written is read back through the machine
+//! state ([`crate::machine`]) before anyone gets it, so what a firmware makes of the file is known to be the design.
 //!
-//! The tool and the orientation of a segment are not written, and nothing here sets the bed.
+//! Nothing here sets the bed, selects a tool or tilts one: a design that needs another tool than the active one, or a
+//! tilted one, gets no file.
 
 use crate::emit::{
     emit_span, format_number as num, format_number_checked as num_checked, EmitParams,
     FirmwareFlavor, ModalState, SplineFlatteningIterator,
 };
 use crate::ir::{Segment, SegmentKind, Toolpath};
-use crate::machine::{read, Event, Field, Firmware, Kind, Machine, Move, State, Stop, Value};
+use crate::machine::{
+    read, Distance, Event, Field, Firmware, Kind, Machine, Move, State, Stop, Tool, Value,
+};
 use crate::profile::{GcodeProcedure, Profile};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::fmt;
@@ -21,6 +24,8 @@ const ROUNDING: f64 = 0.0000005;
 const MODES: [&str; 3] = ["G90", "G21", "M83"];
 const BEFORE: &str = "; design motion, written by Dry";
 const AFTER: &str = "; end of design motion";
+/// For an end that is written for absolute `E`. Without `G92 E0` its `G1 E-1` would pull back the whole print.
+const ABSOLUTE_E: [&str; 2] = ["M82", "G92 E0"];
 const AXES: [&str; 3] = ["X", "Y", "Z"];
 
 /// A file that [`read_back`] accepted.
@@ -33,6 +38,8 @@ pub struct CompleteFile {
     pub moves: Vec<FileMove>,
     /// Of the design's motion, as read back from the file. Millimetres.
     pub facts: FileFacts,
+    /// What the reader of a good file must know, in the order of the file.
+    pub warnings: Vec<String>,
 }
 
 /// A move as the machine makes it, in mm and mm/min. `None` is a value the machine state does not know. It occurs only
@@ -89,6 +96,8 @@ pub enum CompleteError {
         what: String,
     },
     Emit(String),
+    /// Before the first move of the design no command of the file homes these axes.
+    NotHomed(Vec<&'static str>),
     /// Where filament moves first, or is pushed later, no nozzle target above 0 is known. Why: what the target is and since
     /// when, or the command that left it unknown.
     NoNozzleTemperature(String),
@@ -114,6 +123,16 @@ impl fmt::Display for CompleteError {
             ),
             Self::ReadBack { line, what } => write!(f, "line {line} of the file: {what}"),
             Self::Emit(what) => write!(f, "the motion cannot be written: {what}"),
+            Self::NotHomed(axes) => write!(
+                f,
+                "no command homes {} before the first move of the design, so the printer does not know where that is. \
+                 Put `G28` in the start of the profile",
+                match axes.as_slice() {
+                    [] => String::new(),
+                    [one] => one.to_string(),
+                    [others @ .., last] => format!("{} and {last}", others.join(", ")),
+                }
+            ),
             Self::NoNozzleTemperature(why) => write!(
                 f,
                 "nothing is known to heat the nozzle where filament moves: {why}. State a temperature above 0 in the design \
@@ -176,35 +195,101 @@ fn compose(
     };
 
     let mut lines = start;
-    lines.extend(MODES.iter().chain(&[BEFORE]).map(|line| line.to_string()));
-    let first = lines.len() + 1;
     let mut machine = Machine::start(Some(firmware));
     for line in &lines {
         machine.line(line);
     }
-    let (motion, targets) = motion(toolpath, &params, machine)?;
+    let relative = relative_e(machine.state(), firmware);
+    for line in MODES.iter().chain(&[BEFORE]) {
+        machine.line(line);
+        lines.push(line.to_string());
+    }
+    let first = lines.len() + 1;
+    let (motion, targets) = motion(toolpath, &params, &mut machine)?;
     lines.extend(motion);
     let design_lines = (first, lines.len());
     lines.push(AFTER.to_string());
+    if !relative {
+        lines.extend(ABSOLUTE_E.map(str::to_string));
+    }
     lines.extend(end);
+    for line in &lines[design_lines.1..] {
+        machine.line(line);
+    }
 
     let (moves, facts) = read_back(&lines, flavor, toolpath, design_lines)?;
+    let of_design = first..=design_lines.1;
+    let arcs = moves
+        .iter()
+        .filter(|one| one.turn.is_some() && of_design.contains(&one.line));
+    let mut warnings: Vec<_> = what_arcs_need(arcs.count(), firmware).into_iter().collect();
+    warnings.extend(still_hot(machine.state()));
     let file = CompleteFile {
         lines,
         design_lines,
         moves,
         facts,
+        warnings,
     };
     Ok((file, targets))
 }
 
-/// The lines of the design, where `machine` stands behind the line before them. A temperature or a fan that the machine
-/// does not hold already is written before its segment. Until the design has printed, the printer waits for the
-/// temperature. With them the nozzle target at each segment.
+/// Whether `E` is known to be relative. On Klipper `G91` makes it so too.
+fn relative_e(state: &State, firmware: Firmware) -> bool {
+    let relative = Value::Known(Distance::Relative);
+    state.e_mode == relative || firmware == Firmware::Klipper && state.distance == relative
+}
+
+/// What a printer needs for the arcs of a design, if it may not have it.
+fn what_arcs_need(arcs: usize, firmware: Firmware) -> Option<String> {
+    let needs = match firmware {
+        _ if arcs == 0 => return None,
+        Firmware::Klipper => {
+            "Klipper runs `G2` and `G3` only with a `[gcode_arcs]` section in `printer.cfg`"
+        }
+        Firmware::Marlin => {
+            "Marlin runs `G2` and `G3` only if it is built with `ARC_SUPPORT`, which is on by default and which small \
+             boards turn off"
+        }
+        Firmware::RepRapFirmware => return None,
+    };
+    Some(format!(
+        "arcs in the design: {arcs}. {needs}. Without it the arcs are missing, and the move after each starts elsewhere"
+    ))
+}
+
+/// The nozzles and the bed that the file is known to leave with a target above 0, and the command that turns each off.
+fn still_hot(state: &State) -> Vec<String> {
+    let hot = |what: &str, target, off: &str| {
+        let celsius = known(target).filter(|celsius| *celsius > 0.0)?;
+        Some(format!(
+            "after the last line of the file the target of {what} is still {} °C. `{off}` in the end of the profile \
+             turns it off",
+            num(celsius)
+        ))
+    };
+    let active = hot("the nozzle", state.nozzle.of(state.tool), "M104 S0");
+    let others = (state.nozzle.tools.iter())
+        .filter(|(tool, _)| state.tool != Value::Known(Tool::Number(*tool)))
+        .filter_map(|(tool, target)| {
+            let tool = num(*tool);
+            hot(
+                &format!("the nozzle of tool {tool}"),
+                *target,
+                &format!("M104 T{tool} S0"),
+            )
+        });
+    let bed = hot("the bed", state.number(Field::Bed), "M140 S0");
+    active.into_iter().chain(others).chain(bed).collect()
+}
+
+/// The lines of the design. `machine` stands behind the line before them, and behind the last of them afterwards. A
+/// temperature or a fan that the machine does not hold already is written before its segment. Until the design has
+/// printed, the printer waits for the temperature. With them the nozzle target at each segment.
 fn motion(
     toolpath: &Toolpath,
     params: &EmitParams,
-    mut machine: Machine,
+    machine: &mut Machine,
 ) -> Result<(Vec<String>, Vec<Option<f64>>), CompleteError> {
     let fault = |error: crate::codec::CodecError| CompleteError::Emit(error.to_string());
     // A verbatim line may change either, so it ends a run.
@@ -303,16 +388,18 @@ impl Nozzle {
 /// segments of the toolpath: the kind, each end coordinate, the filament, the feedrate, the start where it is
 /// known, and of an arc the direction, the centre and whether it goes round. At each of them the nozzle target and
 /// the fan are those that the segment states, as the file has them: the temperature with 6 decimals, the fan in 255
-/// parts. Of these moves everything has to be known but the start of the first. After them the modes, the offsets
-/// and the factors have to be what they were before, for the end sequence relies on them.
+/// parts. The tool that it states is the active one. Of these moves everything has to be known but the start of the
+/// first, and before that each axis is homed. After them the modes, the offsets and the factors have to be what they
+/// were before, for the end sequence relies on them.
 ///
 /// # Errors
 ///
 /// [`CompleteError::ReadBack`] for the first difference, [`CompleteError::Refused`] for a command anywhere that the
-/// firmware refuses or that ends the print while commands follow,
+/// firmware refuses or that ends the print while commands follow, [`CompleteError::NotHomed`],
 /// [`CompleteError::NoNozzleTemperature`] if no nozzle target above 0 is known at the first of these moves that pushes
 /// or pulls filament, or at a later one that pushes it,
-/// [`CompleteError::Empty`] if nothing prints, [`CompleteError::Firmware`] and [`CompleteError::Emit`].
+/// [`CompleteError::Empty`] if nothing prints, [`CompleteError::Firmware`], and [`CompleteError::Emit`] also for a tilted
+/// segment.
 pub fn read_back(
     lines: &[String],
     flavor: FirmwareFlavor,
@@ -320,6 +407,7 @@ pub fn read_back(
     design_lines: (usize, usize),
 ) -> Result<(Vec<FileMove>, FileFacts), CompleteError> {
     let firmware = firmware(flavor)?;
+    upright(toolpath)?;
     let mut machine = Machine::start(Some(firmware));
     let (first, last) = design_lines;
     if first == 0 || first > lines.len() || last > lines.len() {
@@ -331,7 +419,7 @@ pub fn read_back(
     let mut before = machine.state().clone();
     // Since which line each of them is not as the design found it.
     let mut changed = [None; 13];
-    let mut before_first = true;
+    let (mut before_first, mut homed) = (true, [false; 3]);
     let mut moves = Vec::new();
     let mut printed = Printed::default();
     let (mut nozzle, mut filament_moved) = (Nozzle::of(machine.state()), false);
@@ -373,6 +461,11 @@ pub fn read_back(
                 let fan = machine.state().number(Field::Fan);
                 let otherwise = |what| read_otherwise(line, what);
                 compare(one, fan, wanted.next(), before_first, firmware).map_err(otherwise)?;
+                if before_first && homed != [true; 3] {
+                    let not_homed = AXES.into_iter().zip(homed).filter(|(_, homed)| !homed);
+                    let axes = not_homed.map(|(axis, _)| axis).collect();
+                    return Err(CompleteError::NotHomed(axes));
+                }
                 // A print may end with a retraction from a nozzle that the design has turned off.
                 let (pushes, moves) =
                     known(one.filament).map_or((true, true), |e| (e > 0.0, e != 0.0));
@@ -394,6 +487,10 @@ pub fn read_back(
                     to_centre: turn.to_centre.map(known),
                 }),
             });
+        }
+        // A line below `if` may not run.
+        if before_first && machine.state().block.is_none() {
+            homed = both(homed, homes(text, firmware));
         }
         if (first..=last).contains(&line) {
             let now = left_behind(&before, machine.state());
@@ -453,6 +550,34 @@ fn goes_on(text: &str, firmware: Firmware) -> bool {
         events.any(|one| one.when.is_empty() && matches!(one.event, Event::Stop(_)))
     });
     ends.map_or(commands.len() > 1, |at| at + 1 < commands.len())
+}
+
+/// The axes that a line homes, if it runs.
+fn homes(text: &str, firmware: Firmware) -> [bool; 3] {
+    let commands = read(text, firmware).commands;
+    let events = commands.iter().flat_map(|command| &command.events);
+    let sure = events.filter(|one| one.when.is_empty());
+    sure.fold([false; 3], |homed, one| match one.event {
+        Event::Home(axes) => both(homed, axes),
+        _ => homed,
+    })
+}
+
+fn both(a: [bool; 3], b: [bool; 3]) -> [bool; 3] {
+    [0, 1, 2].map(|axis| a[axis] || b[axis])
+}
+
+/// The file has three axes, so no segment may be tilted.
+fn upright(toolpath: &Toolpath) -> Result<(), CompleteError> {
+    for (n, segment) in toolpath.segments.iter().enumerate() {
+        if let Some([i, j, k]) = segment.orientation.filter(|of| *of != [0.0, 0.0, 1.0]) {
+            return Err(CompleteError::Emit(format!(
+                "segment {n} of the design is tilted: its orientation is ({i}, {j}, {k}), and the file has three axes, \
+                 so only (0, 0, 1) fits"
+            )));
+        }
+    }
+    Ok(())
 }
 
 enum Change {
@@ -548,6 +673,7 @@ struct Wanted {
     turn: Option<(bool, [f64; 2])>,
     temperature: Option<f64>,
     fan: Option<f64>,
+    tool: Option<u32>,
 }
 
 /// The segments that move the head or push filament, where the head stands `at` before the first. The numbers decide as
@@ -585,6 +711,7 @@ fn moves_of(toolpath: &Toolpath, at: [Option<f64>; 3]) -> Result<Vec<Wanted>, Co
                 turn,
                 temperature: segment.temperature,
                 fan: segment.fan,
+                tool: segment.tool,
             });
         }
     }
@@ -631,6 +758,20 @@ fn compare(
     }
     same("the filament of the move", filament, Some(wanted.filament))?;
     same("the feedrate of the move", feedrate, Some(wanted.feedrate))?;
+    if let Some(wanted) = wanted.tool {
+        let active = match read.tool {
+            Value::Known(Tool::Number(active)) if active == f64::from(wanted) => None,
+            Value::Known(Tool::Number(active)) => Some(format!("tool {} is active", num(active))),
+            Value::Known(Tool::None) => Some("no tool is active".to_string()),
+            Value::Unknown(reason) => Some(format!("the active tool is not known: {reason}")),
+        };
+        if let Some(active) = active {
+            return Err(format!(
+                "the design asks for tool {wanted} at this move, and {active}. Dry writes no tool change (F34), so the \
+                 start of the profile has to select the tool"
+            ));
+        }
+    }
     if let Some(wanted) = wanted.temperature {
         let celsius = value("the nozzle temperature at the move", read.temperature)?;
         if celsius != written(wanted) {

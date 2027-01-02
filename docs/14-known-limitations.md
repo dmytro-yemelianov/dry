@@ -119,8 +119,18 @@ Also off since #402. Each refuses with an error or says what it did not check.
 `dry compile` writes a file with the start and the end of the profile for Klipper, Marlin and RepRapFirmware, and reads it
 back before it writes it. What it does not do yet:
 
-- **It writes the nozzle temperature and the fan, and no more.** The tool of a design is not written (F34), and the bed is for
-  the start of the profile: a design has no bed temperature. `dry emit` writes none of them.
+- **It writes the nozzle temperature and the fan, and no more.** The bed is for the start of the profile: a design has no bed
+  temperature. `dry emit` writes none of them.
+- **It writes no tool change** (F34) and refuses a design that states another tool than the active one, so the start has to
+  select it. On Klipper the design may change it with a verbatim `ACTIVATE_EXTRUDER EXTRUDER=extruder1`, and `M109 S215`
+  behind it: the `M104` that Dry writes there itself does not wait. A verbatim `T1` is refused: on Marlin and RepRapFirmware
+  it leaves the offsets unknown, and to Klipper it is a macro.
+- **It refuses a tilted toolframe**, for the file has three axes. `dry emit` and other 3-axis output leave the tilt out.
+- **It refuses a start that does not home X, Y and Z**, unless verbatim lines of the design do so before its first move. It
+  looks for the `G28` and not for what comes after it: motors that are turned off again lose the homing, and Dry does not
+  see that (F122).
+- **It warns, and writes the file,** where the design has arcs on Klipper or Marlin, where the nozzle or the bed is known to
+  stay hot after the last line, and where the design was resolved for another filament diameter than that of the profile.
 - **It refuses a file that it does not know to heat the nozzle** where filament moves: at the first print, prime or
   retraction of the design, and at every later print or prime. A retraction after the design turned the nozzle off is
   allowed. State the temperature in the design, or heat in the start with a command whose effect is known. On
@@ -142,14 +152,16 @@ back before it writes it. What it does not do yet:
   views, from above and along Y; what stands behind something else in a view is not told apart from it. A move with an end
   or a centre that the machine state does not know is not drawn, such as the first move of a design, whose start nobody
   knows; the picture says how many there are. A move in place, such as a retraction, has no length and does not show.
-  Homing and whatever else the start does without a move are not in it. Without `--picture`, it replaces the file at
-  `OUT` with the extension `svg`.
+  Homing and whatever else the start does without a move are not in it. Without `--picture` it goes to `OUT` with the
+  extension `svg`, where it replaces only a picture that `dry compile` drew.
 - **It verifies the design, not the start and the end of the profile.** The limits of the profile, such as the build volume,
   judge the moves of the design; a move of the start or the end that leaves the volume is not reported. The time it states
   is that of `dry simulate`, without acceleration, heating, the start or the end.
 - **It refuses a start that it cannot follow** (F109): one that calls a Klipper macro such as `START_PRINT`, or that selects
   no tool on RepRapFirmware. Write the start in plain commands, and on RepRapFirmware put `T0` before `G28`. After a
-  Klipper macro these state everything again: `SET_GCODE_OFFSET X=0 Y=0 Z=0`, `G28`, `M220 S100`, `M221 S100`.
+  Klipper macro these state everything again: `SET_GCODE_OFFSET X=0 Y=0 Z=0`, `G28`, `M220 S100`, `M221 S100`. The first of
+  them also clears a `Z` offset that you tuned on the printer, and a start that sets one is refused. Save it in
+  `printer.cfg` before.
 - **It refuses a design that retracts or primes before its first move** (F111): after `G28` it does not know where the head
   is. Move first, then retract.
 - **It refuses an arc whose ends are written as the same point** but that is no whole circle in the design (F110). `dry emit`
@@ -157,7 +169,19 @@ back before it writes it. What it does not do yet:
 - **It refuses a design whose verbatim G-code leaves a mode, an offset or a factor changed** (`G91`, `G92 X5`, `M220 S50`) or
   unknown, as a Klipper macro does. The end of the profile relies on them, so take the change back in the design. What is unknown
   has no command that surely brings it back (`G17` on Marlin, `M900` or `G29` on Klipper): remove it, or move it to the profile.
-- **The tilt of a toolframe is left out**, as in all 3-axis output.
+- **It runs the end of the profile with absolute `E` from 0** (`M82`, `G92 E0`) unless the start is known to leave `E` relative.
+  A start that states neither `M82` nor `M83` counts as absolute, for the profiles of slicers are written so. An end that is meant as relative and
+  moves filament more than once then moves another amount, so it should state `M82` or `M83` itself.
+
+What the file takes for granted, because Dry cannot see it:
+
+- **The printer runs arcs.** Klipper needs a `[gcode_arcs]` section in `printer.cfg`, and Marlin has to be built with
+  `ARC_SUPPORT`. Without them the arcs are missing from the print. `compile` warns of this if the design has arcs.
+- **No built-in command is replaced,** for example by a Klipper macro with `rename_existing`, or by `[homing_override]`.
+- **The speed and flow factors and the offsets have their power-on values when the print starts.** What the print before, a
+  macro or the printer's screen changed is still there. `M220 S100` and `M221 S100` in the start take back the factors.
+
+The full list is under "Assumed" in the [README of the machine model](../conformance/machine-model/README.md#assumed).
 
 ## Rewriting an existing program
 

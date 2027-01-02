@@ -487,18 +487,23 @@ enum Cmd {
     /// The nozzle temperature and the fan of the design are written before the first move that they hold for, so what the
     /// design states after its last move, dwell or verbatim line is not written, and each such operation is named on
     /// stderr: cooling down and stopping the fan is for the end of the profile. The start of the profile heats the bed, and
-    /// the nozzle if the design states no temperature. The tool of the design is not written.
+    /// the nozzle if the design states no temperature. It also homes X, Y and Z and selects the tool: without that there is
+    /// no file, nor for a design that needs another tool than the active one or a tilted one. The end of the profile runs
+    /// with absolute `E` from 0, unless the start leaves `E` relative.
     ///
     /// The design is also verified against the limits of the profile, as `dry verify` does, with the temperatures that are
     /// in effect in the file. The start and the end of the profile are not verified. An error writes nothing, exit code 1;
-    /// a warning is printed and the file is written.
+    /// a warning is printed and the file is written. Warnings also name what the printer has to have for arcs, and a heater
+    /// that the file leaves on.
     ///
     /// It also draws a picture of what the written file will draw, from above and from the side, out of the moves that
-    /// were read back. A file that stands at the path of the picture is replaced.
+    /// were read back. Without `--picture` it replaces only a picture that it drew itself. No output may be the design or
+    /// the profile itself. Either ends the run with exit code 2 before anything is read.
     ///
-    /// On success it prints the printed length, the filament and the time of the design, and the extent of its moves that
-    /// print: travels reach further, so it is not all the room that the head needs. The time is that of `dry simulate`: the
-    /// moves at their feedrates and the dwells, without acceleration, heating, the start or the end.
+    /// On success it prints the printed length, the filament and the time of the design, the extent of its moves that
+    /// print, and where the picture is. Travels reach further than the extent, so it is not all the room that the head
+    /// needs. The time is that of `dry simulate`: the moves at their feedrates and the dwells, without acceleration,
+    /// heating, the start or the end.
     Compile {
         /// Design JSON, with its operations at `ops` or at `l1.ops`. Its `resolve_params` count before the profile.
         design: String,
@@ -1742,6 +1747,7 @@ fn run(cli: Cli) -> ExitCode {
             picture,
             no_picture,
         } => {
+            let by_default = picture.is_none();
             let picture = (!no_picture).then(|| {
                 let beside = || Path::new(&out).with_extension("svg");
                 picture.unwrap_or_else(|| beside().to_string_lossy().into_owned())
@@ -1751,11 +1757,17 @@ fn run(cli: Cli) -> ExitCode {
                 .flatten()
                 .collect();
             // Paths that differ only in case are one file on a file system that ignores it.
-            let places: Vec<_> = outputs
-                .iter()
-                .map(|path| place(path).to_string_lossy().to_lowercase())
-                .collect();
+            let of = |path: &str| place(path).to_string_lossy().to_lowercase();
+            let places: Vec<_> = outputs.iter().map(|path| of(path)).collect();
             for (n, path) in outputs.iter().enumerate() {
+                for (input, what) in [(&file, "design"), (&profile_file, "profile")] {
+                    if of(input) == places[n] {
+                        die(format!(
+                            "{path} is the {what} itself, with case ignored, and --out, --ir, --facts and --picture \
+                             (by default OUT with the extension svg) replace what stands there"
+                        ));
+                    }
+                }
                 if places[..n].contains(&places[n]) {
                     die(format!(
                         "two of --out, --ir, --facts and --picture (by default OUT with the extension svg) are the \
@@ -1763,10 +1775,26 @@ fn run(cli: Cli) -> ExitCode {
                     ));
                 }
             }
+            if let (true, Some(path)) = (by_default, &picture) {
+                let drawn = match fs::read(path) {
+                    Ok(file) => picture::is_picture(&file),
+                    Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+                };
+                if !drawn {
+                    die(format!(
+                        "{path} is no picture that `dry compile` drew, so it is not replaced. Give the picture \
+                         another place with --picture, or draw none with --no-picture"
+                    ));
+                }
+            }
             let (design, params) = load_design(&file);
             let Some(profile) = load_profile(Some(&profile_file)) else {
                 unreachable!("a path was given");
             };
+            let of_profile = profile.material.filament_diameter;
+            let other_filament = (params.as_ref().zip(of_profile))
+                .map(|(params, of_profile)| (params.dia, of_profile))
+                .filter(|(of_design, of_profile)| of_design != of_profile);
             let params = params.unwrap_or_else(|| profile.resolve_params());
             let toolpath = resolve_checked(&design, &params)
                 .unwrap_or_else(|e| die(format!("cannot resolve {file}: {e}")));
@@ -1797,6 +1825,15 @@ fn run(cli: Cli) -> ExitCode {
                      design and is not written"
                 );
             }
+            if let Some((of_design, of_profile)) = other_filament {
+                eprintln!(
+                    "warning: {file}: its `resolve_params` have a filament of {of_design} mm, and {profile_file} has \
+                     one of {of_profile} mm. The file is made for that of the design"
+                );
+            }
+            for warning in &complete.warnings {
+                eprintln!("warning: {profile_file}: {warning}");
+            }
             let write = |path: &str, text: String| {
                 write_program(path, |writer| {
                     (writer.write_all(text.as_bytes()))
@@ -1821,9 +1858,9 @@ fn run(cli: Cli) -> ExitCode {
                 });
                 write(&path, facts.to_string());
             }
-            if let Some(path) = picture {
+            if let Some(path) = &picture {
                 write(
-                    &path,
+                    path,
                     picture::picture_svg(&complete.moves, complete.design_lines),
                 );
             }
@@ -1834,6 +1871,9 @@ fn run(cli: Cli) -> ExitCode {
                 "extent: X {:.3} to {:.3}, Y {:.3} to {:.3}, Z {:.3} to {:.3} mm",
                 x[0], x[1], y[0], y[1], z[0], z[1]
             );
+            if let Some(path) = picture {
+                println!("picture: {path}");
+            }
             ExitCode::SUCCESS
         }
         Cmd::Emit {

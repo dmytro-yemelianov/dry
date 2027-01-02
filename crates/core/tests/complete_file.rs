@@ -869,7 +869,7 @@ fn what_is_in_effect_is_what_the_start_leaves() {
     assert!(tp.segments.iter().all(|s| s.temperature == Some(220.0)));
     let stated = in_effect(
         &design_ir(&[temp(205.0), line()]),
-        &with_start(profile("marlin"), &["M109 S220"]),
+        &with_start(profile("marlin"), &["G28", "M109 S220"]),
     )
     .unwrap();
     assert!(stated
@@ -996,8 +996,8 @@ fn a_refusal_says_whether_the_target_is_zero_unset_or_lost() {
     };
     for flavor in ["klipper", "marlin"] {
         assert!(why(flavor, &["G28"]).contains("no command"));
-        assert!(why(flavor, &["M109 S210", "M104 S0"]).contains("is 0"));
-        assert!(why(flavor, &["M109 S0"]).contains("is 0"));
+        assert!(why(flavor, &["G28", "M109 S210", "M104 S0"]).contains("is 0"));
+        assert!(why(flavor, &["G28", "M109 S0"]).contains("is 0"));
     }
     let lost = why("marlin", &["M109 S210", "G28", "T1", "G28"]);
     assert!(lost.contains("line 3") && lost.contains("`T1`"), "{lost}");
@@ -1176,7 +1176,7 @@ fn the_advice_for_what_stays_unknown_is_not_to_take_it_back() {
 
 #[test]
 fn what_is_in_effect_needs_a_start_that_is_known_to_heat() {
-    let p = with_start(profile("marlin"), &["M109 S210", "M109 I1"]);
+    let p = with_start(profile("marlin"), &["M109 S210", "M109 I1", "G28"]);
     let why = cold(in_effect(&ir("square"), &p));
     assert!(why.contains("line 2") && why.contains("`M109 I1`"), "{why}");
     let stated = design_ir(&[temp(205.0), line()]);
@@ -1427,4 +1427,299 @@ fn a_print_may_end_with_a_retraction_from_a_nozzle_turned_off() {
             }
         }
     }
+}
+
+/// The axes that no command homed, and what the refusal says.
+fn not_homed<T>(result: Result<T, CompleteError>) -> (Vec<&'static str>, String) {
+    match result {
+        Err(CompleteError::NotHomed(axes)) => {
+            let refusal = CompleteError::NotHomed(axes.clone());
+            (axes, refusal.to_string())
+        }
+        Err(other) => panic!("{other:?}"),
+        Ok(_) => panic!("it was accepted"),
+    }
+}
+
+/// On RepRapFirmware behind `T0`, without which nothing is pushed.
+fn starts_with(flavor: &str, lines: &[&str]) -> Profile {
+    let tool = ["T0"].iter().filter(|_| flavor == "duet");
+    let lines: Vec<_> = tool.chain(lines).copied().collect();
+    heated_start(profile(flavor), &lines)
+}
+
+fn ends_with(mut profile: Profile, lines: &[&str]) -> Profile {
+    let lines = lines.iter().map(|line| line.to_string()).collect();
+    profile.end_gcode = Some(GcodeProcedure::Lines(lines));
+    profile
+}
+
+#[test]
+fn a_start_that_does_not_home_every_axis_is_refused() {
+    for flavor in ["klipper", "marlin"] {
+        for (start, left, named) in [
+            (&["G90"][..], &["X", "Y", "Z"][..], "homes X, Y and Z "),
+            (&["G28 X Y"], &["Z"], "homes Z "),
+            (&["G28 Z"], &["X", "Y"], "homes X and Y "),
+            (&["; G28"], &["X", "Y", "Z"], "homes X, Y and Z "),
+        ] {
+            let p = heated_start(profile(flavor), start);
+            let (axes, why) = not_homed(complete_file(&ir("square"), &p));
+            assert_eq!(axes, left, "{flavor} {start:?}");
+            assert!(why.contains(named), "{flavor} {start:?}: {why}");
+            assert!(why.contains("`G28` in the start"), "{flavor}: {why}");
+            assert_eq!(not_homed(in_effect(&ir("square"), &p)).0, left);
+        }
+        // The design may home itself, before its first move.
+        let p = heated_start(profile(flavor), &["G28 X"]);
+        let tp = with_manual_gcode_first(ir("square"), "; home it\nG28 Y\nG28 Z");
+        complete_file(&tp, &p).unwrap();
+        let mut late = design_ir(&[to(0.0, 0.0), extruder_on(), to(10.0, 0.0)]);
+        late.segments.insert(1, manual("G28"));
+        assert_eq!(not_homed(complete_file(&late, &p)).0, ["Y", "Z"]);
+    }
+    for flavor in FIRMWARES {
+        for start in [&["G28"][..], &["G28 X", "G28 Y Z"], &["G28 Z", "G28"]] {
+            complete_file(&ir("square"), &starts_with(flavor, start)).unwrap();
+        }
+    }
+    // Behind `T0` only homing makes the offsets of RepRapFirmware known, so there the move itself is refused.
+    for (start, axis) in [(["G90", "G21"], "X at"), (["G28 X", "G28 Y"], "Z at")] {
+        let (_, what) = refusal(complete_file(&ir("square"), &starts_with("duet", &start)));
+        assert!(what.starts_with(axis), "{what}");
+    }
+    // A travel needs no tool. Nobody can say whether a line below `if` runs.
+    let travels = design_ir(&[to(0.0, 0.0), extruder_on(), to(10.0, 0.0)]);
+    for start in [&["G90"][..], &["if true", "  G28", "G90"]] {
+        let p = with_start(profile("duet"), start);
+        let (axes, _) = not_homed(complete_file(&travels, &p));
+        assert_eq!(axes, ["X", "Y", "Z"], "{start:?}");
+    }
+}
+
+/// What is wrong, where the design states another tool than the active one.
+fn wrong_tool(result: Result<CompleteFile, CompleteError>) -> String {
+    let (_, what) = refusal(result);
+    for words in ["F34", "no tool change", "start of the profile"] {
+        assert!(what.contains(words), "{words}: {what}");
+    }
+    what
+}
+
+#[test]
+fn a_tool_that_the_start_did_not_select_is_refused() {
+    let tool = |index| Op::Tool { index };
+    let selects = |flavor: &str, index: u32| match flavor {
+        "klipper" if index == 0 => "ACTIVATE_EXTRUDER EXTRUDER=extruder".to_string(),
+        "klipper" => format!("ACTIVATE_EXTRUDER EXTRUDER=extruder{index}"),
+        _ => format!("T{index}"),
+    };
+    for flavor in FIRMWARES {
+        let start = |index| heated_start(profile(flavor), &[&selects(flavor, index), "G28"]);
+        for (active, other) in [(0, 1), (1, 0)] {
+            let p = start(active);
+            let stated = design_ir(&[tool(active), line(), line()]);
+            let f = complete_file(&stated, &p).unwrap();
+            // The tool has no line of its own, so the file is that of a design without one.
+            let silent = complete_file(&design_ir(&[line(), line()]), &p).unwrap();
+            assert_eq!(f.lines, silent.lines, "{flavor}");
+
+            // Before the first move, also if that is a travel, and after it.
+            for ops in [
+                vec![tool(other), line()],
+                vec![tool(other), to(5.0, 5.0), line()],
+                vec![tool(active), line(), tool(other), line()],
+                vec![line(), tool(other), retract()],
+            ] {
+                let what = wrong_tool(complete_file(&design_ir(&ops), &p));
+                let both = [format!("tool {other}"), format!("tool {active}")];
+                assert!(both.iter().all(|t| what.contains(t)), "{flavor}: {what}");
+            }
+        }
+    }
+    // Of a travel nothing else is unknown before a tool is selected.
+    let ops = [tool(0), to(5.0, 5.0), line()];
+    let p = with_start(profile("duet"), &["G28"]);
+    let what = wrong_tool(complete_file(&design_ir(&ops), &p));
+    assert!(
+        what.contains("tool 0") && what.contains("not known"),
+        "{what}"
+    );
+    let p = with_start(profile("duet"), &["T-1", "G28"]);
+    let what = wrong_tool(complete_file(&design_ir(&ops), &p));
+    assert!(
+        what.contains("tool 0") && what.contains("no tool is active"),
+        "{what}"
+    );
+}
+
+#[test]
+fn a_design_may_change_the_extruder_of_klipper_itself() {
+    let change = "ACTIVATE_EXTRUDER EXTRUDER=extruder1";
+    let second = |states: &[Op]| {
+        let mut ops = vec![temp(220.0), line(), line(), verbatim(change)];
+        ops.extend(states.iter().cloned());
+        ops.push(line());
+        design_ir(&ops)
+    };
+    let p = warm("klipper");
+    let tp = second(&[Op::Tool { index: 1 }]);
+    let f = complete_file(&tp, &p).unwrap();
+    // The new extruder has a target of its own, which nothing has set.
+    let at = f.lines.iter().position(|l| l == change).unwrap();
+    assert_eq!(f.lines[at + 1], "M104 S220");
+    assert_eq!(channels(&f), ["M109 S220", "M104 S220"]);
+    assert!((f.facts.filament - filament(&tp)).abs() < 4.0 * ROUNDING);
+    assert!((f.facts.printed_length - 30.0).abs() < 1e-9);
+    // The end turns off the active one only.
+    assert_eq!(f.warnings.len(), 1, "{:?}", f.warnings);
+    assert!(f.warnings[0].contains("tool 0") && f.warnings[0].contains("`M104 T0 S0`"));
+
+    wrong_tool(complete_file(&second(&[Op::Tool { index: 0 }]), &p));
+    let mut unheated = second(&[]);
+    unheated.segments.last_mut().unwrap().temperature = None;
+    assert!(cold(complete_file(&unheated, &p)).contains(change));
+}
+
+#[test]
+fn a_tilted_segment_is_refused() {
+    let orient = |i, j, k| Op::Orient { i, j, k };
+    for flavor in FIRMWARES {
+        let p = warm(flavor);
+        let upright = design_ir(&[orient(0.0, 0.0, 1.0), line(), line()]);
+        let f = complete_file(&upright, &p).unwrap();
+        let silent = complete_file(&design_ir(&[line(), line()]), &p).unwrap();
+        assert_eq!(f.lines, silent.lines, "{flavor}");
+        for tilt in [
+            orient(0.1, 0.0, 0.99),
+            orient(0.0, 0.0, -1.0),
+            orient(0.0, 1e-9, 1.0),
+        ] {
+            for ops in [
+                vec![tilt.clone(), line()],
+                vec![line(), tilt.clone(), line()],
+                // Nothing moves while it is tilted.
+                vec![line(), tilt, Op::Dwell { seconds: 1.0 }],
+            ] {
+                let tp = design_ir(&ops);
+                let refusal = complete_file(&tp, &p).unwrap_err();
+                let why = refusal.to_string();
+                assert!(matches!(refusal, CompleteError::Emit(_)), "{why}");
+                assert!(
+                    why.contains("tilted") && why.contains("three axes"),
+                    "{why}"
+                );
+                assert_eq!(in_effect(&tp, &p), Err(refusal), "{flavor}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_end_runs_in_the_mode_of_e_that_the_profile_means() {
+    let pulled = |f: &CompleteFile| -> f64 {
+        let end = f.moves.iter().filter(|one| one.line > f.design_lines.1);
+        end.map(|one| one.filament.expect("it is known")).sum()
+    };
+    let end = ["G92 E10", "G1 E7 F1800", "M104 S0", "M140 S0"];
+    let goes_back = ["M82", "G92 E0"];
+    for flavor in FIRMWARES {
+        for (start, added, filament) in [
+            (&["G28", "M82"][..], &goes_back[..], -3.0),
+            (&["G28"], &goes_back, -3.0),
+            (&["G28", "M83"], &[], 7.0),
+            // The last one counts.
+            (&["G28", "M83", "M82"], &goes_back, -3.0),
+            (&["G28", "M82", "M83"], &[], 7.0),
+        ] {
+            let p = ends_with(starts_with(flavor, start), &end);
+            let f = complete_file(&ir("square"), &p).unwrap();
+            let behind: Vec<_> = added.iter().chain(&end).copied().collect();
+            assert_eq!(f.lines[f.design_lines.1], "; end of design motion");
+            let read = &f.lines[f.design_lines.1 + 1..];
+            assert_eq!(read, behind, "{flavor} {start:?}");
+            assert!((pulled(&f) - filament).abs() < 1e-9, "{flavor} {start:?}");
+        }
+        // An end that says nothing pulls what it says, and not all that was printed.
+        for start in [&["G28", "M82"][..], &["G28"], &["G28", "M83"]] {
+            let p = ends_with(starts_with(flavor, start), &["G1 E-1 F1800", "M104 S0"]);
+            let f = complete_file(&ir("square"), &p).unwrap();
+            assert!((pulled(&f) + 1.0).abs() < 1e-9, "{flavor} {start:?}");
+        }
+    }
+    // On Klipper `E` is relative after `G91` too.
+    let p = ends_with(starts_with("klipper", &["G28", "M82", "G91"]), &end);
+    let f = complete_file(&ir("square"), &p).unwrap();
+    assert_eq!(f.lines[f.design_lines.1 + 1], end[0]);
+}
+
+#[test]
+fn an_arc_warns_where_the_firmware_may_not_run_it() {
+    let design: Design = serde_json::from_str(&read("conformance/stage1/arc.json")).unwrap();
+    let circle = resolve_checked(&design, &ResolveParams::default()).unwrap();
+    for (flavor, needs) in [
+        ("klipper", &["`[gcode_arcs]`", "`printer.cfg`"][..]),
+        ("marlin", &["`ARC_SUPPORT`"]),
+        ("duet", &[]),
+    ] {
+        let warnings = |tp: &Toolpath, p: &Profile| complete_file(tp, p).unwrap().warnings;
+        let said = warnings(&circle, &warm(flavor));
+        assert_eq!(said.is_empty(), needs.is_empty(), "{flavor}: {said:?}");
+        if let [said] = &said[..] {
+            // How many, and what becomes of them.
+            for words in needs.iter().chain(&["4", "missing", "starts elsewhere"]) {
+                assert!(said.contains(words), "{words}: {said}");
+            }
+        }
+        assert!(said.len() < 2, "{said:?}");
+        assert!(warnings(&ir("square"), &warm(flavor)).is_empty());
+        // An arc of the start is none of the design.
+        let start = ["G28", "G90", "G1 X10 Y10 Z5 F3000", "G2 X14 Y8 I2 J-1"];
+        let p = starts_with(flavor, &start);
+        assert!(warnings(&ir("square"), &p).is_empty(), "{flavor}");
+    }
+}
+
+#[test]
+fn a_heater_that_stays_on_is_named_with_what_turns_it_off() {
+    for flavor in FIRMWARES {
+        let p = starts_with(flavor, &["G28", "M140 S60"]);
+        let warnings = |tp: &Toolpath, end: &[&str]| {
+            let p = ends_with(p.clone(), end);
+            complete_file(tp, &p).unwrap().warnings
+        };
+        let square = ir("square");
+        let said = warnings(&square, &["M84"]);
+        assert_eq!(said.len(), 2, "{flavor}: {said:?}");
+        for (said, words) in said.iter().zip([
+            ["nozzle", "210 °C", "`M104 S0`"],
+            ["bed", "60 °C", "`M140 S0`"],
+        ]) {
+            assert!(words.iter().all(|w| said.contains(w)), "{flavor}: {said}");
+        }
+        // What each names is what silences it.
+        assert_eq!(warnings(&square, &["M84", "M104 S0"]), said[1..]);
+        assert_eq!(warnings(&square, &["M140 S0", "M84"]), said[..1]);
+        assert!(warnings(&square, &["M104 S0", "M140 S0", "M84"]).is_empty());
+        // So does a design that turns the nozzle off itself.
+        let mut off = square.clone();
+        off.segments.push(manual("M104 S0"));
+        assert_eq!(warnings(&off, &["M84"]), said[1..]);
+        // The target at the end counts, and not that of the start.
+        let cooler = design_ir(&[temp(200.0), line()]);
+        assert!(warnings(&cooler, &["M140 S0"])[0].contains("200 °C"));
+    }
+    // A target that nobody knows gives no warning.
+    for (flavor, end) in [("klipper", "END_PRINT"), ("marlin", "M104 I1\nM140 I1")] {
+        let p = ends_with(starts_with(flavor, &["G28", "M140 S60"]), &[end]);
+        let f = complete_file(&ir("square"), &p).unwrap();
+        assert!(f.warnings.is_empty(), "{flavor}: {:?}", f.warnings);
+    }
+    // In the order of the file: the arcs stand before its last line.
+    let p = ends_with(starts_with("klipper", &["G28", "M140 S60"]), &["M84"]);
+    let tp = design_ir(&[extruder_on(), to(10.0, 0.0), quarter_arc()]);
+    let said = complete_file(&tp, &p).unwrap().warnings;
+    let about = ["gcode_arcs", "nozzle", "bed"];
+    assert_eq!(said.len(), 3, "{said:?}");
+    assert!(said.iter().zip(about).all(|(s, a)| s.contains(a)));
 }

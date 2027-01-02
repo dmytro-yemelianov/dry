@@ -10,6 +10,13 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
 ## [Unreleased]
 
 ### Added
+- **`dry compile` checks the edges of its file, and keeps the files of its user** (#455). It refuses a start that does not
+  home X, Y and Z, a design for another tool than the one that the start selects, and a tilted design. The end of the
+  profile runs with absolute `E` from 0 (`M82`, `G92 E0`) unless the start leaves `E` relative, where it ran in the `M83`
+  of the design before. It warns of arcs, which Klipper runs only with `[gcode_arcs]` and Marlin only with `ARC_SUPPORT`, of
+  a heater that stays on after the last line, and of a design for another filament diameter than that of the profile. No
+  output may be the design or the profile itself, and without `--picture` only a picture that `dry compile` drew is
+  replaced. Standard output names the picture. In the core: `CompleteFile::warnings` and `CompleteError::NotHomed`.
 - **The gates of stage 1 are computed:** `tools/stage1_gates.py DRY [--klipper]` compiles the designs of
   `conformance/stage1/cases.json` and prints for each of the six gates whether it holds, fails, is not built or was not
   run, and what was checked. It exits with 1 if a built gate fails. CI runs it with `--klipper` (#443).
@@ -17,7 +24,7 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
   the side, out of the moves that were read back from the file, with arcs drawn round. Printing moves are solid, and a
   line printed twice is darker; moves without filament are dashed; the start and the end sequences have their own colour.
   It goes to `OUT` with the extension `svg`, or to `--picture PATH`, and `--no-picture` draws none. A picture is written
-  by default, so a file that stands at that path is replaced, and `-o part.svg` is refused without `--no-picture`. In the
+  by default, so `-o part.svg` is refused without `--no-picture`. In the
   core: `FileMove::turn`, the arc of a move as it was read (#442).
 - **`dry compile` checks a design against the profile before it writes** and states the facts. It verifies the design
   as `dry verify` does, with the temperatures that are in effect in the file, so a design that leaves the heating to the
