@@ -114,7 +114,7 @@ def gate1(dry, out):
         for number, want in enumerate(wanted, at):
             found = lines[number - 1] if 0 < number <= len(lines) else None
             if found != want:
-                return f"line {number} of the file is {found!r}, where {whose} has {want!r}"
+                return f"line {number} of the file is {found!r}, not the {want!r} of {whose}"
     if not len(start) + len(MODES) < first <= last < tail:
         return (f"the design is lines {first} to {last}, not between the mode lines and the end of the profile, which "
                 f"begins at line {tail}")
