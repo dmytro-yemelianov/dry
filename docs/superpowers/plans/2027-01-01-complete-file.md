@@ -21,6 +21,11 @@ state read.
 **This is the first of three plans for stage 1.** It closes gates 1, 2, 3 and 5. The second plan (Bambu: the template
 filler and gate 4) is written after step 0 shows that the X1C takes such a file. Gate 6 is a print, not code.
 
+**Decided by the owner on 2027-01-02, while this plan ran:** the plan page must show stage 1, and the card tools must
+stop guessing. Task 7 gives the gates a name that the page can read. Task 8 makes `docs/plan.md` show stage 1, what is
+now and what waits. Task 9 repairs three things in the card tools that cost this plan checks and review rounds. Tasks 8
+and 9 change `tools/metrics.py` and `tools/card.py`. Targets, the steps of the repairs and their findings stay as they are.
+
 **Step 0 runs beside this plan and needs no task here.** It waits for the maker's exported file. The tool is ready:
 `.stos/spike-bambu/from_export.py EXPORT MOTION IR OUT` refuses unless the export's own start and end are reproduced from
 its templates, and `.stos/spike-bambu/check.py` reads the result back without Dry's code.
@@ -31,7 +36,9 @@ its templates, and `.stos/spike-bambu/check.py` reads the result back without Dr
   Studio, the licence issuer, new proofs. A defect found there is a row in `docs/findings.md`, not work.
 - What `dry emit` writes today does not change. No golden file or expectation that a card finds on main changes. A card
   that changes an expectation it wrote itself in an earlier commit puts the change in a commit of its own with the
-  `Test-change:` trailer, as `docs/workflow.md` asks (#438 did, in f337cbe7).
+  `Test-change:` trailer, as `docs/workflow.md` asks (#438 did, in f337cbe7). Tasks 8 and 9 change the tools of the
+  plan and of the cards on the owner's decision, so a test of `tools/tests/` found on main may have to change: each such
+  change goes into a commit of its own with the trailer. No expectation of the engine changes.
 - Clean room (`docs/CLEANROOM.md`): no slicer source is read to write Dry code, and no vendor text goes into Dry's code,
   profiles or releases.
 - One card at a time, through `tools/card.py` as `docs/workflow.md` says. `crates/core` and `conformance/` go to
@@ -39,6 +46,7 @@ its templates, and `.stos/spike-bambu/check.py` reads the result back without Dr
 - Every card's pull request closes its issue, adds its entry to `docs/metrics/records.json`, runs
   `tools/metrics.py collect` and `write`, marks its own row of the board `done` with the pull request number, and makes
   the next card `next`, with that card's issue in `cards` of the step of `docs/metrics/plan.json` that is now.
+  Task 9 changes this for itself and for the cards after it: the record holds no number (see there).
 - A card that touches emit names the rows of the machine model (`conformance/machine-model`) it relies on, and the
   `REQ-*` rows of `docs/system.md` it adds. New behaviour gets its requirement first.
 - Every check must fail on a version known to be wrong before it counts.
@@ -60,6 +68,12 @@ its templates, and `.stos/spike-bambu/check.py` reads the result back without Dr
    Task 5.
 5. **A design with arcs.** The machine state and Klipper both read an arc; the read-back compares its end and its
    filament, and the Klipper check accepts Klipper's chords. Tests in Task 2 and Task 3.
+6. **A `github.json` or a log of the checks written before Tasks 8 and 9.** The pages and `card.py merge` read the old
+   forms: no `gates` key means the gates have not run, and a run's line without `machine` counts as before. Tests in
+   Tasks 8 and 9.
+7. **A card whose pull request is not known**, before its merge and after it until the next `collect`. The pages show
+   it by its issue, `check` passes, and `collect` leaves it alone while no merged pull request closed the issue. Test in
+   Task 9.
 
 ---
 
@@ -459,6 +473,8 @@ pub fn in_effect(toolpath: &Toolpath, profile: &Profile) -> Result<Toolpath, Com
 
 **Files:**
 - Modify: `crates/cli/src/main.rs`
+- Modify: `tools/klipper_emit_diff.py` (it runs `compile`, whose new lines on stdout it takes away, so that its own
+  output stays as it was)
 - Test: `crates/cli/tests/compile.rs`
 
 **Interfaces:**
@@ -466,20 +482,38 @@ pub fn in_effect(toolpath: &Toolpath, profile: &Profile) -> Result<Toolpath, Com
   verify call of the `Cmd::Verify` arm (`main.rs`, near line 3398), with every override left empty; `simulate(&toolpath)`.
 - Produces: on success `compile` prints four lines to stdout, in this order and with these labels: `printed length`,
   `filament`, `time`, `extent` (x, y and z ranges); `--facts` gains `"time_s"`. A verify error gives exit 1, prints the
-  findings as `dry verify` does, and writes nothing.
+  findings as `dry verify` does, and writes nothing. A verify warning is printed to stderr as `dry verify` prints it and
+  does not stop the file.
+- `in_effect` (Task 4) reads the file that `complete_file` would write and fails as it fails, so its refusal is the
+  refusal of `compile`; the file is built twice, which is fine.
+- Two of `-o`, `--ir`, `--facts` whose paths are the same when case is ignored are a usage error (exit 2) on every
+  system: on a file system that ignores case they are one file (a Minor finding of #438's review).
+- A `temperature` or `fan` operation that stands after the design's last move, dwell or verbatim line reaches no
+  segment of the IR and is not written (#440). `compile` has the design, so it says so: one line on stderr that names
+  the operation, exit code unchanged. The help of `compile`, `docs/14-known-limitations.md` and the changelog entry of
+  #440 say "after its last move" only; they get the exact wording. `docs/14-known-limitations.md` also gains: a
+  temperature that changes after the first printed move is written as `M104`, which does not wait, so a design that
+  cools the nozzle and heats it again prints on before it is hot.
 
 - [ ] **Step 1: Write the failing tests**: `compile_refuses_a_design_outside_the_build_volume` (a square moved to X 400
   with the stage-1 Klipper profile: exit 1, stderr names the rule `bounds`, `OUT` does not exist);
   `compile_refuses_a_design_without_moves` (exit 1); `a_failed_compile_leaves_the_old_file` (write `OUT` first with the
   text `old`, run the failing compile, assert `OUT` still reads `old` and `OUT.dry-partial` does not exist);
   `compile_states_the_facts` (stdout has the four labels; `time_s` in `--facts` equals what `dry simulate --json` gives
-  for the same IR).
-- [ ] **Step 2: Run them.** `cargo test -p dry-cli --test compile`. Expected: the four fail.
+  for the same IR); `outputs_that_differ_only_in_case_are_refused` (`-o same.out --ir SAME.out`: exit 2, neither file
+  exists); `a_temperature_after_the_last_move_is_named` (a design that ends with `fan 0` and `temperature 0` after its
+  last move: exit 0, stderr names both; the same design with a move after them: nothing on stderr);
+  `a_design_that_leaves_heating_to_the_start_passes` (the square with the stage-1 Klipper profile: exit 0, no
+  `cold-extrusion`).
+- [ ] **Step 2: Run them.** `cargo test -p dry-cli --test compile`. Expected: the new tests fail, each for its own reason.
 - [ ] **Step 3: Implement**: resolve, `in_effect`, verify what is in effect, then `complete_file`, then write. Today
   `dry verify` with a profile that has `min_nozzle_temperature_c` reports `cold-extrusion` for every printing segment
   without a temperature; `in_effect` is what lets a design that leaves the heating to the start sequence pass, and only
   when that sequence really heats.
-- [ ] **Step 4: Run** `cargo test -p dry-cli`. Expected: pass.
+- [ ] **Step 4: Run** `cargo test -p dry-cli`. Expected: pass. One test of #440 expects nothing on stderr for a heated
+  square with the Ender profile, for which verify has three `junction-velocity` warnings. Its expectation becomes: every
+  line of stderr is one of these three warnings or verify's summary line, which says `0 error(s)`. The change is a
+  commit of its own with the `Test-change:` trailer.
 - [ ] **Step 5: Open the pull request** with the title `feat(cli): compile checks a design against the profile before it writes`.
 
 ---
@@ -526,17 +560,21 @@ pub fn in_effect(toolpath: &Toolpath, profile: &Profile) -> Result<Toolpath, Com
 
 **Files:**
 - Create: `tools/stage1_gates.py`
-- Modify: `.github/workflows/ci.yml` (the job `klipper` runs it with `--klipper`, in place of Task 3's step, so that
-  Klipper reads the cases once)
+- Modify: `.github/workflows/ci.yml` (the job `klipper` runs it with `--klipper` in a step named `the gates of stage 1`,
+  in place of Task 3's step, so that Klipper reads the cases once)
 - Modify: `docs/status.md` (one line: the state of stage 1 is what this tool prints), `docs/16-support-matrix.md` (a note
-  on top: what is shown for printers today is what `tools/stage1_gates.py` prints; the matrix below predates it)
-- Test: `tools/tests/test_stage1_gates.py`
+  on top: what is shown for printers today is what `tools/stage1_gates.py` prints; the matrix below predates it. Where
+  the matrix calls an area "Deferred" that `docs/00-vision-and-scope.md` lists as frozen, it says "frozen")
+- Test: `tools/tests/test_stage1_gates.py`, `tools/tests/test_klipper_emit_diff.py`
 
 **Interfaces:**
 - Consumes: `dry compile` (Tasks 2, 4, 5, 6), `tools/klipper_emit_diff.py` (Task 3), `conformance/stage1/cases.json`.
 - Produces: `tools/stage1_gates.py DRY [--klipper]` prints six lines, `gate N: holds | fails | not built | not run here`,
   each followed by what was checked. Exit 1 if gate 1, 2, 3 or 5 fails; gates 4 and 6 print `not built` and do not
   change the exit code.
+- Produces for Task 8: `GATES`, a constant of the module: six `(number, what, built)` in the order of the gates, `built`
+  true for 1, 2, 3 and 5. Importing the module runs nothing. Task 8 looks for the CI step by its name,
+  `the gates of stage 1`.
 
 **Pinned:** gate 1 holds when every case compiles to a file that has the profile's start and end lines and the three
 mode lines; gate 3 when `filament_mm` and `printed_length_mm` of `--facts` equal the filament length and the extruding distance
@@ -551,4 +589,151 @@ the exit code of `tools/klipper_emit_diff.py`, or `not run here` without `--klip
 - [ ] **Step 3: Implement** the tool.
 - [ ] **Step 4: Run it.** `python3 tools/stage1_gates.py target/debug/dry`. Expected: gates 1, 3, 5 `holds`, gate 2
   `not run here`, gates 4 and 6 `not built`, exit 0.
-- [ ] **Step 5: Open the pull request** with the title `tools: the gates of stage 1 are computed, not written`.
+- [ ] **Step 5: Close four gaps in the tests of Task 3's tool** (`tools/tests/test_klipper_emit_diff.py`). Its review
+  found the tool right and the tests short: a move that only pushes filament, put behind the design, is noticed; a move
+  on the line straight before the design's first line is noticed; a radius that is off by twice the tolerance is noticed
+  (today no test fails when the tolerance is made five times larger); `--local` with a folder that exists and is not
+  Klipper's source exits 2. Each new test must fail on a tool made wrong for it. If one shows that the tool is wrong,
+  that is a row in `docs/findings.md` and a report, not a repair in this card.
+- [ ] **Step 6: Open the pull request** with the title `tools: the gates of stage 1 are computed, not written`.
+
+---
+
+### Task 8: The plan page shows stage 1
+
+**Owner:** `routine-dev`. **Card slug:** `plan-shows-stage1`.
+
+Decided by the owner on 2027-01-02. Today `docs/plan.md` says that the step that is now is P2, a repair of import and
+rewrite, and that P3 is next. The cards of stage 1 stand in P2, which the page counts as "0 of 6 repaired". The six
+gates are on no page. The count of open defects does not say which of them a design meets on its way to a file.
+
+**Files:**
+- Modify: `tools/metrics.py`, `docs/metrics/plan.json`, `docs/workflow.md`, `docs/status.md`
+- Written by the tool: `docs/plan.md`, `docs/metrics.md`, `docs/metrics/github.json`
+- Test: `tools/tests/test_metrics.py`
+
+**Interfaces:**
+- Consumes: `stage1_gates.GATES` and the CI step `the gates of stage 1` (Task 7).
+- Produces: the pages. No later task builds on its code.
+
+**Pinned:**
+- `collect` saves `main_ci["gates"]`: the conclusion of the step named `the gates of stage 1` in the latest finished CI
+  run on main, and `null` when no job of that run has such a step. A function `gates_of(jobs)` picks it out of the
+  answer of GitHub's jobs API, so that it is tested without GitHub. A `github.json` written before this card has no such
+  key; the page reads that as `null`.
+- `docs/metrics/plan.json`: a step `S1` of the new kind `stage` stands after `P1`: "Stage 1 of the compiler: one design,
+  one complete file, one real print". It has no findings. Its cards are #437 to #443, #449 and #450, which leave `P2`
+  (`P2` keeps #434). A step `S2` of kind `later` stands after it: "Stage 2: the designs of the gallery print; it gets
+  its own spec". `P2` to `P9` each get `"waits": "owner, 2027-01-01"`.
+- A `stage` step is done when every gate of `GATES` is built, `main_ci["gates"]` is `success`, and its cards are merged.
+  A step that waits and is not done has the state `waits`; it is neither the step that is now nor the next one. No step
+  is removed or renamed, no finding moves, and no count of the wrong answers changes.
+- `docs/plan.md` has the title `# Plan: stage 1, then the repairs` and begins with these lines, in this order:
+  **Stage 1**, **Done**, **Now**, **Next**, **Waiting** (the steps that wait, and since when), **Wrong answers of the
+  engine**. The line of stage 1 names the built gates by number with one of three states: they hold on main, with the
+  commit; they have not run on main yet, when the key is `null`; they did not pass on main, with the commit and the
+  conclusion, otherwise. Then it names the gates that are not built. A table of the six gates follows: number, what,
+  state.
+- `docs/metrics.md` gets two rows straight after "Known, reproduced, still open defects", each with the numbers of its
+  findings and no target: the defects on the way from a design to a file, and those in import and rewrite only, whose
+  repair waits. The rule reads the `Where` cell of a finding and takes, of the names in backticks, those that are files
+  (`name.ext`, with or without folders). A defect is in import and rewrite only when it names at least one file and
+  every file it names is `gcode.rs` or lies under `gcode/`. Every other open defect is on the way. Today: 15 on the way
+  (F33, F34, F37, F43, F54, F55, F69, F71, F72, F96, F97, F98, F99, F100, F110) and 19 in import and rewrite only. The
+  target of the total stays where it is: targets are the owner's.
+- `docs/workflow.md`: the point "Decided by the owner on 2027-01-01" says that stage 1 is the step `S1`, which is now,
+  that its state is the six gates on top of `plan.md`, and that `P2` to `P9` wait. The point on what to give the owner
+  after a merge names the gates first. The point on open defects names the split. `docs/status.md`: the line that Task 7
+  added points to the gates on `plan.md`.
+
+- [ ] **Step 1: Write the failing tests**, with made-up data as the tests of `plan` and `render_plan` have it:
+  `a_stage_step_is_now_until_its_gates_hold` (gates 4 and 6 not built: the step is now although the key says `success`
+  and its cards are merged; with every gate built and `success` it is done); `a_step_that_waits_is_not_next` (now and
+  next skip it, its state is `waits`, and the **Waiting** line lists it); `the_stage_line_has_three_states` (`success`,
+  `null`, `failure`); `gates_of_finds_the_step` (a jobs answer with the step, one without it, one where it failed);
+  `defects_are_split_by_the_files_they_name` (`gcode/lift.rs` and the name of a function: import and rewrite only;
+  `verify.rs` and `gcode/lift.rs`: on the way; no file named: on the way);
+  `a_card_that_is_next_in_a_step_that_waits_is_a_problem` (`check` refuses it, as it refuses a running card outside the
+  step that is now).
+- [ ] **Step 2: Run them.** `python3 -m unittest discover -s tools/tests -p 'test_metrics.py'`. Expected: the new tests
+  fail.
+- [ ] **Step 3: Implement**, change `plan.json`, then run `python3 tools/metrics.py collect`. A test found on main that
+  pins the old first lines of the page changes in a commit of its own with the `Test-change:` trailer.
+- [ ] **Step 4: Run** `python3 tools/metrics.py plan | sed -n '5,10p'` and `python3 tools/metrics.py check`. Expected:
+  the first line says that gates 1, 2, 3 and 5 hold on main (Task 7 is merged, so the step has run there) and that 4 and
+  6 are not built; **Now** is `S1`, **Next** is `S2`, **Waiting** lists `P2` to `P9`; the wrong answers are the numbers
+  of before; `check` exits 0.
+- [ ] **Step 5: Open the pull request** with the title `tools: the plan page shows stage 1 and what waits`.
+
+---
+
+### Task 9: The card tools stop guessing
+
+**Owner:** `routine-dev`. **Card slug:** `card-tools`.
+
+Decided by the owner on 2027-01-02, from what this plan cost. #440 wrote the number of its pull request before it had
+one. A dependency update took that number, which cost a commit, a review round and two full checks. One full check
+failed because the disk was full, and two because the machine was busy with other work. #438 lost a review round to the
+generated CLI reference, which the list of steps before a review does not name.
+
+**Files:**
+- Modify: `tools/card.py`, `tools/metrics.py`, `docs/workflow.md`
+- Written by the tool: `docs/metrics.md`, `docs/plan.md`
+- Test: `tools/tests/test_card.py`, `tools/tests/test_metrics.py`
+
+**Pinned, the number:**
+- A record of `docs/metrics/records.json` may hold `"pr": null`: the pull request of that card is not known yet. A
+  card's own pull request writes it so, and its row of the board says `done` with no number.
+- `tools/metrics.py collect` fills it in. For a record without a number it asks GitHub which merged pull request closed
+  the issue (`gh issue view N --json closedByPullRequestsReferences`), writes the number into `records.json`, and keeps
+  the layout of the file, one card a line. An issue that no merged pull request closed stays `null`. So the next card
+  brings the number, as it brings the review rounds today.
+- `tools/metrics.py check` accepts one record without a number, the card of this very pull request. Two are a problem
+  ("run tools/metrics.py collect"). A record without a number is not "the pull request of two cards". The pages show such a
+  card by its issue, and "not known yet" where the number would stand.
+- A row of the board that says `done` needs a record of that card, and no longer a number. Where a row gives a number,
+  it must be the record's, as today.
+- A finding is `fixed` with the number of its card or of its pull request (`fixed, #441`). For a finding of the plan
+  that number must be a repair card of the plan or its pull request.
+- `tools/card.py merge PR` accepts a record that names this pull request, or a record without a number whose issue the
+  pull request closes (the `Closes #N` of its description).
+- This card's own record is the first without a number.
+
+**Pinned, the machine:**
+- `card.py check` does not start on a machine that is not ready, and says why. Not ready: less than 20 GiB free on the
+  volume of the worktree or of the temporary folder (`tempfile.gettempdir()`), or a load average of the last minute of
+  twice the number of processors or more (`os.getloadavg()`, `os.cpu_count()`; where the system gives no load average,
+  the load is not asked). A refused start is not a run and leaves no line in the log of the checks.
+- `--wait MINUTES` asks again every 30 seconds until the machine is ready or the time is over. `--anyway` starts at once.
+- Every run's line in the log of the checks gains `"machine"`: the free space and the load at its start, and whether it
+  was started with `--anyway` on a machine that was not ready. A run that did not pass and whose output says
+  `No space left on device` gains `"disk_full": true`.
+- `card.py merge` writes `Full-checks: 4, 2 passed, 1 on a machine that was not ready` when at least one run that did
+  not pass had a full disk or was started on a machine that was not ready, and the line of today otherwise.
+  `tools/metrics.py` reads both forms and shows the third number in the column "Full checks" of `docs/metrics.md`. What
+  is saved for the pull requests of before does not change.
+- The check at the start cannot see other work that fills the disk or loads the machine while the full check runs. That
+  happened in #440, with more than 30 GiB free at the start. The log then says `disk_full`, and the page counts the run
+  as one on a machine that was not ready.
+
+**Pinned, the text** (`docs/workflow.md`): the list before a review names the generated CLI reference (`npm run
+reference` in `docs/site`, when the help of a command changed). The section on metrics says that a card's record holds
+no number and that the next card's `collect` fills it in. "After a merge" says that a finding is `fixed` with the number
+of its card or of its pull request. The guards say that `card.py check` does not start on a machine that is not ready.
+
+- [ ] **Step 1: Write the failing tests.** In `tools/tests/test_metrics.py`: `one_record_without_a_number_is_accepted`;
+  `two_records_without_a_number_are_a_problem`; `collect_fills_in_the_number` (an answer of GitHub that names the pull
+  request; one that names none leaves `null`; the file keeps one card a line); `a_done_row_needs_a_record_not_a_number`;
+  `a_finding_is_fixed_with_the_number_of_its_card`; `full_checks_reads_both_forms`. In `tools/tests/test_card.py`:
+  `merge_accepts_a_record_without_a_number_for_the_issue_it_closes`; `merge_refuses_when_the_issue_differs`;
+  `check_refuses_a_machine_that_is_not_ready` (12 GiB free: refused, the message names the figure, no line in the log;
+  a load of 25 on 10 processors: refused); `check_waits_until_ready`; `check_starts_anyway_and_says_so_in_the_log`;
+  `a_full_disk_is_recorded` (an output with `No space left on device`); `the_line_of_the_merge_counts_the_machine`. The
+  machine's figures come from functions that the tests replace: no test fills a disk or loads a machine.
+- [ ] **Step 2: Run them.** `python3 -m unittest discover -s tools/tests -p 'test_card.py'`, and the same for
+  `test_metrics.py`. Expected: the new tests fail.
+- [ ] **Step 3: Implement.** A test found on main that pins what this card changes on purpose (a `done` row without a
+  number is a problem; a record needs a number) changes in a commit of its own with the `Test-change:` trailer.
+- [ ] **Step 4: Run** both test files and `python3 tools/metrics.py check`. Expected: pass, exit 0.
+- [ ] **Step 5: Open the pull request** with the title
+  `tools: a card does not guess its pull request number, and a check waits for a machine that is ready`.
