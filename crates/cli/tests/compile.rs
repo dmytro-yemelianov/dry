@@ -812,3 +812,31 @@ fn a_start_that_homes_nothing_gets_no_file() {
     assert!(run.stdout.is_empty() && read(&out) == "the file of before");
     assert!(!dir.join("o.svg").exists());
 }
+
+#[test]
+fn a_cold_unretract_leaves_no_file() {
+    let dir = folder("cold-prime");
+    let out = dir.join("o.gcode");
+    let ops = |celsius: u32| {
+        [
+            json!({"op": "temperature", "nozzle": celsius}),
+            json!({"op": "geometry", "width": 0.45, "height": 0.2}),
+            json!({"op": "move", "x": 100, "y": 100, "z": 0.2}),
+            json!({"op": "unretract", "distance": 0.8, "speed": 1800}),
+            json!({"op": "temperature", "nozzle": 220}),
+            json!({"op": "extruder", "on": true}),
+            json!({"op": "move", "x": 120, "y": 100, "z": 0.2}),
+        ]
+    };
+    // The profile has a minimum of 190.
+    let run = compile(&design_of(&dir, &ops(100)), &repo(PROFILE), &out, &[]);
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(1), "{said}");
+    assert!(said.contains("[Error] cold-extrusion seg 1"), "{said}");
+    assert!(said.contains("temperature 100 (< 190"), "{said}");
+    assert!(!out.exists() && !dir.join("o.svg").exists());
+
+    let run = compile(&design_of(&dir, &ops(190)), &repo(PROFILE), &out, &[]);
+    assert_eq!(run.status.code(), Some(0));
+    assert!(out.exists());
+}
