@@ -584,7 +584,9 @@ fn a_failed_compile_leaves_no_picture() {
     assert_eq!(run.status.code(), Some(1));
     assert!(!dir.join("o.svg").exists() && !out.exists());
 
-    std::fs::write(dir.join("o.svg"), "old").unwrap();
+    // A picture of before: another file there ends the run sooner.
+    let old = "<!-- drawn by dry compile --> old";
+    std::fs::write(dir.join("o.svg"), old).unwrap();
     // Refused by verify, and refused because the file cannot be complete.
     let mut profile: Value = serde_json::from_str(&read(&repo(PROFILE))).unwrap();
     profile["start_gcode"] = json!("START_PRINT BED=60");
@@ -593,7 +595,7 @@ fn a_failed_compile_leaves_no_picture() {
     for (design, profile) in [(design, repo(PROFILE)), (repo(SQUARE), macros)] {
         let run = compile(&design, &profile, &out, &[]);
         assert_eq!(run.status.code(), Some(1));
-        assert_eq!(read(&dir.join("o.svg")), "old");
+        assert_eq!(read(&dir.join("o.svg")), old);
         assert!(!dir.join("o.svg.dry-partial").exists());
     }
 }

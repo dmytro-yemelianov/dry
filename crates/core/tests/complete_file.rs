@@ -869,7 +869,7 @@ fn what_is_in_effect_is_what_the_start_leaves() {
     assert!(tp.segments.iter().all(|s| s.temperature == Some(220.0)));
     let stated = in_effect(
         &design_ir(&[temp(205.0), line()]),
-        &with_start(profile("marlin"), &["M109 S220"]),
+        &with_start(profile("marlin"), &["G28", "M109 S220"]),
     )
     .unwrap();
     assert!(stated
@@ -996,8 +996,8 @@ fn a_refusal_says_whether_the_target_is_zero_unset_or_lost() {
     };
     for flavor in ["klipper", "marlin"] {
         assert!(why(flavor, &["G28"]).contains("no command"));
-        assert!(why(flavor, &["M109 S210", "M104 S0"]).contains("is 0"));
-        assert!(why(flavor, &["M109 S0"]).contains("is 0"));
+        assert!(why(flavor, &["G28", "M109 S210", "M104 S0"]).contains("is 0"));
+        assert!(why(flavor, &["G28", "M109 S0"]).contains("is 0"));
     }
     let lost = why("marlin", &["M109 S210", "G28", "T1", "G28"]);
     assert!(lost.contains("line 3") && lost.contains("`T1`"), "{lost}");
@@ -1176,7 +1176,7 @@ fn the_advice_for_what_stays_unknown_is_not_to_take_it_back() {
 
 #[test]
 fn what_is_in_effect_needs_a_start_that_is_known_to_heat() {
-    let p = with_start(profile("marlin"), &["M109 S210", "M109 I1"]);
+    let p = with_start(profile("marlin"), &["M109 S210", "M109 I1", "G28"]);
     let why = cold(in_effect(&ir("square"), &p));
     assert!(why.contains("line 2") && why.contains("`M109 I1`"), "{why}");
     let stated = design_ir(&[temp(205.0), line()]);
