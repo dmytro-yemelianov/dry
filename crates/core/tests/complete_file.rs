@@ -1861,9 +1861,10 @@ fn nothing_waits_before_segments_that_move_no_filament() {
     }
 }
 
-/// So nothing has to wait before a verbatim line: where one moves filament there is no file.
+/// Of the moves that Dry reads. A command that moves filament by itself, such as `M701`, may get a file. The wait for a target
+/// of the start does not stand before a verbatim line, so its text has to hold its own `M109`.
 #[test]
-fn a_verbatim_line_that_moves_filament_gets_no_file() {
+fn a_verbatim_move_that_the_design_does_not_have_gets_no_file() {
     let purge = "G1 X50 Y5 Z0.2 E10 F3000";
     for flavor in FIRMWARES {
         let p = starts_cold_with(flavor, &["G28", "M104 S220"]);
