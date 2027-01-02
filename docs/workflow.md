@@ -54,8 +54,9 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
 
 - Before the review the author runs the cheap steps (formatting, `tools/metrics.py check`, `tools/check_system.py`,
   `tools/check_test_weakening.py`), the tests of the changed crates and the build variants of CI
-  (`--no-default-features`), and lists every route to the changed behaviour (commands and flags, bindings, buttons,
-  exports, copies of the code) and every mode (firmware, absolute and relative E, with and without a profile).
+  (`--no-default-features`), makes the generated CLI reference again (`npm run reference` in `docs/site`) when the help
+  of a command or a source that `docs/site/reference/generated/manifest.json` lists changed, and lists every route to
+  the changed behaviour (commands and flags, bindings, buttons, exports, copies of the code) and every mode (firmware, absolute and relative E, with and without a profile).
   Each has a test or a reason. In #386 and #402 later rounds found routes nobody had listed.
 - A defect that escapes a second round: stop and report. The next attempt is one rule for all routes.
 - The reviewer gives a reproduction for each finding, and someone else repeats it before the fix; what cannot be
@@ -66,6 +67,8 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
 - `tools/check_all.py` runs the steps of CI and stamps the commit, and a push needs the stamp. Run it once, on the
   commit the reviewer accepted, the last one, records included, and again only if that commit changes. Nobody
   commits to a tree while it runs.
+- `card.py check` does not start on a machine that is not ready: under 20 GiB free for the tree or for temporary files,
+  or a load of twice the processors. `--wait MINUTES` waits for it, `--anyway` starts at once.
 - A changed or removed test expectation needs a `Test-change: <test>: <reason>` trailer in its own commit.
 - `tools/setup_hooks.sh` makes git enforce both, once per clone.
 
@@ -77,8 +80,8 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
 - A finding is repaired when it is `fixed` **and** no wrong answer belongs to it any more. CI refuses `fixed` with a count
   left, an open defect that no step repairs, a finding that leaves the plan, and a running card outside the current step.
   A finding moved to another step still holds back the one it began in. A plan finding is
-  `fixed` only by the pull request of a card of a repair or of a stage step of the plan. Steps are not removed or renamed; an urgent card goes
-  into the current step.
+  `fixed` only by a card of a repair or of a stage step of the plan, or its pull request. Steps are not removed or renamed; an
+  urgent card goes into the current step.
 - Decided by the owner on 2027-01-01: the order of 2026-12-30, in the next two points, is suspended. Stage 1 of
   [what Dry is](00-vision-and-scope.md) is built by the cards of
   [the plan for a complete file](superpowers/plans/2027-01-01-complete-file.md). Stage 1 is the step `S1`, which is now;
@@ -106,9 +109,10 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
 
 [metrics.md](metrics.md) is computed by `tools/metrics.py`; nobody types a figure into it.
 
-- In every card's pull request: add its entry to `docs/metrics/records.json`, then run
+- In every card's pull request: add its entry to `docs/metrics/records.json`, with `"pr": null`, then run
   `tools/metrics.py collect`. `card.py merge` writes the review rounds and the full checks into the pull request,
-  and the next card collects them. CI refuses a page that does not match the files, or that lacks an earlier card.
+  and the next card's `collect` fills in the number and collects them. CI refuses a page that does not match the files,
+  or that lacks an earlier card.
 - A defect that a finished card brought in is a findings row, and its number goes into that card's `escaped`, in
   the pull request whose review finds it.
 - Open defects of the printing core come before anything frozen. If their number did not fall over the last
@@ -120,7 +124,7 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
 ## After a merge
 
 Update the board and the findings rows in the same pull request as the change. A finding is `fixed` only with
-its pull request number.
+the number of its card or of its pull request (`fixed, #441`).
 
 ## Report
 
