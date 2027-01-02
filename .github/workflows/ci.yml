@@ -686,6 +686,7 @@ jobs:
           python3 -m unittest discover -s tools/tests -p 'test_check_test_weakening.py'
           python3 -m unittest discover -s tools/tests -p 'test_check_all.py'
           python3 -m unittest discover -s tools/tests -p 'test_metrics.py'
+          python3 -m unittest discover -s tools/tests -p 'test_stage1_gates.py'
           python3 -m unittest discover -s tools/tests -p 'test_card.py'
           python3 -m unittest discover -s tools/tests -p 'test_check_system.py'
       - name: the board, the findings and the metrics page agree
@@ -767,9 +768,10 @@ jobs:
       # The model that the engine will be checked against must itself agree with a firmware.
       - name: the machine model has Klipper's state after every line
         run: python3 tools/klipper_state_diff.py
-      # Gate 2 of stage 1 (docs/00-vision-and-scope.md): the file of `dry compile`, executed by Klipper.
-      - name: what Dry writes for a design moves as its IR says
-        run: python3 tools/klipper_emit_diff.py target/debug/dry
+      # Stage 1 (docs/00-vision-and-scope.md). For gate 2 Klipper executes the file of `dry compile`, once, by
+      # tools/klipper_emit_diff.py.
+      - name: the gates of stage 1
+        run: python3 tools/stage1_gates.py target/debug/dry --klipper
 
   krl:
     name: krl (external grammar accepts the robot goldens)

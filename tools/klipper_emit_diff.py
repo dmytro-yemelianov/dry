@@ -254,17 +254,24 @@ CHANNEL_CONTROLS = [
 ]
 
 
-def compiled(dry, design, out):
-    """Writes the file of a design to `out`; its IR's moves and the lines of its motion."""
+def compile_case(dry, design, out, stderr=None):
+    """Writes the file of a design to `out`, and beside it its picture, `.ir.json` and `.facts.json`."""
     path = ROOT / design
     if path.suffix == ".py":
         made = out.with_suffix(".design.json")
-        made.write_bytes(subprocess.run([sys.executable, str(path)], check=True, stdout=subprocess.PIPE).stdout)
+        script = subprocess.run([sys.executable, str(path)], check=True, stdout=subprocess.PIPE, stderr=stderr)
+        made.write_bytes(script.stdout)
         path = made
     ir, facts = out.with_suffix(".ir.json"), out.with_suffix(".facts.json")
-    # What it states about the design is no part of this comparison; what it refuses or warns of goes to stderr.
+    # What it states about the design is no part of any comparison; what it refuses or warns of goes to stderr.
     subprocess.run([dry, "compile", str(path), "--profile", str(STAGE1 / "klipper.profile.json"), "-o", str(out),
-                    "--ir", str(ir), "--facts", str(facts)], check=True, stdout=subprocess.DEVNULL)
+                    "--ir", str(ir), "--facts", str(facts)], check=True, stdout=subprocess.DEVNULL, stderr=stderr)
+
+
+def compiled(dry, design, out):
+    """Writes the file of a design to `out`; its IR's moves and the lines of its motion."""
+    compile_case(dry, design, out)
+    ir, facts = out.with_suffix(".ir.json"), out.with_suffix(".facts.json")
     return ir_moves(json.loads(ir.read_text())), json.loads(facts.read_text())["design_lines"]
 
 
