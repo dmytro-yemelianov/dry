@@ -593,6 +593,14 @@ class Gates(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "git fetch origin main"):
             metrics.built_at("0" * 40)
 
+    def test_built_of_sees_gates_with_a_type_annotation(self):
+        self.assertEqual(metrics.built_of("GATES: tuple = ((1, 'a', True), (2, 'b', False))\n"), [1])
+        self.assertEqual(metrics.built_of("GATES: tuple\n"), [])
+
+    def test_a_run_that_could_not_start_is_passed_over(self):
+        runs = [{"id": 0, "conclusion": "startup_failure"}, {"id": 1, "conclusion": "failure"}]
+        self.assertEqual(metrics.latest_run(runs)["id"], 1)
+
     def test_a_cancelled_run_is_passed_over(self):
         runs = [{"id": i, "conclusion": c} for i, c in enumerate(("cancelled", "failure", "success"))]
         self.assertEqual(metrics.latest_run(runs)["id"], 1)
@@ -821,6 +829,27 @@ class Numbers(unittest.TestCase):
                 metrics.ROOT, metrics.load, metrics.gh, metrics.git = saved
             self.assertEqual(records.read_text(), text.replace('10, "pr": null', '10, "pr": 17').replace('12, "pr": null', '12, "pr": 13'))
         self.assertEqual(sorted(fetched), ["13", "17"])   # the numbers just found are collected in the same run
+
+
+class Messages(unittest.TestCase):
+    def test_collect_ends_in_a_message_not_a_traceback(self):
+        def hangs(cmd, **kw):
+            raise metrics.subprocess.TimeoutExpired(cmd, kw["timeout"])
+
+        def broken(cmd, **kw):
+            text = "100644 blob x\n" if cmd[1] == "ls-tree" else "GATES = (\n"
+            return metrics.subprocess.CompletedProcess(cmd, 0, text, "")
+
+        real = metrics.subprocess.run
+        self.addCleanup(setattr, metrics.subprocess, "run", real)
+        collect = metrics.collect
+        self.addCleanup(setattr, metrics, "collect", collect)
+        metrics.collect = lambda cards, known: metrics.built_at("c" * 40)
+        for run, said in ((hangs, "git ls-tree: no answer"), (broken, "tools/stage1_gates.py at cccccccccccc cannot be read")):
+            metrics.subprocess.run = run
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(metrics.main(["collect"]), 2)
+            self.assertIn(said, err.getvalue())
 
 
 class Problems(unittest.TestCase):

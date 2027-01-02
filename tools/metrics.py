@@ -610,7 +610,10 @@ def gates_of(jobs):
 
 
 def git(*args):
-    r = subprocess.run(["git", *args], capture_output=True, text=True, cwd=ROOT, timeout=GH_TIMEOUT)
+    try:
+        r = subprocess.run(["git", *args], capture_output=True, text=True, cwd=ROOT, timeout=GH_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"git {' '.join(args[:1])}: no answer in {GH_TIMEOUT} s")
     if r.returncode:
         raise RuntimeError(f"git {args[0]}: {r.stderr.strip()}")
     return r.stdout
@@ -619,7 +622,8 @@ def git(*args):
 def built_of(text):
     """The numbers of the gates that `GATES` calls built, in the text of tools/stage1_gates.py. Nothing of it is run."""
     for node in ast.parse(text).body:
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "GATES" for t in node.targets):
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) and node.value else []
+        if any(getattr(t, "id", None) == "GATES" for t in targets):
             return [number for number, _, built in ast.literal_eval(node.value) if built]
     return []
 
@@ -630,14 +634,20 @@ def built_at(commit):
         listed = git("ls-tree", commit, "--", GATES_FILE)
     except RuntimeError as e:
         raise RuntimeError(f"{e}; is the commit here? run `git fetch origin main`")
-    return built_of(git("show", f"{commit}:{GATES_FILE}")) if listed else []
+    if not listed:
+        return []
+    try:
+        return built_of(git("show", f"{commit}:{GATES_FILE}"))
+    except SyntaxError as e:
+        raise RuntimeError(f"{GATES_FILE} at {commit[:12]} cannot be read: {e}")
 
 
 def latest_run(runs):
-    """The latest run that was not cancelled, of finished runs, newest first. A push cancels the run before it."""
-    run = next((r for r in runs if r["conclusion"] != "cancelled"), None)
+    """The latest run that says something, of finished runs, newest first. A push cancels the run before it, and a run
+    that could not start has no jobs."""
+    run = next((r for r in runs if r["conclusion"] not in ("cancelled", "startup_failure")), None)
     if run is None:
-        raise RuntimeError(f"the latest {len(runs)} finished runs on main were all cancelled")
+        raise RuntimeError(f"the latest {len(runs)} finished runs on main were all cancelled or could not start")
     return run
 
 
