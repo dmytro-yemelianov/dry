@@ -148,6 +148,10 @@ back before it writes it. What it does not do yet:
   has `M109 S220` before it. So it has behind `M116`, `TEMPERATURE_WAIT` or an `M109` below `if`, where the nozzle may be
   hot already and the line waits for nothing. Whether anything waits for the bed it does not look at: use `M190` in the
   start.
+- **Before a verbatim line of the design it waits only for a temperature that the design changes there.** Commands that move
+  filament by themselves (`M701`, `M600`, a Klipper macro) may get a file, and Dry does not say that the nozzle may be cold:
+  behind a start with `M104 S220`, in a design that states 220 or nothing, a verbatim `M701 L20` stands before the `M109 S220`
+  that Dry writes. Put an `M109` of your own before such a command, in the same text.
 - **It refuses a temperature or a fan that the firmware would take for another one:** 215.5 °C on Marlin, which reads whole
   degrees, and a fan of 1/255 on RepRapFirmware, where `M106 S1` is full speed.
 - **Its picture is of the moves, not of the print.** It is drawn from the moves that were read back, as lines without the
@@ -175,7 +179,8 @@ back before it writes it. What it does not do yet:
 - **It refuses a design whose verbatim G-code leaves a mode, an offset or a factor changed** (`G91`, `G92 X5`, `M220 S50`) or
   unknown, as a Klipper macro does. The end of the profile relies on them, so take the change back in the design. What is unknown
   has no command that surely brings it back (`G17` on Marlin, `M900` or `G29` on Klipper): remove it, or move it to the profile.
-  A verbatim line that moves filament gets no file either, so write a purge as operations, or in the start of the profile.
+  A move in a verbatim line (`G1 X50 E10`) that the design does not have gets no file either, so write a purge as operations,
+  or in the start of the profile.
 - **It runs the end of the profile with absolute `E`** (`M82`) unless the start is known to leave `E` relative, and
   always from 0 (`G92 E0`). A start that states neither `M82` nor `M83` counts as absolute, for the profiles of slicers
   are written so. An end that is meant as relative and moves filament more than once then moves another amount, so it
