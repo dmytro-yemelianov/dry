@@ -1,7 +1,8 @@
 # Support matrix
 
-> What is shown for printers today is what [`tools/stage1_gates.py`](../tools/stage1_gates.py) prints. The matrix below
-> predates it.
+> What is shown for printers today is what [`tools/stage1_gates.py`](../tools/stage1_gates.py) prints: of the six gates of
+> stage 1, 1, 2, 3 and 5 hold for the files that `dry compile` writes, and 4 and 6 are not built. Nothing has been printed
+> yet. Most of the matrix below predates this.
 
 What Dry supports today and at what level. This is the "what you can rely on" companion to
 [`14-known-limitations.md`](14-known-limitations.md) (the caveats) and
@@ -48,6 +49,7 @@ Prusa start g-code imports (`docs/14-known-limitations.md` states what still fai
 | Target | Level |
 |---|---|
 | FFF g-code (3-axis) | Supported |
+| Complete printer file (`dry compile`) for Klipper, Marlin and Duet: the start of the profile, modes, nozzle temperature, fan, motion, the end of the profile, and a picture | Experimental (read back before it is written, and run through Klipper in CI; not printed yet. What it refuses and takes for granted: [`14`](14-known-limitations.md#writing-a-complete-file)) |
 | 5-axis G-code (rotary words) | Disabled, frozen (B/C and A/C: X, Y and Z are wrong wherever the tool is tilted; A/B: the sign of `A` is wrong; use 3-axis output, #386) |
 | Non-planar toolframe in the IR | Experimental, frozen (no kinematics/collision validation) |
 | Lathe facing and turning (`dry generate lathe-facing`, `lathe-turning`) | Disabled, frozen (every cut came out as a `G0` rapid, #386) |

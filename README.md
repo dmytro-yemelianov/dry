@@ -15,11 +15,12 @@ WebAssembly bindings.
 It is for people who write toolpaths as code because a slicer cannot make the print they want. The first is a maker the
 owner knows, who has a Bambu Lab X1C.
 
-> **State (2027-01-01).** **Dry does not yet write a complete printable file.** `emit` writes the design's moves, dwells
-> and verbatim lines and nothing else: no start or end sequence, no temperatures and no fan. Stage 1 builds it: one
-> design, one complete file, one real print. The engine also still gives wrong answers about G-code;
-> [`docs/plan.md`](docs/plan.md) counts them. Read [`docs/14-known-limitations.md`](docs/14-known-limitations.md) before
-> you rely on a result.
+> **State (2027-01-02).** `dry compile` writes a complete file for Klipper, Marlin and RepRapFirmware from a design and a
+> printer profile: start, modes, temperature, fan, motion, end. It reads the file back before it writes it, and draws a
+> picture from it. Of the six gates of stage 1, [computed in CI](docs/plan.md), 1, 2, 3 and 5 hold; the start and end of a
+> printer with closed firmware (4) and a real print (6) are not there. **No file of it has been printed yet.** The engine
+> also still gives wrong answers about G-code that Dry did not write; [`docs/plan.md`](docs/plan.md) counts them. Read
+> [`docs/14-known-limitations.md`](docs/14-known-limitations.md#writing-a-complete-file) before you rely on a result.
 
 ---
 
@@ -28,8 +29,9 @@ owner knows, who has a Bambu Lab X1C.
 [`docs/00-vision-and-scope.md`](docs/00-vision-and-scope.md) is the full statement. In short:
 
 - **Stage 1.** `dry` takes a design and a machine profile and writes a file a printer can run from cold: start sequence,
-  units and modes, temperatures, fan, the design's motion, end sequence, with a picture drawn from the file. This is not
-  built yet; today `dry emit` takes a resolved IR, not a design.
+  units and modes, temperatures, fan, the design's motion, end sequence, with a picture drawn from the file. `dry compile`
+  does this with a profile whose start and end are plain commands. It is not done: nothing has been printed, and the start
+  and end of a Bambu Lab printer are not made yet. `dry emit` writes the motion of a resolved IR alone.
 - **Stage 2.** The 28 gallery designs become complete files for Klipper, Marlin and RepRapFirmware (Duet).
 - **Reading other G-code.** `review-gcode` says for every rule of the printer's profile that it holds, that it is broken
   at line N, or that it could not be checked because a value is unknown from line N on. `dry import-printer-cfg` makes a
@@ -45,7 +47,7 @@ owner knows, who has a Bambu Lab X1C.
 
 | Part | State |
 |---|---|
-| Designs written as code (Python, TypeScript, Rust), the Dry IR, emit of printer G-code | The compiler. The complete printable file is not written yet; stage 1 builds it |
+| Designs written as code (Python, TypeScript, Rust), the Dry IR, emit of printer G-code | The compiler. `dry compile` writes the complete file of a printer; none has been printed yet |
 | Check, import and safe rewrite of printer G-code for Klipper, Marlin and RepRapFirmware | A front end and a pass of the compiler. It still gives wrong answers |
 | CNC: RS-274, GRBL, pockets | Frozen. Experimental, with some outputs disabled |
 | Robots, 5-axis, lathe, TPMS infill, Studio, the hosted service with its verify container, the licence issuer | Frozen. They promise nothing, and many outputs known to be wrong are [disabled](docs/14-known-limitations.md#disabled-outputs) |
@@ -60,6 +62,9 @@ Levels by feature: [`docs/16-support-matrix.md`](docs/16-support-matrix.md).
 ```bash
 # Build the CLI
 cargo build -p dry-cli --release
+
+# Write a complete printer file for a design, and a picture of it (square.svg)
+cargo run -p dry-cli --bin dry -- compile conformance/gcode/square.json --profile conformance/stage1/klipper.profile.json -o square.gcode
 
 # Check a G-code file against the limits of the printer
 cargo run -p dry-cli --bin dry -- review-gcode examples/part.gcode --bounds 0,250,0,210,0,220 --speed-range 1,18000
@@ -92,12 +97,22 @@ metrics = design.simulate()
 print(f"Machining Time: {metrics['total_time_s']:.1f}s, Segments: {metrics['segment_count']}")
 
 # Verify safety contracts
-report = design.verify(bounds=[[0, 200], [0, 200], [0, 200]], max_feedrate=18000)
+report = design.verify(bounds=[[0, 200], [0, 200], [0, 200]], speed_range=[1, 18000])
 print(f"Safety Violations: {len(report['findings'])}")
 
-# The design's moves as G-code; not yet a complete printable file
+# The design's moves as G-code, without a start, an end or temperatures
 gcode_lines = design.gcode(flavor="klipper")
+
+# The design as a file for `dry compile`, which writes the complete printer file
+import json
+with open("part.json", "w") as file:
+    json.dump({"ops": design.ops}, file)
 ```
+```bash
+cargo run -p dry-cli --bin dry -- compile part.json --profile conformance/stage1/klipper.profile.json -o part.gcode
+```
+The profile holds the start and the end of your printer: copy `conformance/stage1/klipper.profile.json`, put your own in, and
+read the warnings that `compile` prints.
 
 ### C. TypeScript & In-Browser WebAssembly SDK (`sdk/ts/` & `web/`)
 ```typescript
