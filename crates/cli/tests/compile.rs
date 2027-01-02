@@ -217,3 +217,209 @@ fn a_design_that_goes_cold_before_it_prints_is_refused() {
     assert!(said.contains("`M104 S0`"), "{said}");
     assert!(!out.exists());
 }
+
+fn square_ops() -> Vec<Value> {
+    let fixture: Value = serde_json::from_str(&read(&repo(SQUARE))).unwrap();
+    fixture["l1"]["ops"].as_array().unwrap().clone()
+}
+
+fn design_of(dir: &Path, ops: &[Value]) -> PathBuf {
+    let path = dir.join("design.json");
+    std::fs::write(&path, json!({ "ops": ops }).to_string()).unwrap();
+    path
+}
+
+/// The square, moved to X 400: beyond the 350 mm of the stage-1 machine.
+fn square_outside(dir: &Path) -> PathBuf {
+    let mut ops = square_ops();
+    for op in &mut ops {
+        if let Some(x) = op.get("x").and_then(Value::as_f64) {
+            op["x"] = json!(x + 400.0);
+        }
+    }
+    design_of(dir, &ops)
+}
+
+#[test]
+fn compile_refuses_a_design_outside_the_build_volume() {
+    let dir = folder("bounds");
+    let design = square_outside(&dir);
+    let (out, facts, ir) = (dir.join("o.gcode"), dir.join("f.json"), dir.join("i.json"));
+    let more = [
+        "--facts",
+        facts.to_str().unwrap(),
+        "--ir",
+        ir.to_str().unwrap(),
+    ];
+    for flavor in ["klipper", "marlin", "duet"] {
+        let mut profile: Value = serde_json::from_str(&read(&repo(PROFILE))).unwrap();
+        profile["firmware"]["flavor"] = json!(flavor);
+        if flavor == "duet" {
+            profile["start_gcode"] = json!(["T0", "G28", "M140 S60", "M109 S220", "M190 S60"]);
+        }
+        let path = dir.join("profile.json");
+        std::fs::write(&path, profile.to_string()).unwrap();
+        let run = compile(&design, &path, &out, &more);
+        let said = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.code(), Some(1), "{flavor}: {said}");
+        assert!(said.contains("[Error] bounds seg "), "{flavor}: {said}");
+        assert!(said.contains("error(s); 5 segment(s) inspected"), "{said}");
+        assert!(run.stdout.is_empty(), "{flavor}");
+        assert!(!out.exists() && !facts.exists() && !ir.exists(), "{flavor}");
+    }
+}
+
+#[test]
+fn compile_refuses_a_design_without_moves() {
+    let dir = folder("no-moves");
+    let design = design_of(&dir, &square_ops()[..2]);
+    let out = dir.join("o.gcode");
+    let run = compile(&design, &repo(PROFILE), &out, &[]);
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(1), "{said}");
+    assert!(said.contains("no move that prints"), "{said}");
+    assert!(!out.exists());
+}
+
+#[test]
+fn a_failed_compile_leaves_the_old_file() {
+    let dir = folder("old-file");
+    let design = square_outside(&dir);
+    let out = dir.join("o.gcode");
+    std::fs::write(&out, "old").unwrap();
+    let run = compile(&design, &repo(PROFILE), &out, &[]);
+    assert_eq!(run.status.code(), Some(1));
+    assert_eq!(read(&out), "old");
+    assert!(!dir.join("o.gcode.dry-partial").exists());
+}
+
+#[test]
+fn compile_states_the_facts() {
+    let dir = folder("facts");
+    let (out, facts, ir) = (dir.join("o.gcode"), dir.join("f.json"), dir.join("i.json"));
+    let more = [
+        "--facts",
+        facts.to_str().unwrap(),
+        "--ir",
+        ir.to_str().unwrap(),
+    ];
+    let run = compile(&repo(SQUARE), &repo(PROFILE), &out, &more);
+    assert_eq!(run.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "printed length: 40.000 mm\n\
+         filament: 1.996 mm\n\
+         time: 2.400 s\n\
+         extent: X 0.000 to 10.000, Y 0.000 to 10.000, Z 0.200 to 0.200 mm\n"
+    );
+
+    let simulated = Command::new(env!("CARGO_BIN_EXE_dry"))
+        .arg("simulate")
+        .arg(&ir)
+        .arg("--json")
+        .output()
+        .unwrap();
+    let simulated: Value = serde_json::from_slice(&simulated.stdout).unwrap();
+    let facts: Value = serde_json::from_str(&read(&facts)).unwrap();
+    assert_eq!(facts["time_s"], simulated["total_time_s"]);
+    assert!(facts["time_s"].as_f64().unwrap() > 0.0);
+}
+
+#[test]
+fn outputs_that_differ_only_in_case_are_refused() {
+    let dir = folder("case");
+    let (out, ir) = (dir.join("same.out"), dir.join("SAME.out"));
+    let run = compile(
+        &repo(SQUARE),
+        &repo(PROFILE),
+        &out,
+        &["--ir", ir.to_str().unwrap()],
+    );
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(2), "{said}");
+    assert!(said.contains("the same file"), "{said}");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+}
+
+#[test]
+fn a_temperature_after_the_last_move_is_named() {
+    let dir = folder("trailing");
+    let out = dir.join("o.gcode");
+    let cooling = [
+        json!({"op": "fan", "speed": 0}),
+        json!({"op": "temperature", "nozzle": 0}),
+    ];
+    let mut ops = square_ops();
+    ops.extend(cooling.clone());
+    // A move to where the head stands is no move.
+    ops.push(json!({"op": "move", "x": 0.0, "y": 0.0, "z": 0.2}));
+    let run = compile(&design_of(&dir, &ops), &repo(PROFILE), &out, &[]);
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(0), "{said}");
+    let lines: Vec<_> = said.lines().collect();
+    assert_eq!(lines.len(), 2, "{said}");
+    for (line, words) in lines.iter().zip(["`fan` 0", "`temperature` 0"]) {
+        assert!(line.contains(words), "{words}: {said}");
+        assert!(line.contains("not written"), "{said}");
+    }
+
+    for behind in [
+        vec![
+            json!({"op": "extruder", "on": false}),
+            json!({"op": "move", "z": 1.2}),
+        ],
+        vec![json!({"op": "dwell", "seconds": 1.0})],
+        vec![json!({"op": "manual_gcode", "text": "; done"})],
+    ] {
+        let mut ops = square_ops();
+        ops.extend(cooling.clone());
+        ops.extend(behind.clone());
+        let run = compile(&design_of(&dir, &ops), &repo(PROFILE), &out, &[]);
+        let said = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.code(), Some(0), "{said}");
+        assert!(!said.contains("not written"), "{behind:?}: {said}");
+        assert!(read(&out).lines().any(|line| line == "M104 S0"));
+    }
+}
+
+#[test]
+fn a_design_that_leaves_heating_to_the_start_passes() {
+    let dir = folder("start-heats");
+    let out = dir.join("o.gcode");
+    let run = compile(&repo(SQUARE), &repo(PROFILE), &out, &[]);
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(0), "{said}");
+    assert!(run.stderr.is_empty(), "{said}");
+
+    // The start is what is in effect, so one that heats too little is not enough.
+    let mut profile: Value = serde_json::from_str(&read(&repo(PROFILE))).unwrap();
+    profile["start_gcode"] = json!(["G28", "M109 S180"]);
+    let (cool, out) = (dir.join("profile.json"), dir.join("cool.gcode"));
+    std::fs::write(&cool, profile.to_string()).unwrap();
+    let run = compile(&repo(SQUARE), &cool, &out, &[]);
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(1), "{said}");
+    assert!(said.contains("cold-extrusion"), "{said}");
+    assert!(said.contains("temperature 180 (< 190"), "{said}");
+    assert!(!out.exists());
+}
+
+#[test]
+fn a_warning_is_printed_and_the_file_is_written() {
+    let dir = folder("warning");
+    let mut ops = square_ops();
+    ops.push(json!({"op": "extruder", "on": false}));
+    // Further than the 2 mm that the profile allows without a retraction.
+    ops.push(json!({"op": "move", "x": 20.0, "y": 20.0}));
+    let out = dir.join("o.gcode");
+    let run = compile(&design_of(&dir, &ops), &repo(PROFILE), &out, &[]);
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(0), "{said}");
+    assert!(
+        said.contains("[Warning] travel-without-retraction"),
+        "{said}"
+    );
+    assert!(said.contains("1 finding(s), 0 error(s)"), "{said}");
+    assert!(!String::from_utf8_lossy(&run.stdout).contains("Warning"));
+    assert!(out.exists());
+}

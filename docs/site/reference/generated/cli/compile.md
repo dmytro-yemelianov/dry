@@ -11,7 +11,11 @@ Write a complete printer file for a design: the start of the profile, the motion
 
 The file is read back as the firmware of the profile (klipper, marlin or duet) reads it, and is written only if it makes the moves and pushes the filament of the design. Exit code 1 if not.
 
-The nozzle temperature and the fan of the design are written before the first move that they hold for, so what the design states after its last move is not written: cooling down and stopping the fan is for the end of the profile. The start of the profile heats the bed, and the nozzle if the design states no temperature. The tool of the design is not written.
+The nozzle temperature and the fan of the design are written before the first move that they hold for, so what the design states after its last move, dwell or verbatim line is not written, and each such operation is named on stderr: cooling down and stopping the fan is for the end of the profile. The start of the profile heats the bed, and the nozzle if the design states no temperature. The tool of the design is not written.
+
+The design is also verified against the limits of the profile, as `dry verify` does, with the temperatures that are in effect in the file. The start and the end of the profile are not verified. An error writes nothing, exit code 1; a warning is printed and the file is written.
+
+On success it prints the printed length, the filament, the time and the extent of the design. The time is that of `dry simulate`: the moves at their feedrates and the dwells, without acceleration, heating, the start or the end.
 
 Usage: dry compile [OPTIONS] --profile <PROFILE> --out <OUT> <DESIGN>
 
@@ -30,7 +34,7 @@ Options:
           Also write the resolved Dry IR JSON here
 
       --facts <FACTS>
-          Also write here what was read back from the file: length, filament and extents, as JSON
+          Also write here, as JSON, what was read back from the file (length, filament and extents) and the time
 
   -h, --help
           Print help (see a summary with '-h')
