@@ -1,6 +1,8 @@
 //! A complete file for a printer: what it holds, and that the machine state reads it back as the IR.
 
-use dry_core::complete::{complete_file, in_effect, read_back, CompleteError, CompleteFile};
+use dry_core::complete::{
+    complete_file, in_effect, read_back, CompleteError, CompleteFile, FileMove,
+};
 use dry_core::emit::emit_stream;
 use dry_core::ir::{Segment, SegmentKind};
 use dry_core::profile::GcodeProcedure;
@@ -1079,6 +1081,25 @@ fn a_temperature_or_a_fan_that_cannot_be_written_is_refused() {
 }
 
 #[test]
+fn what_cannot_be_written_is_named() {
+    let why = |tp: &Toolpath, p: &Profile| complete_file(tp, p).unwrap_err().to_string();
+    for flavor in FIRMWARES {
+        let mut tp = design_ir(&[line()]);
+        tp.segments[1].fan = Some(1.01);
+        assert_eq!(
+            why(&tp, &warm(flavor)),
+            "the motion cannot be written: the fan is 1.01, and it goes from 0 to 1"
+        );
+    }
+    // A target of the start, which only RepRapFirmware reads so, and which the design leaves as it is.
+    let hot = starts_cold_with("duet", &["G28", "M109 S1E999"]);
+    assert_eq!(
+        why(&design_ir(&[line()]), &hot),
+        "the motion cannot be written: error: cannot emit non-finite nozzle temperature value (inf)"
+    );
+}
+
+#[test]
 fn a_temperature_or_a_fan_at_another_move_is_caught() {
     let ops = [
         temp(220.0),
@@ -1903,6 +1924,57 @@ fn a_verbatim_target_is_waited_for_until_the_design_has_printed() {
         let later = design_ir(&[line(), verbatim("M104 S215"), line(), temp(200.0), line()]);
         let f = complete_file(&later, &p).unwrap();
         assert_eq!(channels(&f), ["M104 S215", "M104 S200"], "{flavor}");
+    }
+}
+
+/// A purge in the start prints, and the design has not printed behind it: what it states or finds is still waited for.
+#[test]
+fn a_purge_in_the_start_is_not_the_print() {
+    let purge = [
+        "G28",
+        "G90",
+        "M83",
+        "M109 S240",
+        "G1 X0 Y0 Z0.3 F3000",
+        "G1 X50 E5 F1200",
+    ];
+    for flavor in FIRMWARES {
+        let p = starts_cold_with(flavor, &purge);
+        let states = design_ir(&[temp(215.0), line(), temp(205.0), line()]);
+        let f = complete_file(&states, &p).unwrap();
+        let purged = |one: &FileMove| one.line < f.design_lines.0 && one.filament > Some(0.0);
+        assert!(f.moves.iter().any(purged), "{flavor}");
+        assert_eq!(channels(&f), ["M109 S215", "M104 S205"], "{flavor}");
+
+        let p = starts_cold_with(flavor, &[&purge[..], &["M104 S220"]].concat());
+        let f = complete_file(&design_ir(&[line()]), &p).unwrap();
+        assert_eq!(channels(&f), ["M109 S220"], "{flavor}");
+    }
+}
+
+/// The read-back skips a verbatim line, so nothing else would notice that its power was left out.
+#[test]
+fn a_power_on_a_verbatim_segment_is_refused_as_emit_refuses_it() {
+    for flavor in FIRMWARES {
+        let p = warm(flavor);
+        let params = EmitParams {
+            flavor: p.stated_flavor().unwrap(),
+            ..EmitParams::default()
+        };
+        for power in [0.0, 600.0, -1.0, f64::NAN] {
+            // Alone in its run, and behind a move.
+            for at in [0, 3] {
+                let mut tp = ir("square");
+                let mut verbatim = manual("M117 a");
+                verbatim.power = Some(power);
+                tp.segments.insert(at, verbatim);
+                let emitted = emit_stream(tp.segments.iter().cloned().map(Ok), &params);
+                let why = emitted.unwrap_err().to_string();
+                assert!(why.contains("power"), "{why}");
+                let refusal = Err(CompleteError::Emit(why));
+                assert_eq!(complete_file(&tp, &p), refusal, "{flavor} {power} {at}");
+            }
+        }
     }
 }
 

@@ -45,8 +45,9 @@ Not one flat structure: **dialects**, each a typed node set, with explicit lower
 - **L3 — target dialect.** Machine-specific ops (g-code words for a flavor; STEP-NC working-steps; GRBL;
   robot motion). `emit` serialises L3 to text/bytes.
 
-> **Note (2027-01-01).** L3 is described here and is not in the code: each writer goes from L2 to text with its own idea
-> of the machine's state.
+> **Note (2027-01-02).** In the code L3 is the program of a 3-axis printer, as `dry compile` writes it
+> ([ADR 0005](adr/0005-target-program.md)). It is internal. `dry emit` and every other writer still go from L2 to text, each
+> with its own idea of the machine's state.
 
 Each dialect has a **verifier** (well-formedness + declared invariants). Lowering L(n)→L(n+1) is a pass
 that must preserve the level's invariants.

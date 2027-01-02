@@ -10,7 +10,8 @@ proceed until it's green). Phases overlap where dependencies allow; the critical
 > complete file, one real print; then the 28 gallery designs as complete files. They come before core re-verification and
 > its plan of the repairs below, which are suspended ([status.md](status.md)). No complete printable file closed the gate
 > of any of phases 0–5. What was shown is parity of moves with FullControl for 3-axis printing designs only, mostly of
-> travel ([F108](findings.md)): 5-axis, CNC and robot output has no such parity, and L3 is not in the code.
+> travel ([F108](findings.md)): 5-axis, CNC and robot output has no such parity. L3 was not in the code then; since
+> 2027-01-02 `dry compile` has it for 3-axis printers ([ADR 0005](adr/0005-target-program.md)).
 
 ## Version Horizons & Milestones Mapping
 
@@ -18,7 +19,7 @@ Roadmap deliverables and issue remediations map directly to **Semantic Versionin
 
 | Version Horizon | Target Milestone | Scope & Deliverables | Status |
 |---|---|---|---|
-| **`v0.1.0` – `v0.5.0`** | **Phases 0–5** | Rust kernel foundations, L0–L3 lowering, Python & TS SDKs, Wasm runtime, 5-axis toolframe kinematics, CNC & Robot emitters. | **Merged.** Shown: parity of moves with FullControl for 3-axis printing designs only, mostly of travel ([F108](findings.md)). None for 5-axis, CNC or robot output. L3 is not in the code. No complete printable file |
+| **`v0.1.0` – `v0.5.0`** | **Phases 0–5** | Rust kernel foundations, L0–L3 lowering, Python & TS SDKs, Wasm runtime, 5-axis toolframe kinematics, CNC & Robot emitters. | **Merged.** Shown: parity of moves with FullControl for 3-axis printing designs only, mostly of travel ([F108](findings.md)). None for 5-axis, CNC or robot output. L3 was not in the code before 2027-01-02. No complete printable file |
 | **`v0.6.0`** | **Phase 6 / Baseline** | Commercial licensing (`crates/license`), offline Ed25519 token verification, cloud eval gate, and FullControl oracle retirement. | **Completed** |
 | **`v0.7.0`** | **Production Opening** | Historical FSL-1.1-MIT licensing, CNC lathe turning/facing, 3-tier verification architecture, in-browser Wasm verifier, 5-axis BVH drape, ISO/ASTM 3MF & STEP-NC AP238, DO-178C/IEC 62304 evidence kits, automated docs & book portal. | **Superseded by v0.9.0** |
 | **`v0.7.x`** | **Patch Horizon** | Bug fixes, security CVE remediations, link hygiene, documentation corrections, and test coverage expansions. | **Superseded by v0.9.0** |
