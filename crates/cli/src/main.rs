@@ -2,6 +2,7 @@
 //! wrapping it under an `ir` key). Phase-0 surface: `inspect` / `simulate` / `emit` (`docs/04-tasks.md`).
 
 mod cloud;
+mod picture;
 mod printer_registry;
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -22,6 +23,7 @@ use dry_core::{
 };
 use std::fs;
 use std::io::Write;
+use std::path::Path;
 use std::process::ExitCode;
 
 /// CLI surface for the **rotary-axes** selector on `dry emit` (the `--rotary-axes` flag): which two
@@ -491,6 +493,9 @@ enum Cmd {
     /// in effect in the file. The start and the end of the profile are not verified. An error writes nothing, exit code 1;
     /// a warning is printed and the file is written.
     ///
+    /// It also draws a picture of what the written file will draw, from above and from the side, out of the moves that
+    /// were read back. A file that stands at the path of the picture is replaced.
+    ///
     /// On success it prints the printed length, the filament and the time of the design, and the extent of its moves that
     /// print: travels reach further, so it is not all the room that the head needs. The time is that of `dry simulate`: the
     /// moves at their feedrates and the dwells, without acceleration, heating, the start or the end.
@@ -509,6 +514,12 @@ enum Cmd {
         /// Also write here, as JSON, what was read back from the file (length, filament and extents) and the time.
         #[arg(long)]
         facts: Option<String>,
+        /// Where to draw the picture of the file, an SVG [default: OUT with the extension `svg`].
+        #[arg(long, conflicts_with = "no_picture")]
+        picture: Option<String>,
+        /// Draw no picture.
+        #[arg(long)]
+        no_picture: bool,
     },
     /// Emit motion g-code for a Dry IR file.
     ///
@@ -1728,8 +1739,14 @@ fn run(cli: Cli) -> ExitCode {
             out,
             ir,
             facts,
+            picture,
+            no_picture,
         } => {
-            let outputs: Vec<_> = [Some(&out), ir.as_ref(), facts.as_ref()]
+            let picture = (!no_picture).then(|| {
+                let beside = || Path::new(&out).with_extension("svg");
+                picture.unwrap_or_else(|| beside().to_string_lossy().into_owned())
+            });
+            let outputs: Vec<_> = [Some(&out), ir.as_ref(), facts.as_ref(), picture.as_ref()]
                 .into_iter()
                 .flatten()
                 .collect();
@@ -1741,7 +1758,8 @@ fn run(cli: Cli) -> ExitCode {
             for (n, path) in outputs.iter().enumerate() {
                 if places[..n].contains(&places[n]) {
                     die(format!(
-                        "two of --out, --ir and --facts are the same file, with case ignored: {path}"
+                        "two of --out, --ir, --facts and --picture (by default OUT with the extension svg) are the \
+                         same file, with case ignored: {path}"
                     ));
                 }
             }
@@ -1802,6 +1820,12 @@ fn run(cli: Cli) -> ExitCode {
                     "time_s": time_s,
                 });
                 write(&path, facts.to_string());
+            }
+            if let Some(path) = picture {
+                write(
+                    &path,
+                    picture::picture_svg(&complete.moves, complete.design_lines),
+                );
             }
             println!("printed length: {:.3} mm", read.printed_length);
             println!("filament: {:.3} mm", read.filament);
