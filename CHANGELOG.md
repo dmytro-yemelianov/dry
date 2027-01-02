@@ -10,6 +10,9 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
 ## [Unreleased]
 
 ### Added
+- **The gates of stage 1 are computed:** `tools/stage1_gates.py DRY [--klipper]` compiles the designs of
+  `conformance/stage1/cases.json` and prints for each of the six gates whether it holds, fails, is not built or was not
+  run, and what was checked. It exits with 1 if a built gate fails. CI runs it with `--klipper` (#443).
 - **`dry compile` draws a picture of what the written file will draw:** one SVG with a view from above and one from
   the side, out of the moves that were read back from the file, with arcs drawn round. Printing moves are solid, and a
   line printed twice is darker; moves without filament are dashed; the start and the end sequences have their own colour.

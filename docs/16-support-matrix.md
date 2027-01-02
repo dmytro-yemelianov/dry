@@ -1,5 +1,8 @@
 # Support matrix
 
+> What is shown for printers today is what [`tools/stage1_gates.py`](../tools/stage1_gates.py) prints. The matrix below
+> predates it.
+
 What Dry supports today and at what level. This is the "what you can rely on" companion to
 [`14-known-limitations.md`](14-known-limitations.md) (the caveats) and
 [`09-customer-readiness.md`](09-customer-readiness.md) (the segment fit).
@@ -8,9 +11,9 @@ What Dry supports today and at what level. This is the "what you can rely on" co
 present and usable, but not gated for production · **Out of scope** = not provided · **Disabled** = refuses to
 run, because its output was wrong.
 
-**Frozen** and **deferred** areas get no work until the owner reopens them, so known defects stay
-([`findings.md`](findings.md)). Frozen: robots, 5-axis, lathe, TPMS, Studio, the hosted
-service, the licence issuer. Deferred: CNC.
+**Frozen** areas get no work until the owner reopens them, so known defects stay
+([`findings.md`](findings.md)). Frozen: CNC, laser, plasma, robots, 5-axis, lathe, TPMS, Studio, the hosted
+service, the licence issuer.
 
 ## Firmware / dialects (g-code emission & import)
 
@@ -48,10 +51,10 @@ Prusa start g-code imports (`docs/14-known-limitations.md` states what still fai
 | 5-axis G-code (rotary words) | Disabled, frozen (B/C and A/C: X, Y and Z are wrong wherever the tool is tilted; A/B: the sign of `A` is wrong; use 3-axis output, #386) |
 | Non-planar toolframe in the IR | Experimental, frozen (no kinematics/collision validation) |
 | Lathe facing and turning (`dry generate lathe-facing`, `lathe-turning`) | Disabled, frozen (every cut came out as a `G0` rapid, #386) |
-| Pocket with `--helical-entry true` | Disabled, deferred (the helix cuts into the wall; use the plain entry, #386) |
+| Pocket with `--helical-entry true` | Disabled, frozen (the helix cuts into the wall; use the plain entry, #386) |
 | TPMS infill (`dry generate tpms`) | Experimental, frozen |
-| CNC RS-274 (`emit --format rs274`) | Experimental, deferred (rect/circle pocket+profile via `dry generate pocket`; RS-274 program frame from `machine.cnc`, which is the *only* way it commands the spindle — a per-segment `power` channel is refused, not merged; not validated against a physical controller) |
-| GRBL (`emit --format grbl`) | Experimental, deferred (dialect scaffolding: word emission + Dry-parser round-trip only; `dry generate pocket` output emits as bare motion with no program frame. The one flavor that renders the per-segment spindle/laser `power` channel, as modal `S` with `M3`/`M5`; never validated against a real controller) |
+| CNC RS-274 (`emit --format rs274`) | Experimental, frozen (rect/circle pocket+profile via `dry generate pocket`; RS-274 program frame from `machine.cnc`, which is the *only* way it commands the spindle — a per-segment `power` channel is refused, not merged; not validated against a physical controller) |
+| GRBL (`emit --format grbl`) | Experimental, frozen (dialect scaffolding: word emission + Dry-parser round-trip only; `dry generate pocket` output emits as bare motion with no program frame. The one flavor that renders the per-segment spindle/laser `power` channel, as modal `S` with `M3`/`M5`; never validated against a real controller) |
 | KRL robot (`emit --format robot-krl`) | Experimental, frozen (dialect scaffolding: word emission + Dry-parser round-trip only; no program frame, and no rendering for the spindle/laser `power` channel — a toolpath carrying it is refused; never validated against a real controller) |
 | GRBL laser mode (`emit_grbl_laser`, core API) | Prototype (renders `M3`/`M4`/`M5` and scaled `S`; core API only — no CLI flag, no emit flavor, no conformance golden, never on a controller) |
 | Plasma / waterjet (`emit_plasma_waterjet`, core API) | Prototype (pierce dwell, torch on/off, tangential lead-in/lead-out; core API only — no CLI flag, no emit flavor, no conformance golden, never on a controller) |
@@ -113,8 +116,8 @@ The binary does not meter that cap or phone home.
 | Authoring: generate → verify → emit (Python/TS) | Supported | [`pilots/authoring.md`](pilots/authoring.md) |
 | Post-slicer: review → trace → rewrite (CLI) | Supported | [`pilots/post-slicer-review.md`](pilots/post-slicer-review.md) |
 | SDK integration: reproduce a vector | Supported | [`pilots/sdk-integration.md`](pilots/sdk-integration.md) |
-| Rewrite a CNC program: `safe`, `balanced`, `--optimize` | Experimental, deferred | [`14-known-limitations.md`](14-known-limitations.md#rewriting-an-existing-program) |
-| Rewrite a CNC program: `max`, `--optimize --reorder-travel` | Disabled, deferred (raises every cut by 0.4 mm; use `safe`, #382) | [`14-known-limitations.md`](14-known-limitations.md#rewriting-an-existing-program) |
+| Rewrite a CNC program: `safe`, `balanced`, `--optimize` | Experimental, frozen | [`14-known-limitations.md`](14-known-limitations.md#rewriting-an-existing-program) |
+| Rewrite a CNC program: `max`, `--optimize --reorder-travel` | Disabled, frozen (raises every cut by 0.4 mm; use `safe`, #382) | [`14-known-limitations.md`](14-known-limitations.md#rewriting-an-existing-program) |
 | Optimize (merge collinear / travel-reorder) | Supported | [`15-cli-cookbook.md`](15-cli-cookbook.md) |
 | Arc fitting; ABB RAPID emit | Disabled (unsafe output) | [`14-known-limitations.md`](14-known-limitations.md#disabled-outputs) |
 | G-code forensics: slicer detection, feature attribution, layer/estimate | Experimental (first cut) | [`15-cli-cookbook.md`](15-cli-cookbook.md) |
