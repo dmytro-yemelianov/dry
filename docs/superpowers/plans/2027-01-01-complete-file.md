@@ -523,29 +523,49 @@ pub fn in_effect(toolpath: &Toolpath, profile: &Profile) -> Result<Toolpath, Com
 **Owner:** `routine-dev`. **Card slug:** `picture-from-file`. Gate 5.
 
 **Files:**
+- Modify: `crates/core/src/complete.rs` (a move of the file carries its arc; this part goes to `kernel-engineer`, first)
 - Create: `crates/cli/src/picture.rs`
 - Modify: `crates/cli/src/main.rs` (`--picture PATH`, `--no-picture`; default: `OUT` with the extension `svg`)
-- Test: `crates/cli/tests/compile.rs`, and unit tests in `picture.rs`
+- Test: `crates/core/tests/complete_file.rs`, `crates/cli/tests/compile.rs`, and unit tests in `picture.rs`
 
 **Interfaces:**
 - Consumes: `CompleteFile::{moves, design_lines}` (Task 2).
+- Produces, in core: `FileMove` gains `pub turn: Option<FileTurn>`, with
+  `pub struct FileTurn { pub clockwise: bool, pub to_centre: [Option<f64>; 2] }`: the arc of the move as the machine
+  state read it, `None` for a straight move. `to_centre` goes from the start of the move to the centre, in mm; `None`
+  is a value the state does not know, as in `start` and `end`. Nothing else in core changes: `FileMove` as #438 left it
+  says where a move starts and ends, and a picture of that alone would draw an arc as a straight line.
 - Produces: `pub fn picture_svg(moves: &[FileMove], design_lines: (usize, usize)) -> String`.
 
 **Pinned:**
 - The picture is drawn from `moves`, which the machine state read from the file. It never takes the toolpath. A move
-  with an end the state does not know (`None`, only in the start and end sequences) is not drawn; the picture says how
-  many there are.
+  with an end the state does not know (`None`: in the start and end sequences, and the start of the design's first
+  move, which comes from where the start sequence left the head) is not drawn; the picture says how many there are.
 - One SVG, 1200 × 1200, two views side by side: from above (X, Y) and from the side (X, Z). Printing moves of the design
   are solid lines with `stroke-opacity="0.5"`, so that a line printed twice is darker. Moves without filament are dashed
   and grey. Moves of the start and end sequences have the class `sequence` and a third colour.
 - Coordinates are written with 2 decimals. The same file gives the same bytes.
 - Each view carries a scale bar of 10 mm and the extents as text.
+- An arc is drawn round: one element, whose chords each span at most 5 degrees, with Z going evenly from the start of
+  the move to its end. An arc whose centre the state does not know is not drawn, and is counted with the moves that are
+  not drawn.
+- The picture is one more output of `compile`. Its path joins the check of #441 for paths that are the same when case is
+  ignored, also when it is the default path and `-o` itself ends in `.svg` (exit 2). It is written as the other outputs
+  are: a failed compile leaves no picture and does not touch an old one.
 
+- [ ] **Step 0 (`kernel-engineer`): the arc of a move.** Test first, in `crates/core/tests/complete_file.rs`:
+  `the_moves_of_a_file_carry_their_arcs` (`conformance/stage1/arc.json`: the four printing moves have a `turn`, and the
+  start of each plus its `to_centre` is the centre of the circle, within the writer's rounding; the square has none).
+  Then the field. `cargo test -p dry-core --test complete_file`. Expected: pass.
 - [ ] **Step 1: Write the failing tests**: `a_printing_move_is_a_solid_line_and_a_travel_is_dashed` (two moves in, one
-  element of each class out); `a_move_of_the_start_sequence_is_marked` (a move whose `line` is before `design_lines.0`
+  element of each class out); `an_arc_is_drawn_round` (a quarter of a circle of radius 10 about the origin: one element,
+  at least 18 chords, every point 10 mm from the centre within 0.01); `a_move_of_the_start_sequence_is_marked` (a move whose `line` is before `design_lines.0`
   has the class `sequence`); `the_same_moves_give_the_same_bytes`; and in `compile.rs`
   `compile_draws_a_picture_next_to_the_file` (`OUT.svg` exists and has as many solid lines as the IR has printing
-  segments) and `no_picture_when_asked` (`--no-picture`).
+  segments), `no_picture_when_asked` (`--no-picture`), `the_picture_of_arcs_is_round` (`conformance/stage1/arc.json`:
+  four solid elements, each with more than two points), `a_picture_path_that_is_another_output_is_refused`
+  (`-o part.svg` with the default picture: exit 2, nothing written) and `a_failed_compile_leaves_no_picture` (the
+  design outside the build volume of #441: no picture, and an old picture at that path still reads as it did).
 - [ ] **Step 2: Run them.** Expected: they do not compile.
 - [ ] **Step 3: Implement** `picture_svg` and the flags.
 - [ ] **Step 4: Run** `cargo test -p dry-cli`. Expected: pass. Then look at the picture of `conformance/stage1/vase.py`

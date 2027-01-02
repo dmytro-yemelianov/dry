@@ -7,9 +7,9 @@ At most 60 lines. How to work: [workflow.md](workflow.md).
 **Product (owner, 2027-01-01):** a toolpath compiler: a design written as code becomes the program for one machine.
 [00-vision-and-scope.md](00-vision-and-scope.md) says what it is and what comes first.
 
-**Goal:** the six points of stage 1 there, each computed by a script in CI. `dry compile` writes start, motion,
-nozzle temperature, fan and end and reads them back; no limit of the profile is checked yet. [metrics.md](metrics.md) and [plan.md](plan.md) still count the
-defects and the suspended plan of the repairs.
+**Goal:** the six points of stage 1 there, each computed by a script in CI. `dry compile` checks a design against the
+limits of the profile, writes start, motion, nozzle temperature, fan and end, reads them back, and draws a picture from
+the file. [metrics.md](metrics.md) and [plan.md](plan.md) still count the defects and the suspended plan of the repairs.
 
 | Card | What | State |
 |---|---|---|
