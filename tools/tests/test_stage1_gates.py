@@ -69,6 +69,12 @@ if wrong == "filament":
     facts["filament_mm"] += 0.01
 if wrong == "length":
     facts["printed_length_mm"] += 0.01
+if wrong.startswith("many"):  # a hundred travels more, and of X, Y or Z a bound that is off
+    segments += [segment(high, high, 0.0) for _ in range(100)]
+if wrong == "many, extent":
+    facts["extents"]["x"][1] += 0.00001
+if wrong == "nothing prints":
+    segments = [segment(low, high, 0.0)]
 if wrong == "extents":
     facts["extents"]["y"][1] = max(low[1], high[1])  # of the ends of the arc, not of its curve
 out = path("-o")
@@ -156,6 +162,15 @@ class Stage1Gates(unittest.TestCase):
 
     def test_extents_that_differ_from_those_of_the_ir_fail_gate_3(self):
         self.fails("extents", 3, ["extents", "160"])
+
+    def test_an_extent_does_not_add_up_over_the_segments(self):
+        self.fails("many, extent", 3, ["extents in x", "allowed 0.000002"])
+
+    def test_a_design_that_prints_nothing_fails_gate_5(self):
+        code, lines = self.gates("nothing prints")
+        self.assertEqual(code, 1)
+        self.assertTrue(lines[5].startswith("fails"), lines[5])
+        self.assertIn("nothing prints", lines[5])
 
     def test_a_picture_without_a_printing_element_fails_gate_5(self):
         for view in ("above", "side"):

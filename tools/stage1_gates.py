@@ -31,7 +31,11 @@ from klipper_emit_diff import STAGE1, compile_case  # noqa: E402
 KLIPPER = ROOT / "tools/klipper_emit_diff.py"
 PROFILE = STAGE1 / "klipper.profile.json"
 MODES = ["G90", "G21", "M83"]  # what the numbers of the file are written in
-TOLERANCE = 0.0000005  # mm for each segment of the IR: the file has six decimals
+# mm. The file has six decimals. The filament and the printed length are sums over the segments, so what they may be off
+# grows with their number. An extent is one place, made of at most four written numbers: for an arc its start, the offset
+# of the centre, and the two that give the radius.
+TOLERANCE = 0.0000005  # for each segment of the IR
+EXTENT_TOLERANCE = 0.000002
 VIEWS = ("above", "side")
 # number, what, whether it is built
 GATES = (
@@ -131,9 +135,9 @@ def gate3(dry, out):
             return f"{name} is {facts[name]:.6f}, and simulate says {metrics[metric]:.6f} (allowed {allowed:.7f})"
     for axis, wanted in zip("xyz", extents(segments)):
         found = facts["extents"][axis]
-        if not all(abs(a - b) <= allowed for a, b in zip(found, wanted, strict=True)):
+        if not all(abs(a - b) <= EXTENT_TOLERANCE for a, b in zip(found, wanted, strict=True)):
             return (f"the extents in {axis} are {found[0]:.6f} to {found[1]:.6f}, and the IR prints from "
-                    f"{wanted[0]:.6f} to {wanted[1]:.6f} (allowed {allowed:.7f})")
+                    f"{wanted[0]:.6f} to {wanted[1]:.6f} (allowed {EXTENT_TOLERANCE:.6f})")
     return None
 
 
@@ -143,6 +147,8 @@ def gate5(dry, out):
         return "there is no picture next to the file"
     root = ElementTree.parse(picture).getroot()
     wanted = len(printing(read_json(out, ".ir.json")["segments"]))
+    if not wanted:
+        return "nothing prints: the IR has no segment that pushes filament while the head moves"
     for view in VIEWS:
         group = next((element for element in root.iter() if element.get("id") == view), None)
         if group is None:
