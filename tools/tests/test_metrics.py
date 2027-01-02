@@ -844,7 +844,7 @@ class Problems(unittest.TestCase):
         self.one(lambda d: d["findings"].append(dict(d["findings"][0])), "F1 is used twice")
         self.one(lambda d: d["findings"][3].update(note="fixed"), "without a pull request")
         self.one(lambda d: d["findings"][0].update(state="opne"), "unknown state")
-        self.one(lambda d: d["board"][0].update(pr=None), "done without a pull request")
+        self.one(lambda d: (d["board"][0].update(pr=None), d["cards"].clear()), "is done but has no entry")
         self.one(lambda d: d["board"][1].update(state="soon"), "unknown state")
         self.one(lambda d: (d["board"].extend([{"issue": i, "state": "running", "pr": None} for i in (13,)]),
                             d["plan"]["steps"][1]["cards"].append(13)), "more than one")
