@@ -5,14 +5,16 @@
   tools/metrics.py report    print the figures
   tools/metrics.py write     regenerate docs/metrics.md and docs/plan.md
   tools/metrics.py check     fail when the pages, the plan, the records or the board do not agree (runs in CI)
-  tools/metrics.py collect   refresh docs/metrics/github.json from GitHub (needs gh; the only network step)
+  tools/metrics.py collect   refresh docs/metrics/github.json from GitHub (needs gh and a fetched main; the only network step)
 
 Every figure comes from files in the repository: docs/findings.md, docs/status.md, docs/system.md, the slicer corpus
-manifest, docs/metrics/records.json (one entry a card) and docs/metrics/github.json. `collect` adds merged
+manifest, tools/stage1_gates.py (which gates are built), docs/metrics/records.json (one entry a card) and
+docs/metrics/github.json. `collect` adds merged
 pull requests and never changes a value it already has, so an old figure cannot move.
 Same files, same output. A missed target is shown and never fails `check`: writing down a defect must
 stay free. Exit: 0 ok, 1 a check failed, 2 usage or environment error.
 """
+import ast
 import base64
 import json
 import re
@@ -29,6 +31,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from stage1_gates import GATES  # noqa: E402
 
 GATES_STEP = "the gates of stage 1"   # the step of ci.yml that computes them
+GATES_FILE = "tools/stage1_gates.py"
 FINDINGS, STATUS, PAGE = "docs/findings.md", "docs/status.md", "docs/metrics.md"
 SYSTEM = "docs/system.md"
 RECORDS, GITHUB = "docs/metrics/records.json", "docs/metrics/github.json"
@@ -47,8 +50,8 @@ CARD = r"#\d+|-"   # "-": a card the owner has decided, before its issue exists
 COLUMNS = {r"F\d+": 6, CARD: 3, ITEM: 6}   # of a findings row, a board row and a row of docs/system.md
 # A place in findings.md without one of these folders is in crates/core.
 OUTSIDE = re.compile(r"(crates/(?!core/)|(containers|deploy|docs|functions|integrations|py|sdk|services|tools|web)/)")
-# A name in backticks that is a file, as `verify.rs`, `gcode/lift.rs` or `gcode.rs:699`; the group is the path.
-FILE = re.compile(r"((?:[\w.-]+/)*[\w-][\w.-]*\.[A-Za-z]\w*)(?::\d+)?")
+# A name in backticks that is a file, as `verify.rs`, `gcode/lift.rs`, `gcode.rs:699` or `gcode.rs:10-20`; the group is the path.
+FILE = re.compile(r"((?:[\w.-]+/)*[\w-][\w.-]*\.[A-Za-z]\w*)(?::\d+(?:-\d+)?)?")
 
 
 def table(text, first):
@@ -182,7 +185,8 @@ def plan(d):
         still = [f for f in ids if state.get(f) != "fixed" or left[f]]
         cards = [c for c in step["cards"] if c in merged]
         done = {"repair": bool(ids), "measure": True, "corpus": enough_files(d["corpus"]), "later": False,
-                "stage": all(built for _, _, built in GATES) and d["github"]["main_ci"].get("gates") == "success"}[step["kind"]]
+                "stage": all(built and n in d["github"]["main_ci"].get("built", []) for n, _, built in GATES)
+                and d["github"]["main_ci"].get("gates") == "success"}[step["kind"]]
         done = done and not still and bool(cards) and len(cards) == len(step["cards"])
         first, measured = [f for f in ids if f in start["findings"]], [f for f in ids if f in start["findings"] or left[f]]
         waits = not done and "waits" in step
@@ -213,7 +217,7 @@ def plan_problems(d):
     must = set(open_defects(d["findings"])) | {f for f in left if left[f]} | set(began_in)
     out += [f"{f} is an open defect, makes answers wrong or was in the plan, but no step of {PLAN} has it" for f in sorted(must - placed)]
     out += [f"step {s['id']}: `waits` is not 'who, YYYY-MM-DD'" for s in steps
-            if "waits" in s and not re.fullmatch(r"[^,]+, \d{4}-\d{2}-\d{2}", s["waits"])]
+            if "waits" in s and not (isinstance(s["waits"], str) and re.fullmatch(r"[^,]+, \d{4}-\d{2}-\d{2}", s["waits"]))]
     for s in steps:
         if (s["kind"] == "repair") != bool(s["findings"]):
             out.append(f"step {s['id']}: a step has findings if and only if it is a repair")
@@ -240,21 +244,27 @@ def numbered(gates):
 
 
 def stage_of(d):
-    """-> (the line of stage 1, the state of a built gate). CI runs the gates in one step, so a failure names none."""
+    """-> (the line of stage 1, {built gate: its state}). The run on main says nothing of a gate that was not built at its
+    commit. CI runs the gates in one step, so a failure names none."""
     ci = d["github"]["main_ci"]
-    said, has = ci.get("gates"), [n for n, _, built in GATES if built]
-    names, many = numbered(has), len(has) > 1
-    if said == "success":
-        line, state = f"{names} {'hold' if many else 'holds'} on main ({ci['commit']})", "holds on main"
-    elif said is None:
-        line, state = f"{names} {'have' if many else 'has'} not run on main yet", "has not run on main yet"
-    else:
-        line = f"the CI step of {names} did not pass on main ({ci['commit']}: {said})"
-        state = "its CI step did not pass on main"
+    said = ci.get("gates")
+    has = [n for n, _, built in GATES if built]
+    ran = [n for n in has if said is not None and n in ci.get("built", [])]
+    new = [n for n in has if n not in ran]
+    clauses, states = [], {n: "has not run on main yet" for n in new}
+    if ran:
+        if said == "success":
+            clauses.append(f"{numbered(ran)} {'hold' if len(ran) > 1 else 'holds'} on main ({ci['commit']})")
+            states |= dict.fromkeys(ran, "holds on main")
+        else:
+            clauses.append(f"the CI step of {numbered(ran)} did not pass on main ({ci['commit']}: {said})")
+            states |= dict.fromkeys(ran, "its CI step did not pass on main")
+    if new:
+        clauses.append(f"{numbered(new)} {'have' if len(new) > 1 else 'has'} not run on main yet")
     rest = [n for n, _, built in GATES if not built]
     if rest:
-        line += f"; {numbered(rest)} {'are' if len(rest) > 1 else 'is'} not built"
-    return line + ".", state
+        clauses.append(f"{numbered(rest)} {'are' if len(rest) > 1 else 'is'} not built")
+    return "; ".join(clauses) + ".", states
 
 
 def waiting(steps):
@@ -262,7 +272,7 @@ def waiting(steps):
     by = {}
     for s in steps:
         if s["state"] == "waits":
-            by.setdefault(s["waits"], []).append(s["id"])
+            by.setdefault(str(s["waits"]), []).append(s["id"])   # not text: `check` refuses it
     said = []
     for waits, ids in by.items():
         who, _, since = waits.rpartition(", ")
@@ -275,7 +285,7 @@ def render_plan(d):
     began_in = step_of(began)
     ids, open_ = set(began_in) | {f for s in steps for f in s["findings"]}, {f for s in steps for f in s["still"]}
     todo = [s for s in steps if s["state"] not in ("done", "waits")] + 2 * [{"id": "", "what": "nothing"}]
-    stage, gate_state = stage_of(d)
+    stage, gate_states = stage_of(d)
     placed = step_of(d["plan"]["steps"])
     moved = [f"{f} from {s} to {placed.get(f)}" for f, s in began_in.items() if placed.get(f) != s]
     outside = [f["id"] for f in d["findings"] if f["state"] == "open" and f["id"] not in ids]
@@ -289,7 +299,7 @@ def render_plan(d):
              f"- **Waiting:** {waiting(steps)}.",
              f"- **Wrong answers of the engine:** {total(start['wrong'])} at the start ({f'after #{since}' if since else 'now'}), {total(model['wrong'])} now.",
              "", "| Gate | What | State |", "|---|---|---|",
-             *[f"| {n} | {what} | {gate_state if built else 'not built'} |" for n, what, built in GATES],
+             *[f"| {n} | {what} | {gate_states.get(n, 'not built')} |" for n, what, _ in GATES],
              "",
              "| Compared on | Programs | Wrong answers by part |", "|---|---|---|",
              f"| the start | {start['programs']} | {parts(start['wrong'])} |", f"| now | {model['programs']} | {parts(model['wrong'])} |", "",
@@ -308,7 +318,7 @@ def render_plan(d):
               "awkward on purpose: the number does not say how often a real file is affected, only whether a repair repaired anything.", "",
               "A finding is repaired if it is `fixed` in [findings.md](findings.md) **and** no wrong answer belongs to it any more. One that is not",
               "measured rests on its test alone. A `repair` step is done if its findings, those it began with included, are repaired and its cards merged.",
-              "A `stage` step is done when every gate of stage 1 is built, their CI step passed on main and its cards are merged.",
+              "A `stage` step is done when every gate of stage 1 is built, has run on main in a CI step that passed, and its cards are merged.",
               "A step that `waits` is set aside: it is neither now nor next.", "",
               f"Moved since the start: {', '.join(moved) or 'none'}.", "",
               f"Open and in no step, because they are gaps, tests or questions: {', '.join(outside) or 'none'}.", "",
@@ -591,6 +601,38 @@ def gates_of(jobs):
     return next((s["conclusion"] for j in jobs for s in j.get("steps", []) if s["name"] == GATES_STEP), None)
 
 
+def git(*args):
+    r = subprocess.run(["git", *args], capture_output=True, text=True, cwd=ROOT, timeout=GH_TIMEOUT)
+    if r.returncode:
+        raise RuntimeError(f"git {args[0]}: {r.stderr.strip()}")
+    return r.stdout
+
+
+def built_of(text):
+    """The numbers of the gates that `GATES` calls built, in the text of tools/stage1_gates.py. Nothing of it is run."""
+    for node in ast.parse(text).body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "GATES" for t in node.targets):
+            return [number for number, _, built in ast.literal_eval(node.value) if built]
+    return []
+
+
+def built_at(commit):
+    """The gates that were built at a commit; none when the file was not there."""
+    try:
+        listed = git("ls-tree", commit, "--", GATES_FILE)
+    except RuntimeError as e:
+        raise RuntimeError(f"{e}; is the commit here? run `git fetch origin main`")
+    return built_of(git("show", f"{commit}:{GATES_FILE}")) if listed else []
+
+
+def latest_run(runs):
+    """The latest run that was not cancelled, of finished runs, newest first. A push cancels the run before it."""
+    run = next((r for r in runs if r["conclusion"] != "cancelled"), None)
+    if run is None:
+        raise RuntimeError(f"the latest {len(runs)} finished runs on main were all cancelled")
+    return run
+
+
 def collect(cards, known):
     api = API
 
@@ -638,11 +680,11 @@ def collect(cards, known):
         for rule in gh("api", f"{api}/rulesets/{rules['id']}")["rules"] if rules["enforcement"] == "active" else []:
             if rule["type"] == "required_status_checks":
                 required |= {c["context"] for c in rule["parameters"]["required_status_checks"]}
-    run = gh("api", f"{api}/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed&per_page=1")["workflow_runs"][0]
+    run = latest_run(gh("api", f"{api}/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed&per_page=30")["workflow_runs"])
     jobs = gh("api", f"{api}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
     return {"collected_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "pull_requests": prs,
             "required_checks": sorted(required),
-            "main_ci": {"commit": run["head_sha"][:12], "gates": gates_of(jobs),
+            "main_ci": {"commit": run["head_sha"][:12], "gates": gates_of(jobs), "built": built_at(run["head_sha"]),
                         "jobs": {j["name"]: j["conclusion"] for j in sorted(jobs, key=lambda j: j["name"])}}}
 
 

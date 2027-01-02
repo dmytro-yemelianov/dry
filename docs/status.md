@@ -9,8 +9,9 @@ At most 60 lines. How to work: [workflow.md](workflow.md).
 
 **Goal:** the six points of stage 1 there, each computed by a script in CI. `dry compile` checks a design against the
 limits of the profile, writes start, motion, nozzle temperature, fan and end, reads them back, and draws a picture from
-the file. The state of stage 1, gate by gate, is on top of [plan.md](plan.md), as the latest finished CI run on main had
-it; `python3 tools/stage1_gates.py target/debug/dry` says it for a local build, and gate 2 needs `--klipper`.
+the file. The state of stage 1, gate by gate, is on top of [plan.md](plan.md), as the CI run on main had it that was the
+latest at the last `tools/metrics.py collect`; `python3 tools/stage1_gates.py target/debug/dry` says it for a local build,
+and gate 2 needs `--klipper`.
 
 | Card | What | State |
 |---|---|---|
