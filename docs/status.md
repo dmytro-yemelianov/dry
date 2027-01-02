@@ -24,8 +24,8 @@ defects and the suspended plan of the repairs.
 | #439 | Klipper executes what `compile` wrote | done, #446 |
 | #440 | Nozzle temperature and fan are written (F34) | done, #448 |
 | #441 | `compile` checks a design against the profile | done, #451 |
-| #442 | A picture drawn from the file | next |
-| #443 | The gates of stage 1 are computed | waits |
+| #442 | A picture drawn from the file | done, #452 |
+| #443 | The gates of stage 1 are computed | next |
 | #449 | The plan page shows stage 1 and what waits | waits |
 | #450 | The card tools stop guessing: the pull request number, and a machine that is not ready | waits |
 
