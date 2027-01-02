@@ -1,32 +1,21 @@
 //! A complete file for a printer: the start sequence of the profile, the modes, the motion of the design, the end
-//! sequence in the mode of `E` that the profile means. The start owns the cold start, the design owns the print: its
-//! nozzle temperature and its fan are written where they change, and until it has printed the printer waits for the
-//! nozzle before filament moves. Whatever is written is read back through the machine state ([`crate::machine`]) before
-//! anyone gets it, so what a firmware makes of the file is known to be the design.
+//! sequence. `program.rs` writes it, and here it is judged: it is read back through the machine state ([`crate::machine`])
+//! before anyone gets it, so what a firmware makes of the file is known to be the design. What the reader of a good file
+//! must know is a warning.
 //!
-//! Nothing here sets the bed, selects a tool or tilts one: a design that needs another tool than the active one, or
-//! states another orientation than (0, 0, 1), gets no file.
+//! Dry does not set the bed, select a tool or tilt one: a design that needs another tool than the active one, or states
+//! another orientation than (0, 0, 1), gets no file.
 
-use crate::emit::{
-    emit_span, format_number as num, format_number_checked as num_checked, EmitParams,
-    FirmwareFlavor, ModalState, SplineFlatteningIterator,
-};
-use crate::ir::{Segment, SegmentKind, Toolpath};
-use crate::machine::{
-    read, Distance, Event, Field, Firmware, Kind, Machine, Move, State, Stop, Tool, Value, Whose,
-};
+use crate::emit::{format_number as num, FirmwareFlavor, SplineFlatteningIterator};
+use crate::ir::{SegmentKind, Toolpath};
+use crate::machine::{read, Event, Field, Firmware, Kind, Machine, Move, State, Stop, Tool, Value};
 use crate::profile::{GcodeProcedure, Profile};
+use crate::program::{lower, Lowered};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::fmt;
 
 /// The writer rounds to 6 decimals, so a number of the file is this close to the one of the IR.
 const ROUNDING: f64 = 0.0000005;
-/// What the numbers of the writer are written in.
-const MODES: [&str; 3] = ["G90", "G21", "M83"];
-const BEFORE: &str = "; design motion, written by Dry";
-const AFTER: &str = "; end of design motion";
-/// Before every end, for it may make `E` absolute itself: its `G1 E-1` would pull back the whole print.
-const FROM_ZERO: &str = "G92 E0";
 const AXES: [&str; 3] = ["X", "Y", "Z"];
 
 /// A file that [`read_back`] accepted.
@@ -189,45 +178,23 @@ fn compose(
     let firmware = firmware(flavor)?;
     let start = procedure(&profile.start_gcode, firmware).ok_or(CompleteError::NoStart)?;
     let end = procedure(&profile.end_gcode, firmware).ok_or(CompleteError::NoEnd)?;
-    let params = EmitParams {
-        relative_e: true,
-        flavor,
-        ..EmitParams::default()
-    };
-
-    let mut lines = start;
-    let mut machine = Machine::start(Some(firmware));
-    let mut waited = Waited::default();
-    for line in &lines {
-        machine.line(line);
-        waited.follow(line, machine.state(), firmware);
-    }
-    let relative = relative_e(machine.state(), firmware);
-    for line in MODES.iter().chain(&[BEFORE]) {
-        machine.line(line);
-        lines.push(line.to_string());
-    }
-    let first = lines.len() + 1;
-    let (motion, targets) = motion(toolpath, &params, firmware, &mut machine, waited)?;
-    lines.extend(motion);
-    let design_lines = (first, lines.len());
-    lines.push(AFTER.to_string());
-    if !relative {
-        lines.push("M82".to_string());
-    }
-    lines.push(FROM_ZERO.to_string());
-    lines.extend(end);
-    for line in &lines[design_lines.1..] {
-        machine.line(line);
-    }
+    let Lowered {
+        program,
+        lines,
+        targets,
+        after,
+    } = lower(&toolpath.segments, firmware, start, end)?;
+    let before = |step| lines.partition_point(|(_, of)| *of < step);
+    let design_lines = (before(program.design.start) + 1, before(program.design.end));
+    let lines: Vec<_> = lines.into_iter().map(|(line, _)| line).collect();
 
     let (moves, facts) = read_back(&lines, flavor, toolpath, design_lines)?;
-    let of_design = first..=design_lines.1;
+    let of_design = design_lines.0..=design_lines.1;
     let arcs = moves
         .iter()
         .filter(|one| one.turn.is_some() && of_design.contains(&one.line));
     let mut warnings: Vec<_> = what_arcs_need(arcs.count(), firmware).into_iter().collect();
-    warnings.extend(still_hot(machine.state(), firmware));
+    warnings.extend(still_hot(&after, firmware));
     let file = CompleteFile {
         lines,
         design_lines,
@@ -236,12 +203,6 @@ fn compose(
         warnings,
     };
     Ok((file, targets))
-}
-
-/// Whether `E` is known to be relative. On Klipper `G91` makes it so too.
-fn relative_e(state: &State, firmware: Firmware) -> bool {
-    let relative = Value::Known(Distance::Relative);
-    state.e_mode == relative || firmware == Firmware::Klipper && state.distance == relative
 }
 
 /// What a printer needs for the arcs of a design, if it may not have it.
@@ -293,102 +254,13 @@ fn still_hot(state: &State, firmware: Firmware) -> Vec<String> {
     active.into_iter().chain(others).chain(bed).collect()
 }
 
-/// The nozzles whose target the printer has waited for since it was set. The machine state does not hold it (ST-10).
-#[derive(Default)]
-struct Waited(Vec<Value<Tool>>);
-
-impl Waited {
-    /// `state` stands behind this line. An `M109` below `if`, or one that asks the state anything, may not run. Whatever
-    /// else changes a target leaves it 0 or unknown.
-    fn follow(&mut self, text: &str, state: &State, firmware: Firmware) {
-        for command in read(text, firmware).commands {
-            for one in &command.events {
-                let tool = match one.event {
-                    Event::SetNozzle(Whose::Active(_), _) => state.tool,
-                    Event::SetNozzle(Whose::Tool(tool), _) => tool.map(Tool::Number),
-                    _ => continue,
-                };
-                self.0.retain(|waited| *waited != tool);
-                if command.name == "M109" && one.when.is_empty() && state.block.is_none() {
-                    self.0.push(tool);
-                }
-            }
-        }
-    }
-}
-
-/// The lines of the design. `machine` and `waited` stand behind the line before them, and `machine` behind the last of
-/// them afterwards. A temperature or a fan that the machine does not hold already is written before its segment. Until the
-/// design has printed, the printer waits for the temperature, and before filament moves also for one that something else
-/// has set and nothing has waited for. With them the nozzle target at each segment.
-fn motion(
-    toolpath: &Toolpath,
-    params: &EmitParams,
-    firmware: Firmware,
-    machine: &mut Machine,
-    mut waited: Waited,
-) -> Result<(Vec<String>, Vec<Option<f64>>), CompleteError> {
-    let fault = |error: crate::codec::CodecError| CompleteError::Emit(error.to_string());
-    // A verbatim line may change either, so it ends a run.
-    let same = |a: &Segment, b: &Segment| {
-        a.temperature == b.temperature && a.fan == b.fan && a.kind != SegmentKind::ManualGcode
-    };
-    let (mut lines, mut modal, mut printed) = (Vec::new(), ModalState::default(), false);
-    let mut targets = Vec::new();
-    for run in toolpath.segments.chunk_by(same) {
-        let (from, state) = (lines.len(), machine.state());
-        let mut target = state.nozzle.of(state.tool);
-        if let Some(celsius) = run[0].temperature.or(known(target)) {
-            let word = num_checked(celsius, "nozzle temperature").map_err(fault)?;
-            let wanted = Value::Known(written(celsius));
-            let changes = run[0].temperature.is_some() && target != wanted;
-            // Before a travel it would heat for a target that the design may lower behind it. `M109 S` of Marlin and
-            // RepRapFirmware does not wait for the nozzle to cool.
-            let moves = run.iter().any(|one| one.filament.value() != 0.0);
-            let waits =
-                !printed && moves && written(celsius) > 0.0 && !waited.0.contains(&state.tool);
-            if changes || waits {
-                let command = if printed { "M104" } else { "M109" };
-                lines.push(format!("{command} S{word}"));
-                target = wanted;
-            }
-        }
-        // For the segments that state none. Only a verbatim one changes it, and that is the last of its run.
-        targets.extend(run.iter().map(|_| known(target)));
-        if let Some(fan) = run[0].fan {
-            if !(0.0..=1.0).contains(&fan) {
-                let what = format!("the fan is {fan}, and it goes from 0 to 1");
-                return Err(CompleteError::Emit(what));
-            }
-            if state.number(Field::Fan) != Value::Known(part_of_255(fan) / 255.0) {
-                lines.push(format!("M106 S{}", num(part_of_255(fan))));
-            }
-        }
-        let of_run = emit_span(run, params, &mut modal).map_err(fault)?;
-        // No text is no line, and for `emit_span` a blank verbatim line alone is no text.
-        let verbatim = run.last().and_then(|last| last.manual_gcode.as_ref());
-        if of_run.is_empty() && verbatim.is_some_and(|text| text.lines().next().is_some()) {
-            lines.push(String::new());
-        }
-        lines.extend(of_run);
-        for line in &lines[from..] {
-            let (step, _) = machine.line(line);
-            if !printed {
-                waited.follow(line, machine.state(), firmware);
-            }
-            printed = printed || step.moves.iter().any(prints);
-        }
-    }
-    Ok((lines, targets))
-}
-
 /// The `S` of `M106`: a whole number up to 255.
-fn part_of_255(fan: f64) -> f64 {
+pub(crate) fn part_of_255(fan: f64) -> f64 {
     (fan * 255.0).round()
 }
 
 /// Whether a move pushes filament while the head moves.
-fn prints(one: &Move) -> bool {
+pub(crate) fn prints(one: &Move) -> bool {
     known(one.filament).is_some_and(|filament| filament > 0.0)
         && (one.turn.is_some() || one.start != one.end)
 }
@@ -694,7 +566,7 @@ fn read_otherwise(line: usize, what: String) -> CompleteError {
     CompleteError::ReadBack { line, what }
 }
 
-fn known(value: Value<f64>) -> Option<f64> {
+pub(crate) fn known(value: Value<f64>) -> Option<f64> {
     match value {
         Value::Known(value) => Some(value),
         Value::Unknown(_) => None,
@@ -702,7 +574,7 @@ fn known(value: Value<f64>) -> Option<f64> {
 }
 
 /// The number that a reader gets for this one.
-fn written(number: f64) -> f64 {
+pub(crate) fn written(number: f64) -> f64 {
     num(number).parse().unwrap_or(number)
 }
 

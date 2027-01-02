@@ -36,6 +36,7 @@ pub mod pass;
 pub mod physics;
 pub mod pipeline;
 pub mod profile;
+mod program;
 pub mod provenance;
 pub mod quality;
 pub mod recommend;
