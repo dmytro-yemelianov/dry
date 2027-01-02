@@ -108,14 +108,16 @@ def gate1(dry, out):
     start, end = ("\n".join(profile[name]).split("\n") for name in ("start_gcode", "end_gcode"))
     lines = out.read_text().splitlines()
     first, last = read_json(out, ".facts.json")["design_lines"]
-    if lines[:len(start)] != start:
-        return "the file does not begin with the start of the profile"
-    if lines[len(start):len(start) + len(MODES)] != MODES:
-        return f"the lines behind the start are {lines[len(start):len(start) + len(MODES)]}, not {MODES}"
-    if first <= len(start) + len(MODES):
-        return f"the design begins at line {first}, before the start and the mode lines are over"
-    if lines[-len(end):] != end or last > len(lines) - len(end):
-        return f"the file does not end with the end of the profile behind the design, which ends at line {last}"
+    tail = len(lines) - len(end) + 1  # the line where the end has to begin
+    for whose, at, wanted in (("the start of the profile", 1, start), ("the mode lines", len(start) + 1, MODES),
+                              ("the end of the profile", tail, end)):
+        for number, want in enumerate(wanted, at):
+            found = lines[number - 1] if 0 < number <= len(lines) else None
+            if found != want:
+                return f"line {number} of the file is {found!r}, where {whose} has {want!r}"
+    if not len(start) + len(MODES) < first <= last < tail:
+        return (f"the design is lines {first} to {last}, not between the mode lines and the end of the profile, which "
+                f"begins at line {tail}")
     return None
 
 

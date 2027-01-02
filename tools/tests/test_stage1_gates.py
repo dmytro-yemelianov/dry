@@ -143,11 +143,11 @@ class Stage1Gates(unittest.TestCase):
             self.assertTrue(lines[n].startswith("not built"), lines[n])
 
     def test_a_file_without_m83_fails_gate_1(self):
-        self.fails("no M83", 1, ["M83"])
+        self.fails("no M83", 1, ["line 7 ", "M83"])
 
     def test_a_file_without_a_line_of_the_start_or_the_end_fails_gate_1(self):
-        self.fails("start", 1, ["start"])
-        self.fails("end", 1, ["end"])
+        self.fails("start", 1, ["line 1 ", "start", "G28"])
+        self.fails("end", 1, ["line ", "end of the profile"])
         self.fails("end inside the design", 1, ["end"])
 
     def test_facts_that_differ_from_simulate_fail_gate_3(self):
