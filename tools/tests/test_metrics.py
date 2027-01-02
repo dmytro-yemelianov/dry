@@ -752,7 +752,8 @@ class Numbers(unittest.TestCase):
         d = self.unnumbered()
         d["cards"].append({"issue": 14, "pr": None})
         self.assertEqual(metrics.problems(d),
-                         ["cards #12, #14 have no pull request number and only one may: run tools/metrics.py collect"])
+                         ["cards #12, #14 have no pull request number and only one may: run tools/metrics.py collect, "
+                          f"and type into {metrics.RECORDS} the number of one that it does not find"])
 
     def test_a_done_row_needs_a_record_not_a_number(self):
         d = data()
@@ -826,9 +827,9 @@ class Numbers(unittest.TestCase):
 
         def gh(*args):
             if args[:2] == ("issue", "view"):
-                self.assertEqual(args[3:], ("--json", "closedByPullRequestsReferences,url"))
+                self.assertEqual(args[3:], ("--json", "closedByPullRequestsReferences,url,closedAt"))
                 n = int(args[2])
-                return {"url": f"{repo}/issues/{n}", "closedByPullRequestsReferences":
+                return {"url": f"{repo}/issues/{n}", "closedAt": "2026-12-30T00:00:00Z", "closedByPullRequestsReferences":
                         [{"number": number, "url": f"{at}/pull/{number}"} for at, number in refs[n]]}
             if args[0] == "pr" and args[-1] == "mergedAt":
                 return {"mergedAt": merged[int(args[2])]}
