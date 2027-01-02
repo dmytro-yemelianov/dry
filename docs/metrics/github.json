@@ -1,5 +1,5 @@
 {
- "collected_at": "2027-01-02T03:01Z",
+ "collected_at": "2027-01-02T03:26Z",
  "pull_requests": {
   "397": {
    "opened": "2026-12-28T23:46:16Z",
@@ -3099,6 +3099,196 @@
      "commit": "4656767f87ce",
      "conclusion": "success",
      "seconds": 12
+    }
+   ]
+  },
+  "454": {
+   "opened": "2027-01-02T03:13:17Z",
+   "merged": "2027-01-02T03:20:38Z",
+   "added": 634,
+   "removed": 82,
+   "first_commit": "2027-01-02T02:47:20Z",
+   "open_defects": 34,
+   "found": [],
+   "fixed": [],
+   "engine": {
+    "programs": 44935,
+    "wrong": {
+     "import": 61626,
+     "rewrite": 7500,
+     "verify": 62951
+    },
+    "findings": {
+     "F100": 3,
+     "F32": 10986,
+     "F56": 6,
+     "F57": 74470,
+     "F58": 11204,
+     "F59": 15965,
+     "F6": 964,
+     "F63": 122,
+     "F73": 128,
+     "F75": 1686,
+     "F76": 1834,
+     "F77": 820,
+     "F78": 972,
+     "F81": 3821,
+     "F82": 2529,
+     "F83": 5412,
+     "F84": 344,
+     "F86": 316,
+     "F87": 14,
+     "F89": 5196,
+     "F90": 10326,
+     "F91": 3398,
+     "F92": 300,
+     "F94": 828,
+     "F96": 36,
+     "F97": 442,
+     "F98": 8,
+     "F99": 404
+    }
+   },
+   "plan": [
+    {
+     "id": "P0",
+     "kind": "measure",
+     "findings": []
+    },
+    {
+     "id": "P1",
+     "kind": "repair",
+     "findings": [
+      "F93"
+     ]
+    },
+    {
+     "id": "S1",
+     "kind": "stage",
+     "findings": []
+    },
+    {
+     "id": "S2",
+     "kind": "later",
+     "findings": []
+    },
+    {
+     "id": "P2",
+     "kind": "repair",
+     "findings": [
+      "F32",
+      "F56",
+      "F59",
+      "F63",
+      "F84",
+      "F99"
+     ]
+    },
+    {
+     "id": "P3",
+     "kind": "repair",
+     "findings": [
+      "F79",
+      "F83",
+      "F95"
+     ]
+    },
+    {
+     "id": "P4",
+     "kind": "repair",
+     "findings": [
+      "F73",
+      "F74",
+      "F75",
+      "F77",
+      "F78",
+      "F81",
+      "F86",
+      "F87",
+      "F90",
+      "F94"
+     ]
+    },
+    {
+     "id": "P5",
+     "kind": "repair",
+     "findings": [
+      "F6",
+      "F57",
+      "F58",
+      "F76",
+      "F82",
+      "F89",
+      "F91",
+      "F92"
+     ]
+    },
+    {
+     "id": "P6",
+     "kind": "repair",
+     "findings": [
+      "F34",
+      "F37",
+      "F43",
+      "F54",
+      "F55",
+      "F110"
+     ]
+    },
+    {
+     "id": "P7",
+     "kind": "repair",
+     "findings": [
+      "F33",
+      "F69",
+      "F71",
+      "F72",
+      "F96",
+      "F97",
+      "F98",
+      "F100"
+     ]
+    },
+    {
+     "id": "P8",
+     "kind": "corpus",
+     "findings": []
+    },
+    {
+     "id": "P9",
+     "kind": "later",
+     "findings": []
+    }
+   ],
+   "full_checks": {
+    "run": 1,
+    "passed": 1
+   },
+   "review_rounds": 2,
+   "runs": [
+    {
+     "workflow": "CI",
+     "commit": "b6a0999fa900",
+     "conclusion": "success",
+     "seconds": 405
+    },
+    {
+     "workflow": "Codecov",
+     "commit": "b6a0999fa900",
+     "conclusion": "success",
+     "seconds": 259
+    },
+    {
+     "workflow": "Documentation & The Dry Book",
+     "commit": "b6a0999fa900",
+     "conclusion": "success",
+     "seconds": 22
+    },
+    {
+     "workflow": "Secret & Credential Scanning",
+     "commit": "b6a0999fa900",
+     "conclusion": "success",
+     "seconds": 13
     }
    ]
   }

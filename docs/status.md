@@ -29,7 +29,9 @@ and gate 2 needs `--klipper`.
 | #442 | A picture drawn from the file | done, #452 |
 | #443 | The gates of stage 1 are computed | done, #453 |
 | #449 | The plan page shows stage 1 and what waits | done, #454 |
-| #450 | The card tools stop guessing: the pull request number, and a machine that is not ready | next |
+| #450 | The card tools stop guessing: the pull request number, and a machine that is not ready | done |
+
+No card is next: what comes after #450 is the owner's decision.
 
 **The order of the work** (owner, 2027-01-01): stage 1, by [the plan for a complete file](superpowers/plans/2027-01-01-complete-file.md)
 (#438 to #443; gates 1, 2, 3 and 5; then #449 and #450, which the owner added on 2027-01-02). Beside it, step 0: a trial file on the X1C; if the printer takes it, the plan for
