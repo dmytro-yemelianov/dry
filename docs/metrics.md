@@ -14,9 +14,9 @@ Full checks: runs of `card.py check`, those that stopped at a cheap step or were
 |---|---|---|---|
 | Known, reproduced, still open defects | 34 (F32, F33, F34, F37, F43, F54, F55, F56, F57, F58, F59, F69, F71, F72, F73, F75, F77, F78, F81, F82, F83, F86, F87, F89, F90, F91, F92, F94, F96, F97, F98, F99, F100, F110) | 0 | **no** |
 | Change of that number over the last 5 cards | +1 | below 0 | **no** |
-| Other open findings (gaps, tests, not reproduced) | 29 |  |  |
+| Other open findings (gaps, tests, not reproduced) | 30 |  |  |
 | Fixed findings | 21 |  |  |
-| Requirements with a test and no open finding, of all | 15 of 49 |  |  |
+| Requirements with a test and no open finding, of all | 14 of 49 |  |  |
 | Open core findings not linked to a requirement | 9 (F36, F40, F101, F102, F103, F104, F105, F106, F108) |  |  |
 | Slicer files checked | 7 | 20 | **no** |
 | Slicers they come from | 1 (OrcaSlicer) | 3 | **no** |

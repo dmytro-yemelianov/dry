@@ -135,6 +135,8 @@ back before it writes it. What it does not do yet:
   and the design states 220, there is no change to write, and nothing in the file waits for the heat. Use `M109` in the start.
 - **It refuses a temperature or a fan that the firmware would take for another one:** 215.5 °C on Marlin, which reads whole
   degrees, and a fan of 1/255 on RepRapFirmware, where `M106 S1` is full speed.
+- **It does not refuse a cold `unretract`** (F33). A design that pushes filament with `unretract` while the nozzle is set
+  below the minimum temperature of the profile gets its file, because verify does not judge an unretract.
 - **It verifies the design, not the start and the end of the profile.** The limits of the profile, such as the build volume,
   judge the moves of the design; a move of the start or the end that leaves the volume is not reported. The time it states
   is that of `dry simulate`, without acceleration, heating, the start or the end.
