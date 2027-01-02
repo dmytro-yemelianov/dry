@@ -5,7 +5,7 @@ mod cloud;
 mod printer_registry;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use dry_core::complete::complete_file;
+use dry_core::complete::{complete_file, in_effect};
 use dry_core::resolve::ResolveParams;
 use dry_core::{
     apply_gated, emit_irbcam_to_writer, emit_otp_to_writer, emit_step_nc, emit_stream_to_writer,
@@ -483,9 +483,17 @@ enum Cmd {
     /// if it makes the moves and pushes the filament of the design. Exit code 1 if not.
     ///
     /// The nozzle temperature and the fan of the design are written before the first move that they hold for, so what the
-    /// design states after its last move is not written: cooling down and stopping the fan is for the end of the profile.
-    /// The start of the profile heats the bed, and the nozzle if the design states no temperature. The tool of the design is
-    /// not written.
+    /// design states after its last move, dwell or verbatim line is not written, and each such operation is named on
+    /// stderr: cooling down and stopping the fan is for the end of the profile. The start of the profile heats the bed, and
+    /// the nozzle if the design states no temperature. The tool of the design is not written.
+    ///
+    /// The design is also verified against the limits of the profile, as `dry verify` does, with the temperatures that are
+    /// in effect in the file. The start and the end of the profile are not verified. An error writes nothing, exit code 1;
+    /// a warning is printed and the file is written.
+    ///
+    /// On success it prints the printed length, the filament and the time of the design, and the extent of its moves that
+    /// print: travels reach further, so it is not all the room that the head needs. The time is that of `dry simulate`: the
+    /// moves at their feedrates and the dwells, without acceleration, heating, the start or the end.
     Compile {
         /// Design JSON, with its operations at `ops` or at `l1.ops`. Its `resolve_params` count before the profile.
         design: String,
@@ -498,7 +506,7 @@ enum Cmd {
         /// Also write the resolved Dry IR JSON here.
         #[arg(long)]
         ir: Option<String>,
-        /// Also write here what was read back from the file: length, filament and extents, as JSON.
+        /// Also write here, as JSON, what was read back from the file (length, filament and extents) and the time.
         #[arg(long)]
         facts: Option<String>,
     },
@@ -1725,10 +1733,15 @@ fn run(cli: Cli) -> ExitCode {
                 .into_iter()
                 .flatten()
                 .collect();
+            // Paths that differ only in case are one file on a file system that ignores it.
+            let places: Vec<_> = outputs
+                .iter()
+                .map(|path| place(path).to_string_lossy().to_lowercase())
+                .collect();
             for (n, path) in outputs.iter().enumerate() {
-                if outputs[..n].iter().any(|other| place(other) == place(path)) {
+                if places[..n].contains(&places[n]) {
                     die(format!(
-                        "two of --out, --ir and --facts are the same file: {path}"
+                        "two of --out, --ir and --facts are the same file, with case ignored: {path}"
                     ));
                 }
             }
@@ -1739,13 +1752,33 @@ fn run(cli: Cli) -> ExitCode {
             let params = params.unwrap_or_else(|| profile.resolve_params());
             let toolpath = resolve_checked(&design, &params)
                 .unwrap_or_else(|e| die(format!("cannot resolve {file}: {e}")));
+            let refused = |why: &dyn std::fmt::Display| {
+                eprintln!("error: {file} with {profile_file}: {why}. Nothing was written.");
+                ExitCode::from(1)
+            };
+            // The temperature that the start leaves is what a segment without one is printed at.
+            let effective = match in_effect(&toolpath, &profile) {
+                Ok(effective) => effective,
+                Err(refusal) => return refused(&refusal),
+            };
+            let contracts = contracts_from_inputs(Some(&profile), ContractOverrides::default());
+            let report = verify(&effective, &contracts);
+            if !report.findings.is_empty() {
+                eprint!("{}", findings_text(&file, &report));
+            }
+            if !report.ok() {
+                return refused(&"the design breaks a limit of the profile");
+            }
             let complete = match complete_file(&toolpath, &profile) {
                 Ok(complete) => complete,
-                Err(refusal) => {
-                    eprintln!("error: {file} with {profile_file}: {refusal}. Nothing was written.");
-                    return ExitCode::from(1);
-                }
+                Err(refusal) => return refused(&refusal),
             };
+            for (n, op) in not_written(&design, &params, toolpath.segments.len()) {
+                eprintln!(
+                    "warning: {file}: ops[{n}], {op}, stands after the last move, dwell or verbatim line of the \
+                     design and is not written"
+                );
+            }
             let write = |path: &str, text: String| {
                 write_program(path, |writer| {
                     (writer.write_all(text.as_bytes()))
@@ -1757,17 +1790,26 @@ fn run(cli: Cli) -> ExitCode {
             if let Some(path) = ir {
                 write(&path, toolpath.to_json());
             }
+            let read = &complete.facts;
+            let [x, y, z] = read.extents;
+            let time_s = simulate(&toolpath).total_time_s.value();
             if let Some(path) = facts {
-                let read = &complete.facts;
-                let [x, y, z] = read.extents;
                 let facts = serde_json::json!({
                     "design_lines": complete.design_lines,
                     "printed_length_mm": read.printed_length,
                     "filament_mm": read.filament,
                     "extents": { "x": x, "y": y, "z": z },
+                    "time_s": time_s,
                 });
                 write(&path, facts.to_string());
             }
+            println!("printed length: {:.3} mm", read.printed_length);
+            println!("filament: {:.3} mm", read.filament);
+            println!("time: {time_s:.3} s");
+            println!(
+                "extent: X {:.3} to {:.3}, Y {:.3} to {:.3}, Z {:.3} to {:.3} mm",
+                x[0], x[1], y[0], y[1], z[0], z[1]
+            );
             ExitCode::SUCCESS
         }
         Cmd::Emit {
@@ -3516,17 +3558,7 @@ fn run(cli: Cli) -> ExitCode {
                     report.rules_evaluated.len()
                 );
             } else {
-                for f in &report.findings {
-                    let seg = f.segment.map(|i| format!(" seg {i}")).unwrap_or_default();
-                    println!("  [{:?}] {}{seg}: {}", f.severity, f.rule, f.message);
-                }
-                println!(
-                    "verify: {file} — {} finding(s), {} error(s); {} segment(s) inspected, {} rule(s) in force",
-                    report.findings.len(),
-                    report.error_count(),
-                    report.segments_inspected,
-                    report.rules_evaluated.len()
-                );
+                print!("{}", findings_text(&file, &report));
             }
             if report.ok() {
                 ExitCode::SUCCESS
@@ -3765,6 +3797,45 @@ fn place(path: &str) -> std::path::PathBuf {
     fs::canonicalize(path)
         .or_else(|_| Ok(fs::canonicalize(folder)?.join(path.file_name().unwrap_or_default())))
         .unwrap_or_else(|_: std::io::Error| path.to_path_buf())
+}
+
+/// The `temperature` and `fan` operations that stand behind every operation that makes a segment, so no segment of the
+/// `segments` of the design carries them. Each with its index in `ops`.
+fn not_written(design: &Design, params: &ResolveParams, segments: usize) -> Vec<(usize, String)> {
+    // The shortest start of the design that makes all of its segments.
+    let (mut short, mut long) = (0, design.ops.len());
+    while short < long {
+        let middle = (short + long) / 2;
+        let head = Design::from_ops(design.ops[..middle].to_vec());
+        match resolve_checked(&head, params) {
+            Ok(head) if head.segments.len() == segments => long = middle,
+            _ => short = middle + 1,
+        }
+    }
+    let behind = design.ops.iter().enumerate().skip(long);
+    behind
+        .filter_map(|(n, op)| match op {
+            dry_core::Op::Temperature { nozzle } => Some((n, format!("`temperature` {nozzle}"))),
+            dry_core::Op::Fan { speed } => Some((n, format!("`fan` {speed}"))),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The findings of a report and their count, as `verify` prints them.
+fn findings_text(file: &str, report: &dry_core::Report) -> String {
+    let mut text = String::new();
+    for f in &report.findings {
+        let seg = f.segment.map(|i| format!(" seg {i}")).unwrap_or_default();
+        text += &format!("  [{:?}] {}{seg}: {}\n", f.severity, f.rule, f.message);
+    }
+    text + &format!(
+        "verify: {file} — {} finding(s), {} error(s); {} segment(s) inspected, {} rule(s) in force\n",
+        report.findings.len(),
+        report.error_count(),
+        report.segments_inspected,
+        report.rules_evaluated.len()
+    )
 }
 
 /// A design, and the parameters it is to be resolved with if the file has them.

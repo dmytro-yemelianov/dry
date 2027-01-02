@@ -23,12 +23,14 @@ defects and the suspended plan of the repairs.
 | #438 | A complete file: `dry compile` | done, #445 |
 | #439 | Klipper executes what `compile` wrote | done, #446 |
 | #440 | Nozzle temperature and fan are written (F34) | done, #448 |
-| #441 | `compile` checks a design against the profile | next |
-| #442 | A picture drawn from the file | waits |
+| #441 | `compile` checks a design against the profile | done, #451 |
+| #442 | A picture drawn from the file | next |
 | #443 | The gates of stage 1 are computed | waits |
+| #449 | The plan page shows stage 1 and what waits | waits |
+| #450 | The card tools stop guessing: the pull request number, and a machine that is not ready | waits |
 
 **The order of the work** (owner, 2027-01-01): stage 1, by [the plan for a complete file](superpowers/plans/2027-01-01-complete-file.md)
-(#438 to #443; gates 1, 2, 3 and 5). Beside it, step 0: a trial file on the X1C; if the printer takes it, the plan for
+(#438 to #443; gates 1, 2, 3 and 5; then #449 and #450, which the owner added on 2027-01-02). Beside it, step 0: a trial file on the X1C; if the printer takes it, the plan for
 its start and end (gate 4). Gate 6 is the print. Then stage 2. The order of 2026-12-30 and the repairs P2 to P9 are
 suspended; #431, #391 and #436 wait.
 
