@@ -718,6 +718,111 @@ class Gh(unittest.TestCase):
             metrics.gh("api", "x")
 
 
+class Numbers(unittest.TestCase):
+    """A card does not know the number of its own pull request: its record holds null until the next card collects."""
+
+    def unnumbered(self):
+        """Card #12 is done in this very pull request: no number on the board, null in the record."""
+        d = data()
+        d["board"][1].update(state="done", pr=None)
+        d["cards"].append({"issue": 12, "pr": None, "escaped": []})
+        return d
+
+    def test_one_record_without_a_number_is_accepted(self):
+        d = self.unnumbered()
+        self.assertEqual(metrics.problems(d), [])
+        again = data()
+        again["cards"].append({"issue": 10, "pr": None, "escaped": []})   # a second pull request of a recorded issue
+        self.assertEqual(metrics.problems(again), [])
+        self.assertIn("| #12 | not known yet |  | not known |", metrics.render(d))
+        self.assertEqual(figure(d, "Cards not in")[0], "card #12 (pull request not known yet)")
+        self.assertNotIn("None", metrics.render(d) + metrics.render_plan(d))
+        d["cards"].append({"issue": 20, "pr": 20})   # an earlier card that was not collected is still refused
+        self.assertEqual(metrics.problems(d), [f"{metrics.GITHUB} lacks #20, card #12: run tools/metrics.py collect"])
+
+    def test_two_records_without_a_number_are_a_problem(self):
+        d = self.unnumbered()
+        d["cards"].append({"issue": 14, "pr": None})
+        self.assertEqual(metrics.problems(d),
+                         ["cards #12, #14 have no pull request number and only one may: run tools/metrics.py collect"])
+
+    def test_a_done_row_needs_a_record_not_a_number(self):
+        d = data()
+        d["board"][0].update(pr=None)
+        self.assertEqual(metrics.problems(d), [])
+        d["cards"][0]["issue"] = 9
+        self.assertEqual(metrics.problems(d), [f"card #10 is done but has no entry in {metrics.RECORDS}"])
+        d = self.unnumbered()
+        d["board"][1]["pr"] = 13   # a row that gives a number must give the record's
+        self.assertEqual(metrics.problems(d), [f"card #12 (#13) is done but has no entry in {metrics.RECORDS}"])
+
+    def test_a_finding_is_fixed_with_the_number_of_its_card(self):
+        d = self.unnumbered()
+        d["engine_model"]["known"] = {}
+        for note, good in (("fixed, #12", True), ("fixed, #10", False), ("fixed, #11", False), ("fixed, #14", False)):
+            d["findings"][0].update(state="fixed", note=note)   # #10 and its #11 only measured
+            self.assertEqual([p for p in metrics.problems(d) if p.startswith("F1 ")] == [], good, note)
+        d["plan"]["steps"][1]["cards"], d["cards"] = [12], d["cards"][:1]   # no record of #12: nothing of it counts
+        d["findings"][0].update(note="fixed, #12")
+        self.assertTrue(any(p.startswith("F1 is in the plan") for p in metrics.problems(d)))
+
+    def test_full_checks_reads_both_forms(self):
+        for body, want in (("Full-checks: 4, 2 passed\n", {"run": 4, "passed": 2}),
+                           ("Full-checks: 4, 2 passed, 1 on a machine that was not ready\r\n", {"run": 4, "passed": 2, "not_ready": 1}),
+                           ("Full-checks: 4, 2 passed, 1 on a slow machine\n", None)):
+            self.assertEqual(metrics.full_checks(body), want, body)
+        d = data()
+        d["github"]["pull_requests"]["11"]["full_checks"] = {"run": 4, "passed": 2}
+        self.assertIn("| 0 | 4, 2 passed |", metrics.render(d))
+        d["github"]["pull_requests"]["11"]["full_checks"]["not_ready"] = 1
+        self.assertIn("| 0 | 4, 2 passed, 1 on a machine that was not ready |", metrics.render(d))
+
+    def test_collect_fills_in_the_number(self):
+        repo = "https://github.com/o/r"
+        refs = {12: [(repo, 13), (repo, 15), ("https://github.com/o/other", 99)],   # 15 is open, 99 is not of here
+                14: [(repo, 16)],   # closed without a merge
+                10: [(repo, 11), (repo, 17)]}   # 11 is the first record's, 17 the second's
+        merged = {13: "2026-12-29T01:09:00Z", 15: None, 16: None, 11: "x", 17: "2026-12-30T00:00:00Z"}
+        known = {"opened": "2026-12-29T01:00:00Z", "merged": "2026-12-29T01:25:00Z", "open_defects": 1, "found": [], "engine": None}
+
+        def gh(*args):
+            if args[:2] == ("issue", "view"):
+                self.assertEqual(args[3:], ("--json", "closedByPullRequestsReferences,url"))
+                n = int(args[2])
+                return {"url": f"{repo}/issues/{n}", "closedByPullRequestsReferences":
+                        [{"number": number, "url": f"{at}/pull/{number}"} for at, number in refs[n]]}
+            if args[0] == "pr" and args[-1] == "mergedAt":
+                return {"mergedAt": merged[int(args[2])]}
+            if args[0] == "pr":
+                fetched.append(args[2])
+                return {"mergedAt": None}
+            if "branch=main" in args[1]:
+                return {"workflow_runs": [FirstAttempt.RUN | {"id": 7}]}
+            return {"jobs": []} if "/jobs" in args[1] else []
+
+        text = ('{\n "cards": [\n'
+                '  {"issue": 10, "pr": 11, "review_rounds": 2, "escaped": []},\n'
+                '  {"issue": 10, "pr": null, "escaped": []},\n'
+                '  {"issue": 12, "pr": null, "escaped": ["F1"]},\n'
+                '  {"issue": 14, "pr": null, "escaped": []}\n'
+                ' ]\n}\n')
+        fetched = []
+        with tempfile.TemporaryDirectory() as root:
+            records = Path(root) / metrics.RECORDS
+            records.parent.mkdir(parents=True)
+            records.write_text(text)
+            (Path(root) / metrics.GITHUB).write_text(json.dumps({"pull_requests": {"11": known}}))
+            saved = metrics.ROOT, metrics.load, metrics.gh, metrics.git
+            metrics.ROOT, metrics.load, metrics.gh, metrics.git = Path(root), data, gh, lambda *args: ""
+            try:
+                with redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(metrics.main(["collect"]), 0, err.getvalue())
+            finally:
+                metrics.ROOT, metrics.load, metrics.gh, metrics.git = saved
+            self.assertEqual(records.read_text(), text.replace('10, "pr": null', '10, "pr": 17').replace('12, "pr": null', '12, "pr": 13'))
+        self.assertEqual(sorted(fetched), ["13", "17"])   # the numbers just found are collected in the same run
+
+
 class Problems(unittest.TestCase):
     def one(self, change, text):
         d = data()

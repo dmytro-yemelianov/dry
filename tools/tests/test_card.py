@@ -159,6 +159,12 @@ class Commands(unittest.TestCase):
         real_out, real_root = card.out, card.ROOT
         self.addCleanup(lambda: (setattr(card, "out", real_out), setattr(card, "ROOT", real_root)))
         card.ROOT = self.repo
+        # The machine these tests run on must not decide them.
+        real_machine = getattr(card, "free_bytes", None), getattr(card, "load_now", None)
+        self.addCleanup(lambda: (setattr(card, "free_bytes", real_machine[0]), setattr(card, "load_now", real_machine[1])))
+        self.free, self.load = {}, (1.0, 10)   # free GiB by folder, 100 where not said; load and processors
+        card.free_bytes = lambda path: self.free.get(Path(path), 100) << 30
+        card.load_now = lambda: self.load
 
         self.fail = {}   # gh subcommand -> the errors its next calls raise
 
@@ -183,11 +189,13 @@ class Commands(unittest.TestCase):
             code = card.main(list(args))
         return code, text.getvalue()
 
-    def started(self):
+    def started(self, records=None):
         self.assertEqual(self.run_card("start", "1", "x")[0], 0)
         tree = self.repo.parent / "repo-wt-x"
         (tree / "new").write_text("x")
-        self.git("add", "new", cwd=tree); self.git("commit", "-q", "-m", "b", cwd=tree)
+        if records:
+            (tree / card.metrics.RECORDS).write_text(records)
+        self.git("add", "new", card.metrics.RECORDS, cwd=tree); self.git("commit", "-q", "-m", "b", cwd=tree)
         self.git("push", "-q", "origin", "card/1-x", cwd=tree)
         self.pr = pr(headRefOid=self.git("rev-parse", "HEAD", cwd=tree))
         return tree
@@ -363,6 +371,133 @@ class Commands(unittest.TestCase):
         self.pr["body"] = "text\nFull-checks: 3, 3 passed\n"
         self.assertEqual(self.merge()[0], 0)
         self.assertNotIn("Full-checks", next(c for c in self.calls if c[2] == "edit")[-1])
+
+    UNNUMBERED = '{"cards": [{"issue": 1, "pr": null}]}'
+
+    def test_merge_accepts_a_record_without_a_number_for_the_issue_it_closes(self):
+        for body in ("Closes #1\n\ntext", "text\n\nfixes #1\n"):
+            with self.subTest(body):
+                self.setUp()
+                self.started(self.UNNUMBERED)
+                self.pr["body"] = body
+                code, text = self.merge()
+                self.assertEqual(code, 0, text)
+                self.assertIn("#5 merged", text)
+
+    def test_merge_refuses_when_the_issue_differs(self):
+        self.started(self.UNNUMBERED)
+        for body in ("Closes #2", "Closes #10", "text about #1", "it closes #1 not"):
+            self.pr["body"] = body
+            code, text = self.merge()
+            self.assertEqual(code, 1, text)
+            self.assertIn("no entry", text)
+        self.assertEqual({c[2] for c in self.calls}, {"view"})
+        self.assertIn("no entry", card.may_merge(pr(), HEAD, False)[0])
+
+    def checked(self, output="check_all: stamp written for abc", code=0):
+        """A card's tree whose check_all says `output`; -> the log of its checks."""
+        if card.ROOT == self.repo:
+            card.ROOT = self.started()
+            (card.ROOT / "tools").mkdir()
+        (card.ROOT / "tools/check_all.py").write_text(f"open('ran', 'a').write('x'); print({output!r}); raise SystemExit({code})")
+        return Path(self.git("rev-parse", "--path-format=absolute", "--git-dir", cwd=card.ROOT)) / "card-checks.jsonl"
+
+    def lines(self, log):
+        return [json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
+
+    def test_check_refuses_a_machine_that_is_not_ready(self):
+        log = self.checked()
+        temporary = Path(tempfile.gettempdir())
+        for free, load, why in (({card.ROOT: 12}, (1.0, 10), f"12 GiB free in {card.ROOT}, at least 20 are needed"),
+                                ({temporary: 19}, (1.0, 10), f"19 GiB free in {temporary}, at least 20 are needed"),
+                                ({}, (25.0, 10), "load of the last minute 25.0 on 10 processors, it must be under 20"),
+                                ({}, (20.0, 10), "it must be under 20")):
+            self.free, self.load = free, load
+            code, text = self.run_card("check")
+            self.assertEqual(code, 1, text)
+            self.assertIn(why, text)
+        self.assertEqual((self.lines(log), (card.ROOT / "ran").exists(), (log.parent / "card-check.log").exists()), ([], False, False))
+        for free, load in (({card.ROOT: 20, temporary: 20}, (19.9, 10)), ({}, (None, 10)), ({}, (99.0, None))):
+            self.free, self.load = free, load
+            code, text = self.run_card("check")
+            self.assertEqual(code, 0, text)
+        self.assertEqual([x["machine"] for x in self.lines(log)],
+                         [{"free_gib": 20, "load": 19.9, "anyway": False}, {"free_gib": 100, "load": None, "anyway": False},
+                          {"free_gib": 100, "load": 99.0, "anyway": False}])
+
+    def test_the_figures_of_the_machine_can_be_read(self):
+        for name in ("free_bytes", "load_now"):   # the ones setUp replaced
+            spec.loader.exec_module(fresh := importlib.util.module_from_spec(spec))
+            setattr(card, name, getattr(fresh, name))
+        self.assertGreater(card.free_bytes(self.repo), 0)
+        self.assertEqual(card.load_now()[1], os.cpu_count())
+        real = os.getloadavg
+        self.addCleanup(setattr, os, "getloadavg", real)
+
+        def none():
+            raise OSError("no load average")
+        os.getloadavg = none
+        self.assertIsNone(card.load_now()[0])
+
+    def naps(self, then):
+        """`time.sleep` passes the time at once and calls `then` with the number of the nap."""
+        real_sleep, real_clock, slept = time.sleep, time.monotonic, []
+        self.addCleanup(lambda: (setattr(time, "sleep", real_sleep), setattr(time, "monotonic", real_clock)))
+
+        def sleep(seconds):
+            slept.append(seconds)
+            then(len(slept))
+        time.sleep, time.monotonic = sleep, lambda: real_clock() + sum(slept)
+        return slept
+
+    def test_check_waits_until_ready(self):
+        log = self.checked()
+        self.load = (25.0, 10)
+        slept = self.naps(lambda n: setattr(self, "load", (25.0, 10) if n < 3 else (2.0, 10)))
+        code, text = self.run_card("check", "--wait", "10")
+        self.assertEqual((code, slept), (0, [30, 30, 30]), text)
+        self.assertEqual(text.count("load of the last minute 25.0"), 1, text)
+        self.assertEqual(self.lines(log)[0]["machine"], {"free_gib": 100, "load": 2.0, "anyway": False})
+        self.load = (25.0, 10)
+        slept.clear()
+        time.sleep = lambda seconds: slept.append(seconds)
+        code, text = self.run_card("check", "--wait", "2")   # the time is over
+        self.assertEqual((code, len(slept)), (1, 4), text)
+        self.assertIn("load of the last minute 25.0", text)
+        self.assertEqual(len(self.lines(log)), 1)
+
+    def test_check_starts_anyway_and_says_so_in_the_log(self):
+        log = self.checked()
+        self.free = {card.ROOT: 12}
+        code, text = self.run_card("check", "--anyway")
+        self.assertEqual(code, 0, text)
+        self.free = {}
+        self.assertEqual(self.run_card("check", "--anyway")[0], 0)
+        self.assertEqual([x["machine"] for x in self.lines(log)],
+                         [{"free_gib": 12, "load": 1.0, "anyway": True}, {"free_gib": 100, "load": 1.0, "anyway": False}])
+        with self.assertRaises(SystemExit) as usage:
+            self.run_card("check", "--anyway", "--wait", "1")
+        self.assertEqual(usage.exception.code, 2)
+
+    def test_a_full_disk_is_recorded(self):
+        said = "error: failed to write: No space left on device (os error 28)"
+        for output, code in ((said, 1), (said, 2), ("FAIL  core: test", 1), (said + "\ncheck_all: stamp written for abc", 0)):
+            log = self.checked(output, code)
+            self.run_card("check")
+        self.assertEqual([x.get("disk_full") for x in self.lines(log)], [True, True, None, None])
+
+    def test_the_line_of_the_merge_counts_the_machine(self):
+        tree = self.started()
+        log = Path(self.git("rev-parse", "--path-format=absolute", "--git-dir", cwd=tree)) / "card-checks.jsonl"
+        ready, anyway = {"free_gib": 100, "load": 1.0, "anyway": False}, {"free_gib": 12, "load": 1.0, "anyway": True}
+        runs = [{"result": "failed", "disk_full": True, "machine": ready}, {"result": "stopped", "machine": anyway},
+                {"result": "failed", "machine": ready}, {"result": "failed"},   # a line of before
+                {"result": "passed", "machine": anyway}, {"result": "passed"}]
+        log.write_text("".join(json.dumps(r | {"branch": "card/1-x"}) + "\n" for r in runs))
+        self.assertEqual(card.full_checks("card/1-x"), "Full-checks: 6, 2 passed, 2 on a machine that was not ready")
+        self.assertEqual(card.metrics.full_checks(card.full_checks("card/1-x")), {"run": 6, "passed": 2, "not_ready": 2})
+        log.write_text("".join(json.dumps(r | {"branch": "card/1-x"}) + "\n" for r in runs[2:]))
+        self.assertEqual(card.full_checks("card/1-x"), "Full-checks: 4, 2 passed")
 
     def test_start(self):
         self.assertEqual(self.run_card("start", "2", "y")[0], 1)

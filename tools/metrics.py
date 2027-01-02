@@ -10,7 +10,8 @@
 Every figure comes from files in the repository: docs/findings.md, docs/status.md, docs/system.md, the slicer corpus
 manifest, tools/stage1_gates.py (which gates are built), docs/metrics/records.json (one entry a card) and
 docs/metrics/github.json. `collect` adds merged
-pull requests and never changes a value it already has, so an old figure cannot move.
+pull requests and never changes a value it already has, so an old figure cannot move. A record holds no number while its
+pull request is its own card's (`"pr": null`); `collect` writes it in once that pull request is merged.
 Same files, same output. A missed target is shown and never fails `check`: writing down a defect must
 stay free. Exit: 0 ok, 1 a check failed, 2 usage or environment error.
 """
@@ -205,8 +206,9 @@ def plan_problems(d):
     began_in, now_in = step_of(began), {s["id"]: s["kind"] for s in steps}
     out += [f"step {s['id']} was in the plan as '{s['kind']}' and is '{now_in.get(s['id'], 'gone')}'" for s in began if now_in.get(s["id"]) != s["kind"]]
     out += [f"step {s['id']}: a step that measures cannot be added to the plan" for s in steps if s["kind"] == "measure" and s["id"] not in {b["id"] for b in began}]
-    ours = {c["pr"] for c in d["cards"] if c["issue"] in {i for s in steps if s["kind"] in ("repair", "stage") for i in s["cards"]}}
-    out += [f"{f['id']} is in the plan and '{f['note']}', but that is not the pull request of a repair or a stage of the plan" for f in d["findings"]
+    listed = {i for s in steps if s["kind"] in ("repair", "stage") for i in s["cards"]}
+    ours = {n for c in d["cards"] if c["issue"] in listed for n in (c["issue"], c["pr"])}
+    out += [f"{f['id']} is in the plan and '{f['note']}', but that is not a card of a repair or a stage of the plan, nor its pull request" for f in d["findings"]
             if f["state"] == "fixed" and f["id"] in step_of(steps) and not ours & {int(n) for n in re.findall(r"#(\d+)", f["note"])[:1]}]
     out += [f"{i} is marked fixed, but {left[i]} answers of the engine are still wrong because of it ({ENGINE_MODEL})"
             for i in state if state[i] == "fixed" and left[i]]
@@ -324,7 +326,7 @@ def render_plan(d):
               f"Open and in no step, because they are gaps, tests or questions: {', '.join(outside) or 'none'}.", "",
               "## What each card changed", "", "| Card | Defects found | Defects fixed | Wrong answers after it |", "|---|---|---|---|"]
     for c in d["cards"][-10:]:
-        p = prs.get(str(c["pr"]))
+        p = prs.get(str(c["pr"]))   # none for a card without a number
         if p is None:
             lines.append(f"| #{c['issue']} |  |  | not merged when this was written |")
             continue
@@ -345,7 +347,7 @@ def problems(d):
         if f["kind"] not in KINDS:
             out.append(f"{f['id']}: unknown kind '{f['kind']}'")
         if f["state"] == "fixed" and not re.search(r"#\d+", f["note"]):
-            out.append(f"{f['id']} is fixed without a pull request number")
+            out.append(f"{f['id']} is fixed without a pull request or card number")
     if d["status_lines"] > 60:
         out.append(f"{STATUS} has {d['status_lines']} lines, at most 60")
     for c in d["board"]:
@@ -353,18 +355,21 @@ def problems(d):
             out.append(f"card #{c['issue']}: unknown state '{c['state']}'")
         if c["state"] == "done" and c["issue"] is None:
             out.append("a card without an issue is done")
-        if c["state"] == "done" and not c["pr"]:
-            out.append(f"card #{c['issue']} is done without a pull request number")
     if sum(c["state"] in ("next", "running") for c in d["board"]) > 1:
         out.append("more than one card is next or running")
     issues = [c["issue"] for c in d["board"] if c["issue"] is not None]
     out += [f"card #{i} is on the board twice" for i in sorted({i for i in issues if issues.count(i) > 1})]
     recorded = [(c["issue"], c["pr"]) for c in d["cards"]]
-    out += [f"#{p} is the pull request of two cards" for p in sorted({p for i, p in set(recorded) if len({j for j, q in recorded if q == p}) > 1})]
-    out += [f"card #{i} is recorded twice for #{p}" for i, p in sorted(set(recorded)) if recorded.count((i, p)) > 1]
-    for c in d["board"]:
-        if c["state"] == "done" and c["pr"] and (c["issue"], c["pr"]) not in recorded:
-            out.append(f"card #{c['issue']} (#{c['pr']}) is done but has no entry in {RECORDS}")
+    unnumbered = [i for i, p in recorded if p is None]
+    if len(unnumbered) > 1:   # one is the card of this very pull request
+        out.append(f"cards {', '.join(f'#{i}' for i in unnumbered)} have no pull request number and only one may: run tools/metrics.py collect")
+    out += [f"#{p} is the pull request of two cards" for p in sorted({p for i, p in set(recorded) if p and len({j for j, q in recorded if q == p}) > 1})]
+    out += [f"card #{i} is recorded twice for {f'#{p}' if p else 'no number'}" for i, p in sorted(set(recorded), key=lambda r: (r[0], r[1] or 0))
+            if recorded.count((i, p)) > 1]
+    for c in d["board"]:   # a row that gives no number needs only a record of the card
+        if c["state"] == "done" and (c["issue"] is not None or c["pr"]) and not any(i == c["issue"] and c["pr"] in (None, p) for i, p in recorded):
+            number = f" (#{c['pr']})" if c["pr"] else ""
+            out.append(f"card #{c['issue']}{number} is done but has no entry in {RECORDS}")
     for c in d["cards"]:
         merged = str(c["pr"]) in d["github"]["pull_requests"]
         said = c.get("review_rounds")
@@ -376,7 +381,8 @@ def problems(d):
             if f not in ids:
                 out.append(f"card #{c['issue']}: escaped defect {f} is not in {FINDINGS}")
     out += plan_problems(d)
-    late = [f"#{c['pr']}" for c in d["cards"] if str(c["pr"]) not in d["github"]["pull_requests"]]
+    late = [f"#{c['pr']}" for c in d["cards"] if c["pr"] and str(c["pr"]) not in d["github"]["pull_requests"]]
+    late += [f"card #{i}" for i in unnumbered[:1]]   # two without a number are said above
     if len(late) > 1:   # one is the card of this very pull request
         out.append(f"{GITHUB} lacks {', '.join(late)}: run tools/metrics.py collect")
     return out
@@ -407,8 +413,8 @@ def changes(before, after):
 
 def full_checks(body):
     """What card.py merge wrote about the runs of the full check, or None."""
-    said = re.search(r"(?m)^Full-checks: (\d+), (\d+) passed\r?$", body)
-    return {"run": int(said[1]), "passed": int(said[2])} if said else None
+    said = re.search(r"(?m)^Full-checks: (\d+), (\d+) passed(?:, (\d+) on a machine that was not ready)?\r?$", body)
+    return {k: int(v) for k, v in zip(("run", "passed", "not_ready"), said.groups()) if v} if said else None
 
 
 def known_of(values, cards, figure):
@@ -508,7 +514,7 @@ def figures(d):
     runs = [p["full_checks"]["run"] if p.get("full_checks") else None for p in recent]
     add("Pace", f"Full checks a card, average, {n}", known_of(runs, len(recent), lambda v: f"{sum(v) / len(v):.1f}"))
     add("Pace", f"Lines changed a card, median, {n}", str(median([p["added"] + p["removed"] for p in recent])))
-    waiting = [f"#{c['pr']}" for c in d["cards"] if str(c["pr"]) not in prs]
+    waiting = [f"#{c['pr']}" if c["pr"] else f"card #{c['issue']} (pull request not known yet)" for c in d["cards"] if str(c["pr"]) not in prs]
     add("Pace", "Cards not in the GitHub data yet", ", ".join(waiting) or "0")
     return out
 
@@ -537,8 +543,10 @@ def render(d):
         size, left = (p["added"] + p["removed"], p["open_defects"]) if p else ("", "")
         found, fixed = ["" if not p else "not known" if p.get(k) is None else len(p[k]) for k in ("found", "fixed")]
         ran = p and p.get("full_checks")
-        ran = f"{ran['run']}, {ran['passed']} passed" if ran else "not known"
-        lines.append(f"| #{c['issue']} | #{c['pr']} | {size} | {rounds(c, d['github']) or 'not known'} | {times[0]} | {times[1]} | {left} "
+        busy = f", {ran['not_ready']} on a machine that was not ready" if ran and ran.get("not_ready") else ""
+        ran = f"{ran['run']}, {ran['passed']} passed{busy}" if ran else "not known"
+        number = f"#{c['pr']}" if c["pr"] else "not known yet"
+        lines.append(f"| #{c['issue']} | {number} | {size} | {rounds(c, d['github']) or 'not known'} | {times[0]} | {times[1]} | {left} "
                      f"| {found} | {fixed} | {len(c.get('escaped', []))} | {ran} |")
     return "\n".join(lines) + "\n"
 
@@ -633,8 +641,30 @@ def latest_run(runs):
     return run
 
 
+def closed_by(issue, taken):
+    """The merged pull request of this repository that closed the issue, or None. `taken`: those that records of the issue name."""
+    said = gh("issue", "view", str(issue), "--json", "closedByPullRequestsReferences,url")
+    here = said["url"].rsplit("/issues/", 1)[0] + "/pull/"   # a pull request of another repository may close it too
+    return max((p["number"] for p in said["closedByPullRequestsReferences"]
+                if p["url"].startswith(here) and p["number"] not in taken
+                and gh("pr", "view", str(p["number"]), "--json", "mergedAt")["mergedAt"]), default=None)
+
+
+def with_numbers(text, found):
+    """The text of records.json with the numbers of `found`, {issue: pull request}, in place of null; the rest as it was."""
+    for issue, number in found.items():
+        text, n = re.subn(rf'("issue":\s*{issue},\s*"pr":\s*)null\b', rf"\g<1>{number}", text, count=1)
+        if not n:
+            raise RuntimeError(f'{RECORDS}: no `"issue": {issue}, "pr": null` to write #{number} into; type it there')
+    return text
+
+
 def collect(cards, known):
+    """-> the new github.json. A card of `cards` without a number gets it, when a merged pull request closed its issue."""
     api = API
+    for c in cards:
+        if c["pr"] is None:
+            c["pr"] = closed_by(c["issue"], {o["pr"] for o in cards if o["issue"] == c["issue"]})
 
     def defects_at(commit):
         return len(open_defects(findings(log_at(commit))))
@@ -664,7 +694,7 @@ def collect(cards, known):
             "runs": sorted((first_attempt(r, gh("api", f"{api}/actions/runs/{r['id']}/jobs?filter=all&per_page=100")["jobs"])
                             for r in runs), key=lambda r: (r["workflow"], r["commit"], r["conclusion"], r["seconds"]))}
 
-    numbers = sorted({c["pr"] for c in cards} - {int(n) for n in known})
+    numbers = sorted({c["pr"] for c in cards if c["pr"]} - {int(n) for n in known})
     for n, p in known.items():
         if "open_defects" not in p:   # saved before this figure existed
             p["open_defects"] = defects_at(merge_of(n))
@@ -695,7 +725,12 @@ def main(argv):
     try:
         if argv[0] == "collect":
             old = json.loads((ROOT / GITHUB).read_text(encoding="utf-8")) if (ROOT / GITHUB).is_file() else {}
-            data = collect(json.loads((ROOT / RECORDS).read_text(encoding="utf-8"))["cards"], old.get("pull_requests", {}))
+            text = (ROOT / RECORDS).read_text(encoding="utf-8")
+            cards = json.loads(text)["cards"]
+            unnumbered = [c for c in cards if c["pr"] is None]
+            data = collect(cards, old.get("pull_requests", {}))
+            text = with_numbers(text, {c["issue"]: c["pr"] for c in unnumbered if c["pr"]})
+            (ROOT / RECORDS).write_text(text, encoding="utf-8")
             (ROOT / GITHUB).write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
         d = load()
         bad = problems(d)

@@ -2,7 +2,8 @@
 """One card from the board to the merge, with the same conditions every time (docs/workflow.md).
 
   tools/card.py start ISSUE SLUG                    worktree and branch from origin/main; ISSUE '-': no issue yet
-  tools/card.py check                               every CI step that runs here; short result, full log on disk
+  tools/card.py check [--wait MINUTES | --anyway]   every CI step that runs here; short result, full log on disk.
+                                                    It does not start on a machine that is not ready
   tools/card.py open --title T --body-file F        push and open the pull request
   tools/card.py wait PR                             wait for CI; exit 1 on the first failed check
   tools/card.py merge PR --accepted SHA --rounds N  merge the commit the review accepted, after N review rounds
@@ -13,8 +14,10 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,6 +36,9 @@ CHECKS = "card-checks.jsonl"   # in the git directory of a worktree: one line a 
 # A definite answer of GitHub. Every other failure of gh may pass, so `wait` asks again until its time is up.
 DEFINITE = re.compile(r"HTTP 4\d\d|Could not resolve to a|no pull requests found|gh auth login|not logged in")
 GH_TIMEOUT, GH_LAST = 60, 5   # seconds for one gh call; what the last call of `wait` still gets
+# What `check` needs to start: free GiB for the tree and for temporary files, a load below this many times the processors.
+FREE_GIB, LOAD_PER_CPU, ASK_AGAIN = 20, 2, 30   # the last: seconds between two looks of `--wait`
+CLOSES = r"(?im)^\s*(?:closes|fixes) #(\d+)"   # in the description of a pull request
 
 
 class Refused(Exception):
@@ -73,7 +79,7 @@ def may_start(cards, issue):
 
 
 def body_problems(body):
-    want = {"an issue it closes (`Closes #N`)": r"(?im)^\s*(closes|fixes) #\d+", "a `## Test output` section": r"(?m)^## Test output"}
+    want = {"an issue it closes (`Closes #N`)": CLOSES, "a `## Test output` section": r"(?m)^## Test output"}
     return [f"the description lacks {what}" for what, pattern in want.items() if not re.search(pattern, body)]
 
 
@@ -124,6 +130,12 @@ def may_merge(pr, accepted, recorded):
     return why
 
 
+def has_record(cards, n, body):
+    """A record names this pull request, or names no number and is of an issue that the description closes."""
+    closed = {int(i) for i in re.findall(CLOSES, body)}
+    return any(c["pr"] == n or (c["pr"] is None and c["issue"] in closed) for c in cards)
+
+
 def pull_request(n, timeout=None):
     return json.loads(out("gh", "pr", "view", str(n), "--json",
                           "state,headRefOid,headRefName,baseRefName,mergeStateStatus,statusCheckRollup,body", timeout=timeout))
@@ -153,11 +165,52 @@ def git_dir(tree):
     return Path(out("git", "rev-parse", "--path-format=absolute", "--git-dir", cwd=tree))
 
 
-def check(_):
+def free_bytes(path):
+    return shutil.disk_usage(path).free
+
+
+def load_now():
+    """-> (load average of the last minute, or None where the system gives none; processors)"""
+    try:
+        load = os.getloadavg()[0]
+    except (AttributeError, OSError):
+        load = None
+    return load, os.cpu_count()
+
+
+def machine():
+    """-> (what the log of the checks keeps of the machine, why it is not ready)"""
+    free = {folder: free_bytes(folder) >> 30 for folder in (ROOT, Path(tempfile.gettempdir()))}
+    load, cpus = load_now()
+    why = [f"{gib} GiB free in {folder}, at least {FREE_GIB} are needed" for folder, gib in free.items() if gib < FREE_GIB]
+    if load is not None and cpus and load >= LOAD_PER_CPU * cpus:
+        why.append(f"load of the last minute {load:.1f} on {cpus} processors, it must be under {LOAD_PER_CPU * cpus}")
+    return {"free_gib": min(free.values()), "load": None if load is None else round(load, 1)}, why
+
+
+def ready_machine(minutes, anyway):
+    """The machine as a run starts on it. Waits up to `minutes` for a ready one; refuses another unless `anyway`."""
+    end, said = time.monotonic() + minutes * 60, False
+    while True:
+        figures, why = machine()
+        if not why or anyway:
+            return figures | {"anyway": bool(why)}
+        left = end - time.monotonic()
+        if left <= 0:
+            raise Refused(f"the machine is not ready: {'; '.join(why)} (--wait MINUTES waits, --anyway starts)")
+        if not said:
+            print(f"card: the machine is not ready: {'; '.join(why)}; asking again every {ASK_AGAIN} s for {minutes} min",
+                  file=sys.stderr, flush=True)
+            said = True
+        time.sleep(min(ASK_AGAIN, left))
+
+
+def check(a):
+    figures = ready_machine(a.wait, a.anyway)   # a refused start is no run: nothing is written
     gitdir = git_dir(ROOT)
     log, part = gitdir / "card-check.log", gitdir / f"card-check.{os.getpid()}.log"   # a refused run leaves a running one alone
     line = {"commit": out("git", "rev-parse", "HEAD"), "branch": out("git", "branch", "--show-current"),
-            "start": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+            "start": datetime.now(timezone.utc).isoformat(timespec="seconds"), "machine": figures}
     clock, code = time.monotonic(), None
     try:
         with open(part, "w") as f:
@@ -171,6 +224,8 @@ def check(_):
         else:
             result = "passed" if any(x.startswith("check_all: stamp written") for x in lines) else "no-stamp"
         first = next((re.sub(r"^FAIL\s+(\d+s\s+)?", "", x) for x in lines if x.startswith("FAIL")), None)
+        if result != "passed" and any("No space left on device" in x for x in lines):
+            line["disk_full"] = True
         with open(gitdir / CHECKS, "a+b") as f:
             if f.seek(0, os.SEEK_END):
                 f.seek(-1, os.SEEK_END)
@@ -241,17 +296,20 @@ def full_checks(branch):
     log = git_dir(tree) / CHECKS if tree and Path(tree).is_dir() else None
     if not log or not log.is_file():
         return None
-    runs = []
+    runs, busy = [], 0
     for n, text in enumerate(log.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
         try:
             run = json.loads(text)
             mine, result = run["branch"] == branch, run["result"]
+            not_ready = bool(run.get("disk_full") or run.get("machine", {}).get("anyway"))
         except (ValueError, KeyError, TypeError):   # half written: whose it was is not known, so it is counted
             print(f"card: {log} line {n} cannot be read; counted as a run without a pass", file=sys.stderr)
-            mine, result = True, "unreadable"
+            mine, result, not_ready = True, "unreadable", False
         if mine and result != "error":
             runs.append(result)
-    return f"Full-checks: {len(runs)}, {runs.count('passed')} passed"
+            busy += not_ready and result != "passed"
+    return (f"Full-checks: {len(runs)}, {runs.count('passed')} passed"
+            + (f", {busy} on a machine that was not ready" if busy else ""))
 
 
 def merge(a):
@@ -262,7 +320,7 @@ def merge(a):
         counted = full_checks(pr["headRefName"])
     except RuntimeError as e:
         raise RuntimeError(f"#{a.pr}: nothing was changed: {e}")
-    why = may_merge(pr, a.accepted, any(c["pr"] == a.pr for c in cards))
+    why = may_merge(pr, a.accepted, has_record(cards, a.pr, pr["body"]))
     if a.rounds < 1:
         why.append("--rounds counts the accepting review too, so it is at least 1")
     if why:
@@ -339,6 +397,9 @@ def main(argv=None):
     s = p.add_subparsers(required=True)
     c = s.add_parser("start"); c.add_argument("issue", type=lambda s: None if s == "-" else int(s)); c.add_argument("slug"); c.set_defaults(run=start)
     c = s.add_parser("check"); c.set_defaults(run=check)
+    how = c.add_mutually_exclusive_group()
+    how.add_argument("--wait", type=int, default=0, metavar="MINUTES", help="ask every 30 s until the machine is ready")
+    how.add_argument("--anyway", action="store_true", help="start at once, also on a machine that is not ready")
     c = s.add_parser("open"); c.add_argument("--title", required=True); c.add_argument("--body-file", required=True); c.set_defaults(run=open_pr)
     c = s.add_parser("wait"); c.add_argument("pr", type=int); c.add_argument("--minutes", type=int, default=60); c.set_defaults(run=wait)
     c = s.add_parser("merge"); c.add_argument("pr", type=int); c.add_argument("--accepted", required=True, metavar="SHA"); c.add_argument("--rounds", type=int, required=True); c.set_defaults(run=merge)
