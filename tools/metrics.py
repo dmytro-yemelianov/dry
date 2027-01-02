@@ -307,7 +307,7 @@ def render_plan(d):
               "once in the total. In the table it counts for every finding that makes it wrong, so the steps add up to more. The programs are",
               "awkward on purpose: the number does not say how often a real file is affected, only whether a repair repaired anything.", "",
               "A finding is repaired if it is `fixed` in [findings.md](findings.md) **and** no wrong answer belongs to it any more. One that is not",
-              "measured rests on its test alone. A step is done if its findings, those it began with included, are repaired and its cards merged.",
+              "measured rests on its test alone. A `repair` step is done if its findings, those it began with included, are repaired and its cards merged.",
               "A `stage` step is done when every gate of stage 1 is built, their CI step passed on main and its cards are merged.",
               "A step that `waits` is set aside: it is neither now nor next.", "",
               f"Moved since the start: {', '.join(moved) or 'none'}.", "",
@@ -429,7 +429,7 @@ def figures(d):
         "0", not bad)
     waits = [f["id"] for f in d["findings"] if f["id"] in bad and in_rewrite_only(f)]
     for name, ids in (("Of them, on the way from a design to a file", [i for i in bad if i not in waits]),
-                      ("Of them, in import and rewrite only: their repair waits", waits)):
+                      ("Of them, in import and rewrite only, whose repair waits", waits)):
         add("Quality", name, f"{len(ids)}" + (f" ({', '.join(ids)})" if ids else ""))
     if len(merged) > LAST:   # against the state just before the latest cards
         change = len(bad) - merged[-LAST - 1]["open_defects"]
