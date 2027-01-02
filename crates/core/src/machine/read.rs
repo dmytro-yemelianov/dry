@@ -404,7 +404,10 @@ impl Spoken {
 
     /// The table, asked about this command.
     fn command(&self) -> Command {
-        let mut command = Command::default();
+        let mut command = Command {
+            name: self.name.clone(),
+            ..Command::default()
+        };
         if let Some(cell) = self.cell() {
             if let Err(fault) = self.fill(cell, &mut command) {
                 command.events.push(Guarded {

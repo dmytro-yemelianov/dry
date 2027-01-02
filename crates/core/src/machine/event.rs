@@ -18,6 +18,8 @@ pub struct Line {
 /// One command: its events in order. One that is refused or ignored ends the command and not the line.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Command {
+    /// As the table has it: `M109`. Empty if the line ends before there is one.
+    pub name: String,
     pub events: Vec<Guarded>,
     /// What may happen besides, if the events were not cut short. The questions are about the state before them.
     pub besides: Vec<Guarded>,

@@ -1737,3 +1737,191 @@ fn a_heater_that_stays_on_is_named_with_what_turns_it_off() {
     assert_eq!(said.len(), 3, "{said:?}");
     assert!(said.iter().zip(about).all(|(s, a)| s.contains(a)));
 }
+
+#[test]
+fn an_end_that_makes_e_absolute_itself_never_pulls_back_the_print() {
+    let tp = design_ir(&[line(), line(), line(), line(), line(), line()]);
+    let file = |flavor, end: &[&str]| {
+        let p = ends_with(starts_with(flavor, &["G28", "M83"]), end);
+        let f = complete_file(&tp, &p).unwrap();
+        assert!(f.facts.filament > 2.9, "it prints more than the end pulls");
+        f
+    };
+    let pull = "G1 E-2 F1800";
+    for flavor in FIRMWARES {
+        for (end, moves) in [
+            // On Marlin `G90` makes `E` absolute too.
+            (&["G90", pull][..], -2.0),
+            (&["M82", pull], -2.0),
+            (&["G90", "M82", pull, "G1 E-1.5"], -1.5),
+            // An end that stays relative moves what it moved, also if it says itself from where it counts.
+            (&[pull, "G1 E0.5"], -1.5),
+            (&["G92 E10", "G1 E7 F1800"], 7.0),
+            (&["G91", pull], -2.0),
+        ] {
+            let moved = moved_by_the_end(&file(flavor, end));
+            assert!((moved - moves).abs() < 1e-9, "{flavor} {end:?}: {moved}");
+        }
+    }
+    for flavor in FIRMWARES {
+        let f = file(flavor, &["G90", pull]);
+        let behind = &f.lines[f.design_lines.1..];
+        let wanted = ["; end of design motion", "G92 E0", "G90", pull];
+        assert_eq!(behind, wanted, "{flavor}");
+    }
+}
+
+/// On RepRapFirmware behind `T0`, and nothing heats the nozzle but these lines.
+fn starts_cold_with(flavor: &str, lines: &[&str]) -> Profile {
+    let tool = ["T0"].iter().filter(|_| flavor == "duet");
+    let lines: Vec<_> = tool.chain(lines).copied().collect();
+    with_start(profile(flavor), &lines)
+}
+
+#[test]
+fn the_printer_waits_for_a_nozzle_that_the_start_only_sets() {
+    let states = design_ir(&[temp(220.0), line(), line()]);
+    let silent = design_ir(&[line(), line()]);
+    for flavor in FIRMWARES {
+        for (start, waits) in [
+            (&["M104 S220", "G28"][..], &["M109 S220"][..]),
+            (&["M104 S220", "G28", "M109 S220"], &[]),
+            // The last target counts.
+            (&["G28", "M109 S200", "M104 S220"], &["M109 S220"]),
+            (&["G28", "M104 S200", "M109 S220"], &[]),
+            // Another tool, or this one by its number.
+            (&["G28", "M104 S220", "M109 T1 S220"], &["M109 S220"]),
+            (&["G28", "M104 S220", "M109 T0 S220"], &[]),
+            (&["G28", "M109 S220", "M104 T1 S150"], &[]),
+            // A comment and a message are no command.
+            (
+                &["G28", "M104 S220 ; M109 S220", "M117 M109 S220"],
+                &["M109 S220"],
+            ),
+        ] {
+            let p = starts_cold_with(flavor, start);
+            for tp in [&states, &silent] {
+                let f = complete_file(tp, &p).unwrap();
+                assert_eq!(channels(&f), waits, "{flavor} {start:?}");
+                // Before the first segment, which is a travel.
+                if let [waits] = waits {
+                    assert_eq!(f.lines[f.design_lines.0 - 1], *waits, "{flavor}");
+                }
+            }
+        }
+    }
+    // Other ways to wait do not count, and nobody can say whether a line below `if` runs.
+    for (flavor, start, waits) in [
+        (
+            "klipper",
+            &["TEMPERATURE_WAIT SENSOR=extruder MINIMUM=219"][..],
+            &["M109 S220"][..],
+        ),
+        ("duet", &["M116"], &["M109 S220"]),
+        ("duet", &["if true", "  M109 S220"], &["M109 S220"]),
+        ("duet", &["if true", "  M84", "M109 S220"], &[]),
+        // RepRapFirmware runs every command of a line.
+        ("duet", &["G21 M109 S220"], &[]),
+        ("duet", &["M109 S200 M104 S220"], &["M109 S220"]),
+    ] {
+        let start: Vec<_> = ["G28", "M104 S220"].iter().chain(start).copied().collect();
+        for tp in [&states, &silent] {
+            let f = complete_file(tp, &starts_cold_with(flavor, &start)).unwrap();
+            assert_eq!(channels(&f), waits, "{flavor} {start:?}");
+        }
+    }
+}
+
+#[test]
+fn a_verbatim_target_is_waited_for_until_the_design_has_printed() {
+    for flavor in FIRMWARES {
+        let p = warm(flavor);
+        let first = with_manual_gcode_first(ir("square"), "M104 S215");
+        let f = complete_file(&first, &p).unwrap();
+        assert_eq!(channels(&f), ["M104 S215", "M109 S215"], "{flavor}");
+        // The design waits itself.
+        let first = with_manual_gcode_first(ir("square"), "M104 S215\nM109 S215");
+        let f = complete_file(&first, &p).unwrap();
+        assert_eq!(channels(&f), ["M104 S215", "M109 S215"], "{flavor}");
+        // A prime in place is no print, and it is hot before it.
+        let primes = design_ir(&[to(0.0, 0.0), verbatim("M104 S215"), unretract(), line()]);
+        let f = complete_file(&primes, &p).unwrap();
+        assert_eq!(channels(&f), ["M104 S215", "M109 S215"], "{flavor}");
+        // After the first print nothing waits.
+        let later = design_ir(&[line(), verbatim("M104 S215"), line(), temp(200.0), line()]);
+        let f = complete_file(&later, &p).unwrap();
+        assert_eq!(channels(&f), ["M104 S215", "M104 S200"], "{flavor}");
+    }
+}
+
+#[test]
+fn each_nozzle_of_klipper_is_waited_for_by_itself() {
+    let [first, second] = ["", "1"].map(|n| format!("ACTIVATE_EXTRUDER EXTRUDER=extruder{n}"));
+    for (start, waits) in [
+        (
+            &["M109 S220", "M104 T1 S210", &second][..],
+            &["M109 S210"][..],
+        ),
+        (&["M109 S220", "M109 T1 S210", &second], &[]),
+        (&["M109 S220", &second, "M109 S210"], &[]),
+        (&["M109 S220", &second, "M109 S210", &first], &[]),
+        (
+            &["M109 S220", &second, "M104 T0 S200", &first],
+            &["M109 S200"],
+        ),
+    ] {
+        let start: Vec<_> = ["G28"].iter().chain(start).copied().collect();
+        let p = with_start(profile("klipper"), &start);
+        let f = complete_file(&ir("square"), &p).unwrap();
+        assert_eq!(channels(&f), waits, "{start:?}");
+    }
+    // After the first print nothing waits, whichever nozzle it was.
+    let p = with_start(profile("klipper"), &["G28", "M109 S220", "M104 T1 S210"]);
+    let tp = design_ir(&[line(), verbatim(&second), line()]);
+    assert!(channels(&complete_file(&tp, &p).unwrap()).is_empty());
+}
+
+#[test]
+fn what_is_in_effect_is_the_target_that_the_wait_writes() {
+    let p = starts_cold_with("klipper", &["G28", "M104 S220.1234567"]);
+    let f = complete_file(&ir("square"), &p).unwrap();
+    assert_eq!(channels(&f), ["M109 S220.123457"]);
+    let read = in_effect(&ir("square"), &p).unwrap();
+    let hot = |s: &Segment| s.temperature == Some(220.123457);
+    assert!(read.segments.iter().all(hot));
+    // A target that is written as 0 heats nothing, so nothing waits for it.
+    let p = starts_cold_with("klipper", &["G28", "M104 S0.0000001"]);
+    let f = complete_file(&ir("square"), &p).unwrap();
+    assert!(channels(&f).is_empty());
+}
+
+#[test]
+fn a_heater_that_stays_on_may_be_turned_off_by_reprapfirmware() {
+    for flavor in FIRMWARES {
+        let p = ends_with(starts_with(flavor, &["G28", "M140 S60"]), &["M84"]);
+        let said = complete_file(&ir("square"), &p).unwrap().warnings;
+        let more = match flavor {
+            "duet" => ". This firmware runs `stop.g` after a job, or turns the heaters off if there is none",
+            _ => "",
+        };
+        let wanted = [("the nozzle", 210, "M104"), ("the bed", 60, "M140")].map(|(what, celsius, off)| {
+            format!(
+                "after the last line of the file the target of {what} is still {celsius} °C. `{off} S0` in the end of \
+                 the profile turns it off{more}"
+            )
+        });
+        assert_eq!(said, wanted, "{flavor}");
+    }
+}
+
+#[test]
+fn an_orientation_that_does_not_fit_is_named_and_not_called_tilted() {
+    for (k, says) in [(2.0, "(0, 0, 2)"), (-1.0, "(0, 0, -1)")] {
+        let tp = design_ir(&[line(), Op::Orient { i: 0.0, j: 0.0, k }, line()]);
+        let why = complete_file(&tp, &warm("marlin")).unwrap_err().to_string();
+        for words in ["segment 2 ", says, "three axes", "only (0, 0, 1) fits"] {
+            assert!(why.contains(words), "{words}: {why}");
+        }
+        assert!(!why.contains("tilt"), "{why}");
+    }
+}

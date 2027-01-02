@@ -22,7 +22,7 @@ pub use unnamed::Machine;
 #[allow(unused_imports)]
 // For `complete.rs`. The example, which has its own copy of this module, uses `Tool` only
 pub use {
-    event::{Event, Stop},
+    event::{Event, Stop, Whose},
     state::{Distance, Field, Tool},
 };
 
