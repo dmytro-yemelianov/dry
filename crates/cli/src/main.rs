@@ -482,7 +482,10 @@ enum Cmd {
     /// The file is read back as the firmware of the profile (klipper, marlin or duet) reads it, and is written only
     /// if it makes the moves and pushes the filament of the design. Exit code 1 if not.
     ///
-    /// Temperature, fan and tool of the design are not written yet, so the start of the profile has to heat.
+    /// The nozzle temperature and the fan of the design are written before the first move that they hold for, so what the
+    /// design states after its last move is not written: cooling down and stopping the fan is for the end of the profile.
+    /// The start of the profile heats the bed, and the nozzle if the design states no temperature. The tool of the design is
+    /// not written.
     Compile {
         /// Design JSON, with its operations at `ops` or at `l1.ops`. Its `resolve_params` count before the profile.
         design: String,
@@ -500,6 +503,9 @@ enum Cmd {
         facts: Option<String>,
     },
     /// Emit motion g-code for a Dry IR file.
+    ///
+    /// For a printer this is motion only: no start, no end, no temperature, no fan, no tool change. `dry compile`
+    /// writes a complete file.
     Emit {
         file: String,
         /// Emit absolute extrusion (default is relative E).
@@ -1748,12 +1754,6 @@ fn run(cli: Cli) -> ExitCode {
             };
             // The program first: the others are about it.
             write(&out, complete.lines.join("\n"));
-            if !complete.facts.nozzle.is_some_and(|celsius| celsius > 0.0) {
-                eprintln!(
-                    "warning: as far as Dry can tell, nothing in {out} heats the nozzle before the first move that prints. \
-                     The temperature of a design is not written yet, so the start of the profile has to heat (`M109 S...`)."
-                );
-            }
             if let Some(path) = ir {
                 write(&path, toolpath.to_json());
             }

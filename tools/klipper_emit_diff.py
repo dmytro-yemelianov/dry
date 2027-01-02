@@ -3,20 +3,24 @@
 """Compare what Klipper makes of a file that `dry compile` wrote with the Dry IR of its design.
 
 Every design of conformance/stage1/cases.json is compiled, and Klipper reads the file. The lines of the design must
-become the moves of the IR: the same places, filament and speed, in the same order. No other line of the file may make
+become the moves of the IR: the same places, filament and speed, in the same order. At each of them Klipper's nozzle
+target and fan are those of the segment, if it states them, so their commands stand between the right moves. Klipper
+gets a new target by `M109` until the design has printed, and by `M104` after that. No other line of the file may make
 a move, so the start and the end of the profile here have none; homing is no move of Klipper's G-code and is not seen.
-Each run also makes the first file wrong on purpose (CONTROLS) and fails if Klipper's reading does not show it.
+Each run also makes two of the files wrong on purpose (CONTROLS, CHANNEL_CONTROLS) and fails if Klipper's reading does not show it.
 
     tools/klipper_emit_diff.py DRY                     DRY is the dry binary; Klipper as tools/klipper_check.sh
                                                        runs it, Linux only
     tools/klipper_emit_diff.py DRY --local SOURCE      Klipper's own files with stand-ins for the machine
                                                        (tools/klipper/local.py); SOURCE is a Klipper source tree
 
-Not compared: temperature and fan, and what else the start and the end of the profile do. Klipper reads them, no more.
+Not compared: what else the start and the end of the profile do, and whether Klipper waits at `M109`; it reads them, no
+more.
 Exit: 0 same motion, 1 a difference, a control not noticed or a file Klipper refuses, 2 a fault of the setup.
 """
 import json
 import math
+import os
 import re
 import subprocess
 import sys
@@ -29,15 +33,22 @@ from klipper_motion_diff import (DRIFT_TOLERANCE, FILAMENT_TOLERANCE, SPEED_TOLE
                                  events)
 
 STAGE1 = ROOT / "conformance/stage1"
+VASE = "conformance/stage1/vase.py"  # the design that states a temperature and a fan
 
 
-class Arc(tuple):
+class Move(tuple):
+    """(end x, y, z), filament in mm, speed in mm/s, with the nozzle target in °C and the fan, 0 to 1, during it. None:
+    the IR does not state it, or no line of the file has set it."""
+    nozzle = fan = None
+
+
+class Arc(Move):
     """A move of the IR, as the others, that goes round `centre`."""
     centre, clockwise = (0.0, 0.0), False
 
 
 def ir_moves(ir):
-    """(end x, y, z), filament in mm, speed in mm/s, for every segment that moves or pushes filament."""
+    """A Move for every segment that moves or pushes filament."""
     moves, at = [], (None,) * 3
     for n, segment in enumerate(ir["segments"]):
         if segment["kind"] in ("dwell", "manual_gcode"):
@@ -49,12 +60,13 @@ def ir_moves(ir):
             raise ValueError(f"the IR does not say where segment {n} ends")
         # The file has six decimals, so what is less is no move.
         goes = None in at or any(round(a, 6) != round(b, 6) for a, b in zip(at, end))
-        move = end, segment["filament"], segment["speed"] / 60
+        move = Move((end, segment["filament"], segment["speed"] / 60))
         if segment["kind"] == "arc":
             if None in at:
                 raise ValueError(f"the IR does not say where the arc of segment {n} starts")
             move = Arc(move)
             move.centre, move.clockwise = tuple(segment["centre"]), segment["clockwise"]
+        move.nozzle, move.fan = segment.get("temperature"), segment.get("fan")
         if goes or segment["kind"] == "arc" or round(segment["filament"], 6):
             moves.append(move)
         at = end
@@ -88,6 +100,16 @@ def chords(arc, start, klipper, made):
     return f"the arc to {end} is not finished"
 
 
+def held(move, part):
+    """What is wrong with the nozzle target or the fan during a part of a move, or None."""
+    # As the file has them: six decimals, and 255 parts with the half rounded up.
+    for name, unit in (("nozzle", lambda value: round(value, 6)), ("fan", lambda value: math.floor(value * 255 + 0.5) / 255)):
+        stated, found = getattr(move, name, None), getattr(part, name, None)
+        if stated is not None and (found is None or abs(found - unit(stated)) > 1e-6):
+            return f"the {name} is {'not set' if found is None else f'{found:g}'}, not {unit(stated):g}"
+    return None
+
+
 def difference(wanted, klipper):
     """The first difference between the IR's moves and Klipper's, or None. A Klipper arc is its chords."""
     if not wanted:
@@ -113,38 +135,83 @@ def difference(wanted, klipper):
         for part in parts:
             if abs(part[2] - speed) > SPEED_TOLERANCE:
                 return f"{where}: {part[2]:.3f} mm/s, not {speed:.3f}"
+            if held(move, part):
+                return f"{where}: {held(move, part)}"
     if made < len(klipper):
         return f"Klipper makes {len(klipper) - made} moves more than the IR has"
     return None
 
 
+def entries_by_line(source, trace):
+    """(number of its line, entry) for every entry of a trace. In a trace with the state an empty line has one too."""
+    numbers = (n for n, line in enumerate(source.split("\n"), 1) if line.strip())
+    number = 0
+    for entry in map(json.loads, trace.splitlines()):
+        if isinstance(entry, str) and entry:
+            number = next(numbers)
+        if entry != "":
+            yield number, entry
+
+
+def states(source, trace, design):
+    """The nozzle target and the fan during each move that Klipper made of the lines of the design, and what is wrong with
+    the command that gave it a target, or None."""
+    found, wrong, line, nozzle, fan, fan_set, printed = [], None, "", None, None, False, False
+    for number, entry in entries_by_line(source, trace):
+        inside = design[0] <= number <= design[1]
+        if isinstance(entry, str):
+            line = entry
+            # Klipper starts with the fan off, which is no proof that the file says so.
+            fan_set = fan_set or line.startswith(("M106", "M107"))
+        elif isinstance(entry, dict):
+            if "error" in entry:
+                return [], f"Klipper ends the print at line {number}, {line!r}: {entry['error']}"
+            if "nozzle" in entry:
+                nozzle, command = entry["nozzle"][0], "M104" if printed else "M109"
+                if inside and not line.startswith(command) and not wrong:
+                    wrong = f"line {number} of the file is {line!r}, where the design needs {command}"
+            fan = entry.get("fan", fan)
+        elif inside and math.dist(entry[0], entry[1]) > 1e-7:  # as in `events`
+            found.append((nozzle, fan if fan_set else None))
+            printed = printed or entry[1][3] > entry[0][3] and math.dist(entry[0][:3], entry[1][:3]) > 1e-7
+    return found, wrong
+
+
+def motion(trace):
+    """A trace without the state, as `events` knows it."""
+    return "\n".join(entry for entry in trace.splitlines() if entry != '""' and not entry.startswith("{"))
+
+
 def design_moves(source, trace, design):
     """What Klipper made of the lines `design` of the file (1-based, both included), as `ir_moves`."""
+    during, trace = states(source, trace, design)[0], motion(trace)
     events(source, trace)  # raises if Klipper did not read every line of the file
     lines, entries = source.split("\n"), trace.splitlines()
     starts = [n for n, entry in enumerate(entries) if entry.startswith('"')] + [len(entries)]
     before, until = (sum(bool(line.strip()) for line in lines[:n]) for n in (design[0] - 1, design[1]))
     part = "\n".join(entries[starts[before]:starts[until]])
     moves = [e for e in events("\n".join(lines[design[0] - 1:design[1]]), part) if isinstance(e, tuple)]
-    return [(tuple(end[:3]), end[3] - start[3], speed) for start, end, speed in moves]
+    moves = [Move((tuple(end[:3]), end[3] - start[3], speed)) for start, end, speed in moves]
+    for move, (move.nozzle, move.fan) in zip(moves, during, strict=True):
+        pass
+    return moves
 
 
 def other_move(source, trace, design):
     """The first move that Klipper made of a line outside of `design`, or None."""
-    numbers = (n for n, line in enumerate(source.split("\n"), 1) if line.strip())
-    number = 0
-    for entry in map(json.loads, trace.splitlines()):
-        if isinstance(entry, str):
-            number = next(numbers)
-        elif not design[0] <= number <= design[1] and math.dist(entry[0], entry[1]) > 1e-7:  # as in `events`
+    for number, entry in entries_by_line(source, trace):
+        if isinstance(entry, list) and not design[0] <= number <= design[1] and math.dist(entry[0], entry[1]) > 1e-7:  # as in `events`
             return f"line {number} of the file is none of the design and moves from {entry[0]} to {entry[1]}"
     return None
 
 
 def judge(wanted, source, trace, design):
     """What is wrong with Klipper's reading of a file, or None, and how many moves it made of the design."""
+    during, wrong = states(source, trace, design)
+    if wrong and not during:
+        return wrong, 0
     found = design_moves(source, trace, design)
-    return difference(wanted, found) or other_move(source, trace, design), len(found)
+    return difference(wanted, found) or other_move(source, trace, design) or wrong, len(found)
 
 
 def change(letter, new):
@@ -161,6 +228,12 @@ def swap(lines, design):
     return [*lines[:n], lines[n + 1], lines[n], *lines[n + 2:]]
 
 
+def later(lines, design):
+    """An `M106` that turns the fan on stands behind the next move."""
+    n = [n for n in range(design[0] - 1, design[1]) if re.match(r"M106 S[1-9]", lines[n])][0]
+    return [*lines[:n], lines[n + 1], lines[n], *lines[n + 2:]]
+
+
 # name, a wrong version of the lines of a file. A line that is removed stays as an empty one, which Klipper passes
 # over, so that the lines of the design keep their numbers.
 CONTROLS = [
@@ -172,6 +245,12 @@ CONTROLS = [
     ("one `F` word is halved", change("F", lambda value: value / 2)),
     ("a move stands behind the design", lambda lines, design: [  # in place of the comment there
         *lines[:design[1]], "G1 X50 Y50 E5 F3000", *lines[design[1] + 1:]]),
+]
+# The same of the vase's file: the others have no temperature and no fan.
+CHANNEL_CONTROLS = [
+    ("the `M109` line is removed", lambda lines, design: [
+        "" if design[0] <= n <= design[1] and line.startswith("M109") else line for n, line in enumerate(lines, 1)]),
+    ("an `M106` is moved one move later", later),
 ]
 
 
@@ -189,6 +268,7 @@ def compiled(dry, design, out):
 
 
 def run_klipper(folder, files, local):
+    os.environ["DRY_STATE"] = "1"
     if not local:
         return subprocess.run([str(ROOT / "tools/klipper_check.sh"), str(folder), *map(str, files)]).returncode
     runner = [sys.executable, "-I", str(ROOT / "tools/klipper/local.py"), local]
@@ -201,10 +281,11 @@ def compare(dry, local):
         folder = Path(folder)
         files = [folder / f"case{n}.gcode" for n in range(len(designs))]
         wanted = [compiled(dry, design, file) for design, file in zip(designs, files)]
-        lines = files[0].read_text().split("\n")
-        wrong = [folder / f"control{n}.gcode" for n in range(len(CONTROLS))]
-        for file, (_, control) in zip(wrong, CONTROLS):
-            file.write_text("\n".join(control(lines, wanted[0][1])))
+        controls = [(name, control, 0) for name, control in CONTROLS]
+        controls += [(name, control, designs.index(VASE)) for name, control in CHANNEL_CONTROLS]
+        wrong = [folder / f"control{n}.gcode" for n in range(len(controls))]
+        for file, (_, control, of) in zip(wrong, controls):
+            file.write_text("\n".join(control(files[of].read_text().split("\n"), wanted[of][1])))
         failed = run_klipper(folder, [*files, *wrong], local)
         if failed:
             return failed
@@ -217,11 +298,13 @@ def compare(dry, local):
         bad = 0
         for name, file, (moves, design) in zip(designs, files, wanted):
             found, count = read(file, moves, design)
+            stated = sum(move.nozzle is not None for move in moves), sum(move.fan is not None for move in moves)
             print(f"DIFFERENT: {name}: {found}" if found else
-                  f"same motion: {name}: {len(moves)} moves of the IR, {count} of Klipper")
+                  f"same motion: {name}: {len(moves)} moves of the IR, {count} of Klipper; the nozzle target is compared at "
+                  f"{stated[0]} of them, the fan at {stated[1]}")
             bad += found is not None
-        for file, (name, _) in zip(wrong, CONTROLS):
-            found, _ = read(file, *wanted[0])
+        for file, (name, _, of) in zip(wrong, controls):
+            found, _ = read(file, *wanted[of])
             print(f"noticed: {name}: {found}" if found else f"NOT NOTICED: {name}")
             bad += found is None
     return int(bad > 0)

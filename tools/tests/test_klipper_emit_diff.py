@@ -23,12 +23,44 @@ M84""".split("\n")
 DESIGN = (4, 7)
 WANTED = [((10, 10, 0.2), 0, 20), ((30, 10, 0.2), 0.8, 20), ((30, 30, 0.2), 0.9, 20), ((30, 30, 0.2), -0.5, 30)]
 
+# The same with a temperature and a fan, and what Klipper needs to be told for them.
+WARM = """G28
+M109 S220
+M83
+; design motion
+M109 S215
+M106 S0
+G1 F1200 X10 Y10 Z0.2 E0
+G1 X30 E0.8
+M104 S205.5
+M106 S128
+G1 Y30 E0.9
+G1 F1800 E-0.5
+; end
+M104 S0
+M84""".split("\n")
+WARM_DESIGN = (5, 12)
+
+
+def warm():
+    moves = [tool.Move(move) for move in WANTED]
+    for move, state in zip(moves, ((215, 0), (215, 0), (205.5, 0.5), (205.5, 0.5))):
+        move.nozzle, move.fan = state
+    return moves
+
 
 def trace(lines):
-    """What Klipper would write down for the few commands of FILE."""
-    out, at, speed, relative = [], [3.7, 4.3, 1.9, 0.0], 25.0, False
-    for line in filter(None, lines):
-        out.append(json.dumps(line))
+    """What Klipper would write down for the few commands of FILE and WARM."""
+    out, at, speed, relative, state = [], [3.7, 4.3, 1.9, 0.0], 25.0, False, {"nozzle": [0.0, 0.0], "fan": 0.0}
+    for line in lines:
+        out.append(json.dumps(line))  # with its state Klipper writes an empty line down too
+        if not out[1:]:
+            out.append(json.dumps(state))
+        before = dict(state)
+        if line.startswith(("M104", "M109")):
+            state["nozzle"] = [float(line.split("S")[1]), 0.0]
+        if line.startswith("M106"):
+            state["fan"] = float(line.split("S")[1]) / 255
         relative = relative or line == "M83"
         if line.startswith("G1"):
             words = {word[0]: float(word[1:]) for word in line.split()[1:]}
@@ -37,6 +69,8 @@ def trace(lines):
             end.append(at[3] + words.get("E", 0) if relative else words.get("E", at[3]))
             out.append(json.dumps([at, end, speed]))
             at = end
+        changed = {name: value for name, value in state.items() if value != before[name]}
+        out += [json.dumps(changed)] if changed else []
     return "\n".join(out) + "\n"
 
 
@@ -92,6 +126,55 @@ class KlipperEmitDiff(unittest.TestCase):
                 lines = control(FILE, DESIGN)
                 self.assertEqual(len(lines), len(FILE))  # or the lines of the design would be others
                 self.assertIsInstance(tool.judge(WANTED, "\n".join(lines), trace(lines), DESIGN)[0], str)
+
+    def judged(self, lines, design=WARM_DESIGN):
+        return tool.judge(warm(), "\n".join(lines), trace(lines), design)[0]
+
+    def test_the_temperature_and_the_fan_of_an_ir(self):
+        ir = {"segments": [segment(end=(1, 2, 0.2)), segment(end=(5, 2, 0.2), temperature=215.0, fan=0.5)]}
+        self.assertEqual([(move.nozzle, move.fan) for move in tool.ir_moves(ir)], [(None, None), (215.0, 0.5)])
+
+    def test_every_control_of_the_temperature_and_the_fan_is_noticed(self):
+        self.assertIsNone(self.judged(WARM))
+        self.assertEqual(len(tool.CONTROLS) + len(tool.CHANNEL_CONTROLS), 9)
+        for (name, control), says in zip(tool.CHANNEL_CONTROLS, ("the nozzle is 220, not 215", "the fan is 0, not 0.5")):
+            with self.subTest(name):
+                lines = control(WARM, WARM_DESIGN)
+                self.assertEqual(len(lines), len(WARM))
+                self.assertIn(says, self.judged(lines))
+
+    def test_every_change_of_a_command_is_noticed(self):
+        commands = [n for n, line in enumerate(WARM) if n in range(4, 12) and line.startswith("M10")]
+        self.assertEqual(len(commands), 4)
+        for n in commands:
+            move = next(at for at in range(n, len(WARM)) if WARM[at].startswith("G1"))
+            one_off = WARM[n].replace(" S", " S1")
+            earlier = WARM[:n - 1] + [WARM[n], WARM[n - 1]] + WARM[n + 1:]
+            for lines in ([*WARM[:n], "", *WARM[n + 1:]], [*WARM[:n], one_off, *WARM[n + 1:]],
+                          [*WARM[:n], *WARM[n + 1:move + 1], WARM[n], *WARM[move + 1:]]):
+                self.assertIsNotNone(self.judged(lines), lines)
+            if WARM[n - 1].startswith("G1"):
+                self.assertIsNotNone(self.judged(earlier))
+
+    def test_a_target_that_is_not_waited_for_is_noticed(self):
+        for old, new, needs in (("M109 S215", "M104 S215", "M109"), ("M104 S205.5", "M109 S205.5", "M104")):
+            self.assertIn(f"needs {needs}", self.judged([new if line == old else line for line in WARM]))
+
+    def test_a_command_that_klipper_refuses_is_a_difference(self):
+        text = "\n".join(WARM)
+        entries = trace(WARM).splitlines()
+        at = entries.index('"M109 S215"') + 1
+        read = "\n".join([*entries[:at], json.dumps({"error": "out of range"})])
+        found, count = tool.judge(warm(), text, read, WARM_DESIGN)
+        self.assertIn("line 5, 'M109 S215': out of range", found)
+
+    def test_half_a_part_of_the_fan_is_rounded_up(self):
+        move, part = tool.Move(WANTED[0]), tool.Move(WANTED[0])
+        for fan, of_255 in ((0.5, 128), (126.5 / 255, 127), (1.0, 255)):
+            move.fan, part.fan = fan, of_255 / 255
+            self.assertIsNone(tool.held(move, part))
+            part.fan = (of_255 - 1) / 255
+            self.assertIsNotNone(tool.held(move, part))
 
     def test_a_move_outside_of_the_design_is_noticed(self):
         self.assertEqual(tool.judge(WANTED, "\n".join(FILE), trace(FILE), DESIGN), (None, 4))

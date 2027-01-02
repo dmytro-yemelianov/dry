@@ -1,11 +1,12 @@
 //! A complete file for a printer: what it holds, and that the machine state reads it back as the IR.
 
-use dry_core::complete::{complete_file, read_back, CompleteError, CompleteFile};
+use dry_core::complete::{complete_file, in_effect, read_back, CompleteError, CompleteFile};
+use dry_core::emit::emit_stream;
 use dry_core::ir::{Segment, SegmentKind};
 use dry_core::profile::GcodeProcedure;
 use dry_core::resolve::Op;
 use dry_core::units::Length;
-use dry_core::{resolve_checked, Design, Profile, ResolveParams, Toolpath};
+use dry_core::{resolve_checked, Design, EmitParams, Profile, ResolveParams, Toolpath};
 
 const FIRMWARES: [&str; 3] = ["klipper", "marlin", "duet"];
 /// What the writer rounds off a number.
@@ -36,17 +37,61 @@ fn with_start(mut profile: Profile, lines: &[&str]) -> Profile {
     profile
 }
 
+/// Its start also heats the nozzle, as its last command, so that the design need not.
+fn heated(mut profile: Profile) -> Profile {
+    let mut start = profile.start_gcode.as_ref().unwrap().to_lines();
+    start.push("M109 S210".to_string());
+    profile.start_gcode = Some(GcodeProcedure::Lines(start));
+    profile
+}
+
+fn warm(flavor: &str) -> Profile {
+    heated(profile(flavor))
+}
+
+fn heated_start(profile: Profile, lines: &[&str]) -> Profile {
+    heated(with_start(profile, lines))
+}
+
 fn ir(name: &str) -> Toolpath {
     let fixture: serde_json::Value =
         serde_json::from_str(&read(&format!("conformance/gcode/{name}.json"))).unwrap();
     serde_json::from_value(fixture["ir"].clone()).unwrap()
 }
 
-/// With a bead of 0.6 by 0.2 mm.
+/// With a bead of 0.6 by 0.2 mm. The first [`line`] begins at the origin, and each ends 10 mm further.
 fn design_ir(ops: &[Op]) -> Toolpath {
     let mut design = Design::new().geometry(0.6, 0.2);
-    design.ops.extend(ops.to_vec());
+    let mut x = 0.0;
+    for op in ops {
+        if *op != line() {
+            design.ops.push(op.clone());
+            continue;
+        }
+        if x == 0.0 {
+            design.ops.extend([extruder_on(), to(0.0, 0.0)]);
+        }
+        x += 10.0;
+        design.ops.push(to(x, 0.0));
+    }
     resolve_checked(&design, &ResolveParams::default()).unwrap()
+}
+
+/// A printed line, which [`design_ir`] puts behind the one before.
+fn line() -> Op {
+    Op::Move {
+        x: None,
+        y: None,
+        z: None,
+    }
+}
+
+fn temp(nozzle: f64) -> Op {
+    Op::Temperature { nozzle }
+}
+
+fn fan(speed: f64) -> Op {
+    Op::Fan { speed }
 }
 
 fn extruder_on() -> Op {
@@ -110,7 +155,7 @@ fn refusal<T>(result: Result<T, CompleteError>) -> (usize, String) {
 
 #[test]
 fn a_complete_file_has_start_modes_motion_and_end() {
-    let p = profile("marlin");
+    let p = warm("marlin");
     let f = complete_file(&ir("square"), &p).unwrap();
     let start = p.start_gcode.as_ref().unwrap().to_lines();
     let end = p.end_gcode.as_ref().unwrap().to_lines();
@@ -134,7 +179,7 @@ fn a_complete_file_has_start_modes_motion_and_end() {
 fn the_file_reads_back_as_the_ir_on_every_firmware() {
     for flavor in FIRMWARES {
         let tp = ir("square");
-        let f = complete_file(&tp, &profile(flavor)).unwrap();
+        let f = complete_file(&tp, &warm(flavor)).unwrap();
         let sum = filament(&tp);
         assert!((f.facts.filament - sum).abs() < 5.0 * ROUNDING, "{flavor}");
         assert!((f.facts.filament - 1.996).abs() < 0.001, "{flavor}");
@@ -159,7 +204,7 @@ fn the_file_reads_back_as_the_ir_on_every_firmware() {
 #[test]
 fn a_file_without_m83_does_not_read_back() {
     // The start of the example states M83 itself, so this one does not.
-    let (tp, p) = (ir("square"), with_start(profile("marlin"), &["G28"]));
+    let (tp, p) = (ir("square"), heated_start(profile("marlin"), &["G28"]));
     let f = complete_file(&tp, &p).unwrap();
     let mut lines = f.lines.clone();
     let at = lines.iter().position(|l| l == "M83").unwrap();
@@ -176,7 +221,7 @@ fn a_file_without_m83_does_not_read_back() {
 fn a_verbatim_line_that_changes_a_mode_is_caught() {
     for (mode, wrong) in [("M82", "the filament of"), ("G91", "X at the end of")] {
         let tp = with_manual_gcode_first(ir("square"), mode);
-        let (_, what) = refusal(complete_file(&tp, &profile("marlin")));
+        let (_, what) = refusal(complete_file(&tp, &warm("marlin")));
         assert!(what.starts_with(wrong), "{mode}: {what}");
     }
 }
@@ -184,17 +229,17 @@ fn a_verbatim_line_that_changes_a_mode_is_caught() {
 #[test]
 fn a_verbatim_line_that_moves_is_caught() {
     let tp = with_manual_gcode_first(ir("square"), "G1 X50 Y50 Z5 F3000");
-    let f = refusal(complete_file(&tp, &profile("marlin")));
+    let f = refusal(complete_file(&tp, &warm("marlin")));
     assert!(f.1.contains("X"), "{}", f.1);
     let mut tp = ir("square");
     tp.segments.push(manual("G1 X50"));
-    let (_, what) = refusal(complete_file(&tp, &profile("marlin")));
+    let (_, what) = refusal(complete_file(&tp, &warm("marlin")));
     assert!(what.contains("not in the design"), "{what}");
 }
 
 #[test]
 fn a_move_to_another_place_is_caught() {
-    let (tp, p) = (ir("square"), profile("marlin"));
+    let (tp, p) = (ir("square"), warm("marlin"));
     let f = complete_file(&tp, &p).unwrap();
     let mut lines = f.lines.clone();
     let at = f.design_lines.0;
@@ -215,7 +260,7 @@ fn a_design_that_begins_elsewhere_than_the_start_ends_is_caught() {
     let mut tp = ir("square");
     tp.segments.remove(0); // now its first move begins at (0, 0, 0.2), says the IR
     let from = |place: &str| {
-        let p = with_start(profile("marlin"), &["G28", "G90", place]);
+        let p = heated_start(profile("marlin"), &["G28", "G90", place]);
         complete_file(&tp, &p)
     };
     from("G1 X0 Y0 Z0.2 F3000").unwrap();
@@ -234,7 +279,7 @@ fn a_start_that_leaves_the_filament_unknown_is_refused() {
 fn plain_commands_after_a_macro_make_the_start_known_again() {
     let start = |more: &[&str]| {
         let lines: Vec<_> = ["START_PRINT BED=60"].iter().chain(more).copied().collect();
-        complete_file(&ir("square"), &with_start(profile("klipper"), &lines))
+        complete_file(&ir("square"), &heated_start(profile("klipper"), &lines))
     };
     let (_, what) = refusal(start(&[]));
     assert!(what.contains("a macro may do anything"), "{what}");
@@ -260,7 +305,7 @@ fn only_the_first_move_may_start_where_nobody_knows() {
     }]);
     tp.segments.push(manual("G28"));
     tp.segments.append(&mut next.segments);
-    let (_, what) = refusal(complete_file(&tp, &profile("marlin")));
+    let (_, what) = refusal(complete_file(&tp, &warm("marlin")));
     assert!(what.contains("X at the start"), "{what}");
 }
 
@@ -268,7 +313,7 @@ fn only_the_first_move_may_start_where_nobody_knows() {
 fn a_printing_arc_reads_back() {
     for flavor in FIRMWARES {
         let tp = design_ir(&[extruder_on(), to(10.0, 0.0), quarter_arc()]);
-        let f = complete_file(&tp, &profile(flavor)).unwrap();
+        let f = complete_file(&tp, &warm(flavor)).unwrap();
         assert!(f.lines.iter().any(|l| l.starts_with("G3 ")), "{flavor}");
         assert!(filament(&tp) > 0.1);
         assert!((f.facts.filament - filament(&tp)).abs() < ROUNDING);
@@ -281,7 +326,7 @@ fn a_printing_arc_reads_back() {
 fn the_extents_of_an_arc_are_those_of_its_curve() {
     let facts = |end, clockwise| {
         let tp = design_ir(&[extruder_on(), to(10.0, 0.0), arc(end, clockwise)]);
-        let facts = complete_file(&tp, &profile("marlin")).unwrap().facts;
+        let facts = complete_file(&tp, &warm("marlin")).unwrap().facts;
         let (read, wanted) = (facts.printed_length, length(&tp));
         assert!((read - wanted).abs() < 1e-9, "{read} {wanted}");
         facts.extents
@@ -297,7 +342,7 @@ fn the_extents_of_an_arc_are_those_of_its_curve() {
 #[test]
 fn an_arc_that_turns_otherwise_than_in_the_design_is_caught() {
     let tp = design_ir(&[extruder_on(), to(10.0, 0.0), quarter_arc()]);
-    let p = profile("marlin");
+    let p = warm("marlin");
     let f = complete_file(&tp, &p).unwrap();
     for (from, to, why) in [("G3 ", "G2 ", "clockwise"), ("I-10", "I-11", "centre")] {
         let mut lines = f.lines.clone();
@@ -315,10 +360,10 @@ fn an_arc_that_turns_otherwise_than_in_the_design_is_caught() {
 fn an_arc_outside_the_plane_xy_is_refused() {
     let tp = design_ir(&[extruder_on(), to(10.0, 0.0), quarter_arc()]);
     let tp = with_manual_gcode_first(tp, "G18");
-    let (_, what) = refusal(complete_file(&tp, &profile("duet")));
+    let (_, what) = refusal(complete_file(&tp, &warm("duet")));
     assert!(what.contains("plane XY"), "{what}");
     // Only some builds of Marlin have G18, so nobody knows the plane.
-    refusal(complete_file(&tp, &profile("marlin")));
+    refusal(complete_file(&tp, &warm("marlin")));
 }
 
 #[test]
@@ -335,7 +380,7 @@ fn a_segment_that_rounds_to_no_move_is_no_difference() {
     let mut stays = tp.segments[2].clone();
     (stays.start, stays.filament) = (stays.end, Length::ZERO);
     tp.segments.insert(3, stays);
-    let f = complete_file(&tp, &profile("marlin")).unwrap();
+    let f = complete_file(&tp, &warm("marlin")).unwrap();
     let design = &f.lines[f.design_lines.0 - 1..f.design_lines.1];
     assert_eq!(design[2..4], ["G1 X10 E0", "G1 E0"]);
     assert_eq!(f.design_lines.1 - f.design_lines.0 + 1, 5);
@@ -354,7 +399,7 @@ fn an_arc_from_where_nobody_knows_is_refused() {
     ];
     let mut tp = design_ir(&ops);
     tp.segments.remove(0); // the IR says from where the arc goes, and the file does not
-    let (_, what) = refusal(complete_file(&tp, &profile("marlin")));
+    let (_, what) = refusal(complete_file(&tp, &warm("marlin")));
     assert!(what.contains("X at the start of the arc"), "{what}");
 }
 
@@ -365,7 +410,7 @@ fn a_dwell_and_a_comment_are_no_moves() {
     let dwell = design_ir(&[Op::Dwell { seconds: 1.0 }]).segments.remove(0);
     assert_eq!(dwell.kind, SegmentKind::Dwell);
     tp.segments.insert(3, dwell);
-    let f = complete_file(&tp, &profile("marlin")).unwrap();
+    let f = complete_file(&tp, &warm("marlin")).unwrap();
     assert_eq!(f.design_lines.1 - f.design_lines.0 + 1, 7);
     assert_eq!(f.moves.len(), 5);
 }
@@ -377,13 +422,13 @@ fn filament_pushed_in_place_counts_as_filament_only() {
         speed: Some(1800.0),
     };
     let tp = design_ir(&[extruder_on(), to(0.0, 0.0), to(10.0, 0.0), more.clone()]);
-    let facts = complete_file(&tp, &profile("marlin")).unwrap().facts;
+    let facts = complete_file(&tp, &warm("marlin")).unwrap().facts;
     assert!((facts.filament - filament(&tp)).abs() < 2.0 * ROUNDING);
     assert!(facts.filament > 2.0);
     assert_eq!(facts.printed_length, 10.0);
     let in_place = design_ir(&[to(0.0, 0.0), more]);
     assert!(matches!(
-        complete_file(&in_place, &profile("marlin")),
+        complete_file(&in_place, &warm("marlin")),
         Err(CompleteError::Empty)
     ));
 }
@@ -394,13 +439,13 @@ fn a_number_half_way_between_two_written_ones_is_no_difference() {
     for n in 0..700 {
         let x = 8.0 + f64::from(n) * 0.01 + 0.0000005;
         let tp = design_ir(&[extruder_on(), to(0.0, 0.0), to(x, 0.0)]);
-        complete_file(&tp, &profile("marlin")).unwrap();
+        complete_file(&tp, &warm("marlin")).unwrap();
     }
 }
 
 #[test]
 fn a_design_line_that_is_missing_is_caught() {
-    let (tp, p) = (ir("square"), profile("marlin"));
+    let (tp, p) = (ir("square"), warm("marlin"));
     let f = complete_file(&tp, &p).unwrap();
     let mut lines = f.lines.clone();
     lines.remove(f.design_lines.1 - 1);
@@ -426,7 +471,7 @@ fn a_refused_command_is_named_wherever_it_stands() {
         ("duet", "M104 S", "no number behind S"),
         ("duet", "G1 X", "no number behind X"),
     ] {
-        let mut p = profile(flavor);
+        let mut p = warm(flavor);
         let good = complete_file(&ir("square"), &p).unwrap();
         p.end_gcode = Some(GcodeProcedure::Lines(vec![bad.into(), "M104 S0".into()]));
         let (line, word) = refused(complete_file(&ir("square"), &p));
@@ -435,10 +480,10 @@ fn a_refused_command_is_named_wherever_it_stands() {
         // Also if nothing stands behind it.
         p.end_gcode = Some(GcodeProcedure::Lines(vec!["M104 S0".into(), bad.into()]));
         refused(complete_file(&ir("square"), &p));
-        let p = with_start(profile(flavor), &["T0", "G28", bad]);
+        let p = heated_start(profile(flavor), &["T0", "G28", bad]);
         assert_eq!(refused(complete_file(&ir("square"), &p)), (3, why.into()));
         let tp = with_manual_gcode_first(ir("square"), bad);
-        let (line, _) = refused(complete_file(&tp, &profile(flavor)));
+        let (line, _) = refused(complete_file(&tp, &warm(flavor)));
         assert_eq!(line, good.design_lines.0, "{flavor} {bad}");
     }
 }
@@ -447,7 +492,7 @@ fn a_refused_command_is_named_wherever_it_stands() {
 fn a_command_may_end_the_print_only_as_the_last_one() {
     for (flavor, stop) in [("klipper", "M112"), ("marlin", "M112"), ("duet", "M0")] {
         let with_end = |lines: &[&str]| {
-            let mut p = profile(flavor);
+            let mut p = warm(flavor);
             let lines = lines.iter().map(|line| line.to_string()).collect();
             p.end_gcode = Some(GcodeProcedure::Lines(lines));
             complete_file(&ir("square"), &p)
@@ -456,12 +501,12 @@ fn a_command_may_end_the_print_only_as_the_last_one() {
         let (line, word) = refused(with_end(&["M104 S0", stop, "; the end", "M140 S0"]));
         assert_eq!(line, f.design_lines.1 + 3, "{flavor}");
         assert!(word.contains("never run"), "{word}");
-        let p = with_start(profile(flavor), &["G28", stop]);
+        let p = heated_start(profile(flavor), &["G28", stop]);
         assert_eq!(refused(complete_file(&ir("square"), &p)).0, 2, "{flavor}");
     }
     // RepRapFirmware runs every command of a line.
     let with_end = |line: &str| {
-        let mut p = profile("duet");
+        let mut p = warm("duet");
         p.end_gcode = Some(GcodeProcedure::Lines(vec![line.to_string()]));
         complete_file(&ir("square"), &p)
     };
@@ -475,7 +520,7 @@ fn a_design_that_leaves_another_mode_behind_is_refused() {
         for (mode, name) in [("G91", "coordinates"), ("M82", "`E`")] {
             let mut tp = ir("square");
             tp.segments.push(manual(mode));
-            let mut p = profile(flavor);
+            let mut p = warm(flavor);
             p.end_gcode = Some(GcodeProcedure::Single("G1 X0 Y200 F3000\nM104 S0".into()));
             let (_, what) = refusal(complete_file(&tp, &p));
             assert!(what.contains(name), "{flavor} {mode}: {what}");
@@ -486,7 +531,7 @@ fn a_design_that_leaves_another_mode_behind_is_refused() {
     }
     let mut tp = ir("square");
     tp.segments.push(manual("G20"));
-    let (_, what) = refusal(complete_file(&tp, &profile("duet")));
+    let (_, what) = refusal(complete_file(&tp, &warm("duet")));
     assert!(what.contains("units"), "{what}");
 }
 
@@ -514,7 +559,7 @@ fn what_the_end_relies_on_is_left_as_the_design_found_it() {
             let mut tp = ir("square");
             tp.segments
                 .push(manual(&format!("; the last\n{left}\n; really")));
-            let p = profile(flavor);
+            let p = warm(flavor);
             let good = complete_file(&ir("square"), &p).unwrap();
             let (line, what) = refusal(complete_file(&tp, &p));
             assert!(what.contains(name), "{flavor} {left}: {what}");
@@ -524,8 +569,8 @@ fn what_the_end_relies_on_is_left_as_the_design_found_it() {
     // The line from which it stays so, and not one that was taken back.
     let mut tp = ir("square");
     tp.segments.push(manual("G91\nG90\nG91"));
-    let good = complete_file(&ir("square"), &profile("marlin")).unwrap();
-    let (line, _) = refusal(complete_file(&tp, &profile("marlin")));
+    let good = complete_file(&ir("square"), &warm("marlin")).unwrap();
+    let (line, _) = refusal(complete_file(&tp, &warm("marlin")));
     assert_eq!(line, good.design_lines.1 + 3);
     // The rest is the design's to change, and so is what it takes back or only says again.
     for flavor in FIRMWARES {
@@ -533,10 +578,10 @@ fn what_the_end_relies_on_is_left_as_the_design_found_it() {
         tp.segments.push(manual(
             "G92 E0\nM104 S0\nM106 S0\nM140 S0\nG1 F600\nM220 S50\nM220 S100\nM221 S90\nM221 S100\nG90\nM83",
         ));
-        complete_file(&tp, &profile(flavor)).unwrap();
+        complete_file(&tp, &warm(flavor)).unwrap();
     }
     // What the design found counts, and not what is usual: here the plane is XZ before and after it.
-    let p = with_start(profile("duet"), &["T0", "G28", "G18"]);
+    let p = heated_start(profile("duet"), &["T0", "G28", "G18"]);
     complete_file(&ir("square"), &p).unwrap();
 }
 
@@ -545,15 +590,15 @@ fn another_speed_than_that_of_the_design_is_caught() {
     for flavor in FIRMWARES {
         let mut tp = ir("square");
         tp.segments.insert(2, manual("G1 F60"));
-        let (_, what) = refusal(complete_file(&tp, &profile(flavor)));
+        let (_, what) = refusal(complete_file(&tp, &warm(flavor)));
         assert!(what.contains("feedrate"), "{flavor}: {what}");
-        let p = with_start(profile(flavor), &["T0", "G28", "M220 S50"]);
+        let p = heated_start(profile(flavor), &["T0", "G28", "M220 S50"]);
         if flavor != "klipper" {
             let (_, what) = refusal(complete_file(&ir("square"), &p));
             assert!(what.contains("feedrate"), "{flavor}: {what}");
         }
     }
-    let p = with_start(profile("klipper"), &["G28", "M220 S50"]);
+    let p = heated_start(profile("klipper"), &["G28", "M220 S50"]);
     let (_, what) = refusal(complete_file(&ir("square"), &p));
     assert!(what.contains("feedrate"), "{what}");
 }
@@ -561,7 +606,7 @@ fn another_speed_than_that_of_the_design_is_caught() {
 #[test]
 fn an_arc_is_a_whole_circle_in_the_file_only_if_it_is_one_in_the_design() {
     for flavor in FIRMWARES {
-        let p = profile(flavor);
+        let p = warm(flavor);
         // Its ends are written as the same point, and it prints almost nothing.
         let mut design = Design::new().geometry(1.6, 1.0);
         let nothing = arc([10.0, 4.9e-7], false);
@@ -613,11 +658,11 @@ fn a_start_or_an_end_without_a_command_is_none() {
     for nothing in ["", " \n\t\n", "; heat it yourself\n\n ; home it"] {
         let nothing = Some(GcodeProcedure::Single(nothing.to_string()));
         for flavor in FIRMWARES {
-            let mut p = profile(flavor);
+            let mut p = warm(flavor);
             p.start_gcode = nothing.clone();
             let read = complete_file(&ir("square"), &p);
             assert!(matches!(read, Err(CompleteError::NoStart)), "{read:?}");
-            let mut p = profile(flavor);
+            let mut p = warm(flavor);
             p.end_gcode = nothing.clone();
             let read = complete_file(&ir("square"), &p);
             assert!(matches!(read, Err(CompleteError::NoEnd)), "{read:?}");
@@ -631,58 +676,41 @@ fn the_advice_names_no_macro_where_there_is_none() {
     let (_, what) = refusal(complete_file(&ir("square"), &p));
     assert!(what.contains("config.g") && what.contains("T0"), "{what}");
     assert!(!what.contains("macro"), "{what}");
-    let p = with_start(profile("marlin"), &["G28", "M600"]);
+    let p = heated_start(profile("marlin"), &["G28", "M600"]);
     let (_, what) = refusal(complete_file(&ir("square"), &p));
     assert!(!what.contains("macro") && !what.contains("T0"), "{what}");
 }
 
 #[test]
-fn the_nozzle_temperature_is_that_of_the_first_printing_move() {
-    for flavor in FIRMWARES {
-        let nozzle = |heat: &str| {
-            let p = with_start(profile(flavor), &["G28", heat]);
-            let p = match flavor {
-                "duet" => with_start(p, &["T0", "G28", heat]),
-                _ => p,
-            };
-            complete_file(&ir("square"), &p).unwrap().facts.nozzle
-        };
-        assert_eq!(nozzle("M109 S210"), Some(210.0), "{flavor}");
-        assert_eq!(nozzle("M104 S0"), Some(0.0), "{flavor}");
-        assert_eq!(nozzle("; cold"), None, "{flavor}");
-    }
-}
-
-#[test]
 fn an_entry_with_a_line_break_becomes_its_lines() {
-    let p = with_start(profile("marlin"), &["; cold\nG28\r\nM82", "", "G92 E0"]);
+    let p = heated_start(profile("marlin"), &["; cold\nG28\r\nM82", "", "G92 E0"]);
     let f = complete_file(&ir("square"), &p).unwrap();
-    let start = ["; cold", "G28", "M82", "", "G92 E0", "G90"];
-    assert_eq!(&f.lines[..6], start);
+    let start = ["; cold", "G28", "M82", "", "G92 E0", "M109 S210", "G90"];
+    assert_eq!(&f.lines[..7], start);
     assert!(f.lines.iter().all(|line| !line.contains(['\n', '\r'])));
     // Marlin ends a line here, and nothing that reads the file as text does.
-    let p = with_start(profile("marlin"), &["G28 ; \rM82"]);
+    let p = heated_start(profile("marlin"), &["G28 ; \rM82"]);
     let (line, what) = refusal(complete_file(&ir("square"), &p));
     assert!(line == 1 && what.contains("carriage return"), "{what}");
 }
 
 #[test]
 fn what_cannot_be_a_complete_file_is_refused() {
-    let mut p = profile("marlin");
+    let mut p = warm("marlin");
     p.start_gcode = None;
     assert!(matches!(
         complete_file(&ir("square"), &p),
         Err(CompleteError::NoStart)
     ));
-    let mut p = profile("marlin");
+    let mut p = warm("marlin");
     p.end_gcode = None;
     assert!(matches!(
         complete_file(&ir("square"), &p),
         Err(CompleteError::NoEnd)
     ));
-    let mut p = profile("marlin");
+    let mut p = warm("marlin");
     p.firmware.flavor = None;
-    for p in [p, profile("grbl")] {
+    for p in [p, warm("grbl")] {
         assert!(matches!(
             complete_file(&ir("square"), &p),
             Err(CompleteError::Firmware(_))
@@ -695,8 +723,663 @@ fn what_cannot_be_a_complete_file_is_refused() {
     };
     for tp in [nothing, design_ir(&[to(0.0, 0.0), to(10.0, 0.0)])] {
         assert!(matches!(
-            complete_file(&tp, &profile("marlin")),
+            complete_file(&tp, &warm("marlin")),
             Err(CompleteError::Empty)
         ));
+    }
+}
+
+/// Why there is no file, where nothing is known to heat the nozzle.
+fn cold<T>(result: Result<T, CompleteError>) -> String {
+    match result {
+        Err(refusal @ CompleteError::NoNozzleTemperature(_)) => refusal.to_string(),
+        Err(other) => panic!("{other:?}"),
+        Ok(_) => panic!("it was accepted"),
+    }
+}
+
+/// The lines of the design that set the nozzle or the fan.
+fn channels(f: &CompleteFile) -> Vec<&str> {
+    let design = &f.lines[f.design_lines.0 - 1..f.design_lines.1];
+    let set = |l: &&str| ["M104", "M109", "M106"].iter().any(|c| l.starts_with(c));
+    design.iter().map(String::as_str).filter(set).collect()
+}
+
+#[test]
+fn the_first_temperature_waits_and_a_later_one_does_not() {
+    let f = complete_file(
+        &design_ir(&[temp(220.0), line(), temp(205.0), line()]),
+        &profile("marlin"),
+    )
+    .unwrap();
+    let d = &f.lines[f.design_lines.0 - 1..f.design_lines.1];
+    assert_eq!(
+        d.iter()
+            .filter(|l| l.starts_with("M10"))
+            .collect::<Vec<_>>(),
+        ["M109 S220", "M104 S205"]
+    );
+    assert!(d.iter().position(|l| l == "M109 S220") < d.iter().position(|l| l.starts_with("G1")));
+}
+
+#[test]
+fn the_fan_is_written_when_it_changes() {
+    let f = complete_file(
+        &design_ir(&[temp(220.0), fan(0.0), line(), fan(1.0), line(), line()]),
+        &profile("klipper"),
+    )
+    .unwrap();
+    let fans: Vec<_> = f.lines.iter().filter(|l| l.starts_with("M106")).collect();
+    assert_eq!(fans, ["M106 S0", "M106 S255"]);
+}
+
+#[test]
+fn a_start_that_heats_is_not_repeated() {
+    let p = with_start(profile("marlin"), &["G28", "M109 S220"]);
+    let f = complete_file(&design_ir(&[temp(220.0), line()]), &p).unwrap();
+    assert!(!f.lines[f.design_lines.0 - 1..f.design_lines.1]
+        .iter()
+        .any(|l| l.starts_with("M10")));
+}
+
+#[test]
+fn nothing_that_heats_is_refused() {
+    assert!(matches!(
+        complete_file(&ir("square"), &profile("marlin")),
+        Err(CompleteError::NoNozzleTemperature(_))
+    ));
+}
+
+#[test]
+fn a_macro_in_the_start_is_refused_with_its_reason() {
+    let p = with_start(profile("klipper"), &["START_PRINT"]);
+    let Err(CompleteError::ReadBack { what, .. }) =
+        complete_file(&design_ir(&[temp(220.0), line()]), &p)
+    else {
+        panic!()
+    };
+    assert!(
+        what.contains("START_PRINT") || what.contains("macro"),
+        "{what}"
+    );
+}
+
+#[test]
+fn a_start_that_does_not_heat_leaves_the_design_to_heat() {
+    let f = complete_file(
+        &design_ir(&[temp(220.0), line()]),
+        &with_start(profile("marlin"), &["G28"]),
+    )
+    .unwrap();
+    assert!(f.lines.contains(&"M109 S220".to_string()) && f.lines.contains(&"M83".to_string()));
+}
+
+#[test]
+fn what_is_in_effect_is_what_the_start_leaves() {
+    let tp = in_effect(
+        &ir("square"),
+        &with_start(profile("marlin"), &["G28", "M109 S220"]),
+    )
+    .unwrap();
+    assert!(tp.segments.iter().all(|s| s.temperature == Some(220.0)));
+    let stated = in_effect(
+        &design_ir(&[temp(205.0), line()]),
+        &with_start(profile("marlin"), &["M109 S220"]),
+    )
+    .unwrap();
+    assert!(stated
+        .segments
+        .iter()
+        .filter(|s| !s.travel)
+        .all(|s| s.temperature == Some(205.0)));
+    assert!(matches!(
+        in_effect(&ir("square"), &profile("marlin")),
+        Err(CompleteError::NoNozzleTemperature(_))
+    ));
+}
+
+#[test]
+fn the_motion_is_what_emit_writes_without_the_temperature_and_the_fan() {
+    let (cooler, hotter) = (manual("M104 S190"), manual("M106 S9\nG4 P5"));
+    let mut tp = design_ir(&[
+        fan(0.0),
+        Op::Speed { print: 1200.0 },
+        temp(215.0),
+        line(),
+        temp(210.0),
+        line(),
+        fan(0.5),
+        quarter_arc_to_y(20.0),
+        temp(205.0),
+        fan(1.0),
+        Op::Spline {
+            points: vec![[Some(5.0), Some(25.0), None], [Some(9.0), Some(5.0), None]],
+        },
+        Op::Retract {
+            distance: Some(0.8),
+            speed: Some(1800.0),
+        },
+        temp(200.0),
+        Op::Dwell { seconds: 1.0 },
+        Op::Unretract {
+            distance: Some(0.8),
+            speed: Some(1800.0),
+        },
+        to(30.0, 30.0),
+        fan(0.2),
+        to(40.0, 30.0),
+    ]);
+    // Verbatim lines that change what the design states.
+    let n = tp.segments.len();
+    let of = tp.segments[n - 1].clone();
+    for (at, mut one) in [(n - 1, hotter), (3, cooler)] {
+        (one.temperature, one.fan) = (of.temperature, of.fan);
+        tp.segments.insert(at, one);
+    }
+    // A blank verbatim line is a line too: first, last, alone in its run and beside others.
+    let blank = || manual("\n");
+    let mut nothing = blank();
+    nothing.manual_gcode = Some(String::new());
+    tp.segments.insert(0, blank());
+    tp.segments.insert(4, blank());
+    tp.segments.extend([
+        manual("; a"),
+        blank(),
+        blank(),
+        manual("; b"),
+        nothing,
+        blank(),
+    ]);
+    for flavor in FIRMWARES {
+        let p = profile(flavor);
+        let f = complete_file(&tp, &p).unwrap();
+        let params = EmitParams {
+            flavor: p.stated_flavor().unwrap(),
+            ..EmitParams::default()
+        };
+        let mut wanted = emit_stream(tp.segments.iter().cloned().map(Ok), &params).unwrap();
+        let mut design = f.lines[f.design_lines.0 - 1..f.design_lines.1].to_vec();
+        let sets = |line: &String| ["M104", "M109", "M106"].iter().any(|c| line.starts_with(c));
+        assert_eq!(
+            wanted.iter().filter(|line| sets(line)).count(),
+            2,
+            "{flavor}"
+        );
+        wanted.retain(|line| !sets(line));
+        design.retain(|line| !sets(line));
+        assert_eq!(design, wanted, "{flavor}");
+        assert!(wanted.len() > 30 && channels(&f).len() > 10, "{flavor}");
+    }
+}
+
+/// From (20, 0) about the origin, counter-clockwise.
+fn quarter_arc_to_y(y: f64) -> Op {
+    arc([0.0, y], false)
+}
+
+#[test]
+fn a_duet_start_heats_behind_its_tool() {
+    let file = |start: &[&str], ops: &[Op]| {
+        complete_file(&design_ir(ops), &with_start(profile("duet"), start))
+    };
+    for heat in ["M109 S210", "G10 P0 S210", "M568 P0 S210", "M104 S210"] {
+        let f = file(&["T0", "G28", heat], &[line()]).unwrap();
+        assert!(channels(&f).is_empty(), "{heat}");
+    }
+    for (start, left) in [
+        (["M109 S210", "T0", "G28"], "`T0`"),
+        (["T0", "G28", "G28"], "`T0`"),
+        (["T0", "G28", "M568 P0 S210 A2"], "`M568 P0 S210 A2`"),
+    ] {
+        let why = cold(file(&start, &[line()]));
+        assert!(why.contains(left) && why.contains("unknown"), "{why}");
+        for way_out in ["in the design", "M109", "behind `T0`"] {
+            assert!(why.contains(way_out), "{why}");
+        }
+        let f = file(&start, &[temp(210.0), line()]).unwrap();
+        assert_eq!(channels(&f), ["M109 S210"]);
+    }
+}
+
+#[test]
+fn a_refusal_says_whether_the_target_is_zero_unset_or_lost() {
+    let why = |flavor: &str, start: &[&str]| {
+        cold(complete_file(
+            &ir("square"),
+            &with_start(profile(flavor), start),
+        ))
+    };
+    for flavor in ["klipper", "marlin"] {
+        assert!(why(flavor, &["G28"]).contains("no command"));
+        assert!(why(flavor, &["M109 S210", "M104 S0"]).contains("is 0"));
+        assert!(why(flavor, &["M109 S0"]).contains("is 0"));
+    }
+    let lost = why("marlin", &["M109 S210", "G28", "T1", "G28"]);
+    assert!(lost.contains("line 3") && lost.contains("`T1`"), "{lost}");
+    let lost = why("marlin", &["M109 I1", "G28"]);
+    assert!(lost.contains("`M109 I1`"), "{lost}");
+    // The design may turn it off itself before it prints, and a target that it states is no heat either if it is 0.
+    let off = with_manual_gcode_first(ir("square"), "M104 S0");
+    assert!(cold(complete_file(&off, &warm("marlin"))).contains("is 0"));
+    let zero = design_ir(&[temp(0.0), line()]);
+    assert!(cold(complete_file(&zero, &warm("marlin"))).contains("is 0"));
+}
+
+#[test]
+fn a_temperature_that_the_firmware_takes_otherwise_is_refused() {
+    let tp = design_ir(&[temp(215.5), line()]);
+    for flavor in ["klipper", "duet"] {
+        let f = complete_file(&tp, &profile(flavor)).unwrap();
+        assert_eq!(channels(&f), ["M109 S215.5"], "{flavor}");
+    }
+    for ops in [
+        &[temp(215.5), line()][..],
+        &[temp(210.0), line(), temp(215.5), line()],
+    ] {
+        let (_, what) = refusal(complete_file(&design_ir(ops), &profile("marlin")));
+        assert!(
+            what.contains("215.5") && what.contains("takes 215 "),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn a_fan_that_the_firmware_takes_otherwise_is_refused() {
+    for flavor in FIRMWARES {
+        for (speed, word) in [
+            (0.5, "M106 S128"),
+            (2.0 / 255.0, "M106 S2"),
+            (0.0, "M106 S0"),
+        ] {
+            let tp = design_ir(&[temp(210.0), fan(speed), line(), line()]);
+            let f = complete_file(&tp, &profile(flavor)).unwrap();
+            assert_eq!(channels(&f), ["M109 S210", word], "{flavor}");
+        }
+    }
+    let least = design_ir(&[temp(210.0), fan(1.0 / 255.0), line()]);
+    for flavor in ["klipper", "marlin"] {
+        let f = complete_file(&least, &profile(flavor)).unwrap();
+        assert_eq!(channels(&f), ["M109 S210", "M106 S1"], "{flavor}");
+    }
+    let (_, what) = refusal(complete_file(&least, &profile("duet")));
+    assert!(what.contains("`S1`") && what.contains("full"), "{what}");
+}
+
+#[test]
+fn a_temperature_or_a_fan_that_cannot_be_written_is_refused() {
+    for flavor in FIRMWARES {
+        for (t, f) in [
+            (f64::NAN, 1.0),
+            (f64::INFINITY, 1.0),
+            (210.0, f64::NAN),
+            (210.0, -0.5),
+            (210.0, 1.01),
+        ] {
+            let mut tp = design_ir(&[line()]);
+            for one in &mut tp.segments {
+                (one.temperature, one.fan) = (Some(t), Some(f));
+            }
+            let read = complete_file(&tp, &warm(flavor));
+            assert!(
+                matches!(read, Err(CompleteError::Emit(_))),
+                "{t} {f}: {read:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_temperature_or_a_fan_at_another_move_is_caught() {
+    let ops = [
+        temp(220.0),
+        fan(0.0),
+        line(),
+        temp(205.0),
+        fan(1.0),
+        line(),
+        line(),
+    ];
+    let tp = design_ir(&ops);
+    for flavor in FIRMWARES {
+        let p = warm(flavor);
+        let f = complete_file(&tp, &p).unwrap();
+        assert_eq!(
+            channels(&f),
+            ["M109 S220", "M106 S0", "M104 S205", "M106 S255"]
+        );
+        for (line, name) in [
+            ("M109 S220", "nozzle"),
+            ("M104 S205", "nozzle"),
+            ("M106 S0", "fan"),
+            ("M106 S255", "fan"),
+        ] {
+            let at = f.lines.iter().position(|l| l == line).unwrap();
+            let wrong = |change: &dyn Fn(&mut Vec<String>)| {
+                let mut lines = f.lines.clone();
+                change(&mut lines);
+                let read = read_back(&lines, p.stated_flavor().unwrap(), &tp, f.design_lines);
+                let (_, what) = refusal(read);
+                assert!(what.contains(name), "{flavor} {line}: {what}");
+            };
+            wrong(&|lines| lines[at].clear());
+            wrong(&|lines| lines[at] = format!("{}1", &line[..line.len() - 1]));
+            // Behind the next move.
+            let next = (at..).find(|n| f.lines[*n].starts_with("G1")).unwrap();
+            wrong(&|lines| lines[at..=next].rotate_left(1));
+        }
+    }
+}
+
+#[test]
+fn what_a_verbatim_line_set_is_set_back_before_the_next_segment() {
+    for flavor in FIRMWARES {
+        let mut tp = design_ir(&[temp(210.0), fan(1.0), line(), line()]);
+        let mut verbatim = manual("M104 S150\nM106 S0");
+        (verbatim.temperature, verbatim.fan) = (Some(210.0), Some(1.0));
+        tp.segments.insert(2, verbatim);
+        let f = complete_file(&tp, &profile(flavor)).unwrap();
+        let set = [
+            "M109 S210",
+            "M106 S255",
+            "M104 S150",
+            "M106 S0",
+            "M104 S210",
+            "M106 S255",
+        ];
+        assert_eq!(channels(&f), set, "{flavor}");
+        // A design that states neither is left alone.
+        tp = with_manual_gcode_first(ir("square"), "M104 S200\nM106 S9");
+        let f = complete_file(&tp, &warm(flavor)).unwrap();
+        assert_eq!(channels(&f), ["M104 S200", "M106 S9"], "{flavor}");
+    }
+}
+
+#[test]
+fn a_temperature_waits_until_the_design_has_printed() {
+    let ops = [temp(215.0), to(0.0, 0.0), temp(200.0), line()];
+    // The start heats to 210, and the design changes that twice before it prints.
+    let f = complete_file(&design_ir(&ops), &warm("klipper")).unwrap();
+    assert_eq!(channels(&f), ["M109 S215", "M109 S200"]);
+    let f = complete_file(&design_ir(&[line(), temp(205.0), line()]), &warm("klipper")).unwrap();
+    assert_eq!(channels(&f), ["M104 S205"]);
+}
+
+#[test]
+fn the_advice_for_what_stays_unknown_is_not_to_take_it_back() {
+    for (flavor, left) in [
+        ("marlin", "G17"),
+        ("marlin", "G11"),
+        ("klipper", "M900 K0.05"),
+        ("klipper", "G29"),
+        ("klipper", "G91"),
+        ("marlin", "M220 S50"),
+    ] {
+        let mut tp = ir("square");
+        tp.segments.push(manual(left));
+        let (_, what) = refusal(complete_file(&tp, &warm(flavor)));
+        let known = what.contains("is another one");
+        assert_eq!(known, ["G91", "M220 S50"].contains(&left), "{left}: {what}");
+        assert_eq!(what.contains("Take it back"), known, "{left}: {what}");
+        assert_eq!(
+            what.contains("move it out of the design"),
+            !known,
+            "{left}: {what}"
+        );
+    }
+}
+
+#[test]
+fn what_is_in_effect_needs_a_start_that_is_known_to_heat() {
+    let p = with_start(profile("marlin"), &["M109 S210", "M109 I1"]);
+    let why = cold(in_effect(&ir("square"), &p));
+    assert!(why.contains("line 2") && why.contains("`M109 I1`"), "{why}");
+    let stated = design_ir(&[temp(205.0), line()]);
+    assert_eq!(in_effect(&stated, &p).unwrap(), stated);
+    // A travel before it has none.
+    let travel = design_ir(&[to(0.0, 0.0), temp(205.0), line()]);
+    let read = in_effect(&travel, &p).unwrap();
+    assert_eq!(read.segments[0].temperature, None);
+    let p = with_start(profile("duet"), &["T0", "G28", "G10 P0 S210"]);
+    let read = in_effect(&travel, &p).unwrap();
+    assert_eq!(read.segments[0].temperature, Some(210.0));
+    let mut p = profile("marlin");
+    p.start_gcode = None;
+    assert_eq!(in_effect(&travel, &p), Err(CompleteError::NoStart));
+    let read = in_effect(&travel, &profile("grbl"));
+    assert!(matches!(read, Err(CompleteError::Firmware(_))));
+}
+
+#[test]
+fn a_fan_that_already_turns_so_is_not_repeated() {
+    let ops = [temp(210.0), fan(0.5), line(), temp(205.0), line()];
+    for flavor in FIRMWARES {
+        let f = complete_file(&design_ir(&ops), &warm(flavor)).unwrap();
+        assert_eq!(channels(&f), ["M106 S128", "M104 S205"], "{flavor}");
+        let p = heated_start(profile(flavor), &["T0", "G28", "M106 S128"]);
+        if flavor != "klipper" {
+            let f = complete_file(&design_ir(&ops), &p).unwrap();
+            assert_eq!(channels(&f), ["M104 S205"], "{flavor}");
+        }
+    }
+}
+
+fn unretract() -> Op {
+    Op::Unretract {
+        distance: Some(2.0),
+        speed: Some(1800.0),
+    }
+}
+
+fn retract() -> Op {
+    Op::Retract {
+        distance: Some(0.8),
+        speed: Some(1800.0),
+    }
+}
+
+#[test]
+fn filament_does_not_move_before_something_heats() {
+    for flavor in FIRMWARES {
+        let start = ["T0", "G28"];
+        let cold_start = match flavor {
+            "duet" => with_start(profile(flavor), &start),
+            _ => with_start(profile(flavor), &start[1..]),
+        };
+        for moves_filament in [unretract(), retract()] {
+            let place = Op::Move {
+                x: Some(0.0),
+                y: Some(0.0),
+                z: Some(5.0),
+            };
+            let late = [place.clone(), moves_filament.clone(), temp(220.0), line()];
+            let tp = design_ir(&late);
+            let why = cold(complete_file(&tp, &cold_start));
+            let says = if flavor == "duet" {
+                "`T0`"
+            } else {
+                "no command"
+            };
+            assert!(why.contains(says) && why.contains("filament"), "{why}");
+            assert_eq!(cold(in_effect(&tp, &cold_start)), why);
+            // A start that heats is enough.
+            let f = complete_file(&tp, &warm(flavor)).unwrap();
+            assert_eq!(channels(&f), ["M109 S220"], "{flavor}");
+
+            let first = [temp(220.0), place, moves_filament, line()];
+            let f = complete_file(&design_ir(&first), &cold_start).unwrap();
+            assert_eq!(channels(&f), ["M109 S220"], "{flavor}");
+            let at = |is: &dyn Fn(&&String) -> bool| f.lines.iter().position(|l| is(&l)).unwrap();
+            let heat = at(&|l| *l == "M109 S220");
+            assert!(heat < at(&|l| l.starts_with("G1") && l.contains(" E")));
+        }
+    }
+}
+
+#[test]
+fn a_temperature_still_waits_behind_a_prime() {
+    let ops = [temp(220.0), to(0.0, 0.0), unretract(), temp(205.0), line()];
+    let f = complete_file(&design_ir(&ops), &profile("marlin")).unwrap();
+    assert_eq!(channels(&f), ["M109 S220", "M109 S205"]);
+}
+
+#[test]
+fn what_a_verbatim_line_heats_is_in_effect() {
+    let temperatures = |tp: &Toolpath, p: &Profile| -> Vec<_> {
+        let read = in_effect(tp, p).unwrap();
+        read.segments.iter().map(|s| s.temperature).collect()
+    };
+    for flavor in FIRMWARES {
+        let p = match flavor {
+            "duet" => with_start(profile(flavor), &["T0", "G28"]),
+            _ => profile(flavor),
+        };
+        // The verbatim segment itself finds what was there before it.
+        let mut tp = with_manual_gcode_first(ir("square"), "M104 S220");
+        let mut wanted = vec![Some(220.0); 6];
+        wanted[0] = None;
+        assert_eq!(temperatures(&tp, &p), wanted, "{flavor}");
+
+        tp.segments.insert(4, manual("M104 S200"));
+        wanted.insert(5, Some(200.0));
+        wanted[6] = Some(200.0);
+        assert_eq!(temperatures(&tp, &p), wanted, "{flavor}");
+
+        // What a segment states stays, and is what an unset one behind it gets.
+        tp.segments[5].temperature = Some(190.0);
+        wanted[5] = Some(190.0);
+        wanted[6] = Some(190.0);
+        assert_eq!(temperatures(&tp, &p), wanted, "{flavor}");
+    }
+}
+
+#[test]
+fn what_is_in_effect_has_no_other_answer_than_the_file() {
+    let mut no_end = warm("marlin");
+    no_end.end_gcode = None;
+    let travel = design_ir(&[to(0.0, 0.0), to(10.0, 0.0)]);
+    let moved = with_manual_gcode_first(ir("square"), "G91");
+    for (tp, p) in [
+        (ir("square"), profile("marlin")),
+        (ir("square"), profile("grbl")),
+        (ir("square"), no_end),
+        (travel, warm("marlin")),
+        (moved, warm("klipper")),
+        (
+            ir("square"),
+            with_start(profile("klipper"), &["START_PRINT"]),
+        ),
+        (
+            ir("square"),
+            with_start(profile("klipper"), &["G28", "G1 X"]),
+        ),
+        (design_ir(&[temp(215.5), line()]), profile("marlin")),
+    ] {
+        let refusal = complete_file(&tp, &p).unwrap_err();
+        assert_eq!(in_effect(&tp, &p), Err(refusal));
+    }
+}
+
+/// From the place where the head is, to a stated one.
+fn there(x: f64) -> Op {
+    Op::Move {
+        x: Some(x),
+        y: Some(50.0),
+        z: Some(0.2),
+    }
+}
+
+fn verbatim(text: &str) -> Op {
+    Op::ManualGcode {
+        text: text.to_string(),
+    }
+}
+
+/// Both answers for a design, which have to be one.
+fn cold_ops(ops: &[Op], p: &Profile) -> String {
+    let tp = design_ir(ops);
+    let why = cold(complete_file(&tp, p));
+    assert_eq!(cold(in_effect(&tp, p)), why);
+    why
+}
+
+#[test]
+fn filament_is_not_pushed_through_a_nozzle_that_went_cold() {
+    for flavor in FIRMWARES {
+        let p = warm(flavor);
+        let off = || [verbatim("M104 S0"), temp(0.0)];
+        // A heated prime or retraction, and a cold print. The line that turned it off is named.
+        let [by_hand, stated] = off();
+        for (ops, line) in [
+            (
+                vec![
+                    temp(215.0),
+                    there(0.0),
+                    retract(),
+                    by_hand,
+                    stated,
+                    unretract(),
+                    line(),
+                ],
+                "`M104 S0`",
+            ),
+            (
+                vec![temp(215.0), there(0.0), unretract(), temp(0.0), line()],
+                "`M109 S0`",
+            ),
+            // It has printed, and prints on.
+            (vec![temp(215.0), line(), temp(0.0), line()], "`M104 S0`"),
+            (vec![line(), verbatim("M104 S0"), line()], "`M104 S0`"),
+            // Or primes.
+            (
+                vec![temp(215.0), line(), temp(0.0), retract(), unretract()],
+                "`M104 S0`",
+            ),
+        ] {
+            let why = cold_ops(&ops, &p);
+            assert!(
+                why.contains("is 0") && why.contains(line),
+                "{flavor}: {why}"
+            );
+        }
+    }
+    // A target that was lost on the way.
+    for (flavor, lost) in [("duet", "M568 P0 A1"), ("marlin", "M104 I1")] {
+        for before in [unretract(), retract(), to(9.0, 9.0)] {
+            let ops = [
+                temp(215.0),
+                there(0.0),
+                extruder_on(),
+                before,
+                // It states none after this.
+                verbatim(lost),
+            ];
+            let mut tp = design_ir(&ops);
+            tp.segments.append(&mut design_ir(&[line()]).segments);
+            let why = cold(complete_file(&tp, &warm(flavor)));
+            assert!(why.contains(lost) && why.contains("unknown"), "{why}");
+            assert_eq!(cold(in_effect(&tp, &warm(flavor))), why);
+        }
+    }
+}
+
+#[test]
+fn a_print_may_end_with_a_retraction_from_a_nozzle_turned_off() {
+    for flavor in FIRMWARES {
+        for off in [temp(0.0), verbatim("M104 S0")] {
+            let mut tp = design_ir(&[line(), off, retract()]);
+            let last = tp.segments.len() - 1;
+            assert!(tp.segments[last].filament.value() < 0.0);
+            let f = complete_file(&tp, &warm(flavor)).unwrap();
+            assert_eq!(channels(&f), ["M104 S0"], "{flavor}");
+            let read = in_effect(&tp, &warm(flavor)).unwrap();
+            assert_eq!(read.segments[last].temperature, Some(0.0), "{flavor}");
+            // Nor does it matter for a retraction that nobody knows the target any more.
+            if flavor == "duet" {
+                tp.segments.insert(last, manual("M568 P0 A1"));
+                tp.segments[last + 1].temperature = None;
+                complete_file(&tp, &warm(flavor)).unwrap();
+            }
+        }
     }
 }
