@@ -598,11 +598,13 @@ pub fn in_effect(toolpath: &Toolpath, profile: &Profile) -> Result<Toolpath, Com
 
 **Pinned:** gate 1 holds when every case compiles to a file that has the profile's start and end lines and the three
 mode lines; gate 3 when `filament_mm` and `printed_length_mm` of `--facts` equal the filament length and the extruding distance
-of `dry simulate --json` on the `--ir` file, and the extents equal those the tool works out itself from the printing
-segments of that file (for an arc, of its curve), each within 0.0000005 times the number of segments; gate 5 when the
-picture of every case exists and has, in each of its two views, as many elements of the class `print` as the `--ir` file
-has printing segments (a segment prints if it pushes filament and the head moves); gate 2 is the exit code of
-`tools/klipper_emit_diff.py`, or `not run here` without `--klipper`.
+of `dry simulate --json` on the `--ir` file, each within 0.0000005 times the number of segments, because each is a sum
+over them; and when the extents equal those the tool works out itself from the printing segments of that file (for an
+arc, of its curve), within 0.000002, because an extent does not add up over the segments: at most four written numbers
+make one (for an arc its start, the offset of the centre and the two that give the radius); gate 5 when something
+prints and the picture of every case exists and has, in each of its two views, as many elements of the class `print` as
+the `--ir` file has printing segments (a segment prints if it pushes filament and the head moves); gate 2 is the exit
+code of `tools/klipper_emit_diff.py`, or `not run here` without `--klipper`.
 
 - [ ] **Step 1: Write the failing tests** with a stub in place of `dry`: a stub that writes a file without `M83` makes
   gate 1 print `fails` and the tool exit 1; a stub whose facts differ from simulate by 0.01 mm makes gate 3 fail; a stub
