@@ -642,6 +642,92 @@ fn the_picture_states_the_extents_of_the_facts() {
 }
 
 #[test]
+fn an_output_never_replaces_the_design_or_the_profile() {
+    let dir = folder("inputs");
+    // Nothing is read before this is refused: neither file is one that could be.
+    let (design, profile) = (dir.join("Part.json"), dir.join("Printer.json"));
+    std::fs::write(&design, "my design").unwrap();
+    std::fs::write(&profile, "my profile").unwrap();
+    let out = dir.join("o.gcode");
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_string();
+    for (input, which) in [("Part.json", "the design"), ("Printer.json", "the profile")] {
+        // Also by another way there, and with another case.
+        for name in [
+            input.to_string(),
+            format!("./{input}"),
+            input.to_lowercase(),
+        ] {
+            let same = path(&name);
+            for more in [
+                vec!["-o", &same],
+                vec!["-o", out.to_str().unwrap(), "--ir", &same],
+                vec!["-o", out.to_str().unwrap(), "--facts", &same],
+                vec!["-o", out.to_str().unwrap(), "--picture", &same],
+            ] {
+                let run = Command::new(env!("CARGO_BIN_EXE_dry"))
+                    .arg("compile")
+                    .arg(&design)
+                    .arg("--profile")
+                    .arg(&profile)
+                    .args(&more)
+                    .output()
+                    .unwrap();
+                let said = String::from_utf8_lossy(&run.stderr);
+                assert_eq!(run.status.code(), Some(2), "{more:?}: {said}");
+                assert!(said.contains(&same) && said.contains(which), "{said}");
+                assert_eq!(read(&design), "my design");
+                assert_eq!(read(&profile), "my profile");
+                assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+            }
+        }
+    }
+    // The default picture of OUT is an output too.
+    let design = dir.join("o.svg");
+    std::fs::write(&design, "my design").unwrap();
+    let run = compile(&design, &profile, &out, &[]);
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(2), "{said}");
+    assert!(said.contains("the design"), "{said}");
+    assert_eq!(read(&design), "my design");
+}
+
+#[test]
+fn the_default_picture_never_replaces_a_drawing_that_dry_did_not_make() {
+    let dir = folder("foreign-picture");
+    let (out, svg) = (dir.join("o.gcode"), dir.join("o.svg"));
+    std::fs::write(&svg, "<svg>my drawing</svg>").unwrap();
+    // Before anything is read: this is no design.
+    let nothing = dir.join("none.json");
+    for design in [repo(SQUARE), nothing] {
+        let run = compile(&design, &repo(PROFILE), &out, &[]);
+        let said = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.code(), Some(2), "{said}");
+        for words in [svg.to_str().unwrap(), "--picture", "--no-picture"] {
+            assert!(said.contains(words), "{words}: {said}");
+        }
+        assert_eq!(read(&svg), "<svg>my drawing</svg>");
+        assert!(!out.exists());
+    }
+    let run = compile(&repo(SQUARE), &repo(PROFILE), &out, &["--no-picture"]);
+    assert_eq!(run.status.code(), Some(0));
+    assert_eq!(read(&svg), "<svg>my drawing</svg>");
+
+    // Who names the path means it, and the picture says who drew it, so the next one may replace it.
+    let named = ["--picture", svg.to_str().unwrap()];
+    for more in [&named[..], &[]] {
+        let run = compile(&repo(SQUARE), &repo(PROFILE), &out, more);
+        let said = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.code(), Some(0), "{said}");
+        let drawn = read(&svg);
+        assert_eq!(drawn.matches("<!-- drawn by dry compile -->").count(), 1);
+        std::fs::write(&svg, drawn.replace("class=\"print\"", "class=\"old\"")).unwrap();
+    }
+    let run = compile(&repo(SQUARE), &repo(PROFILE), &out, &[]);
+    assert_eq!(run.status.code(), Some(0));
+    assert_eq!(solid(&read(&svg)).len(), 4);
+}
+
+#[test]
 fn the_picture_is_named_on_standard_output() {
     let dir = folder("picture-line");
     let (out, other) = (dir.join("o.gcode"), dir.join("p.svg"));
@@ -657,4 +743,72 @@ fn the_picture_is_named_on_standard_output() {
     let more = ["--picture", other.to_str().unwrap()];
     assert_eq!(line(&more), [format!("picture: {}", other.display())]);
     assert!(line(&["--no-picture"]).is_empty());
+}
+
+#[test]
+fn a_design_with_another_filament_than_the_profile_is_named() {
+    let dir = folder("two-filaments");
+    let (design, out) = (dir.join("design.json"), dir.join("o.gcode"));
+    let with = |dia: f64| {
+        let params = json!({"print_speed": 1000.0, "travel_speed": 8000.0, "dia": dia});
+        let text = json!({"ops": square_ops(), "resolve_params": params}).to_string();
+        std::fs::write(&design, text).unwrap();
+        let facts = dir.join("f.json");
+        let more = ["--facts", facts.to_str().unwrap()];
+        let run = compile(&design, &repo(PROFILE), &out, &more);
+        let said = String::from_utf8_lossy(&run.stderr).into_owned();
+        assert_eq!(run.status.code(), Some(0), "{said}");
+        let facts: Value = serde_json::from_str(&read(&facts)).unwrap();
+        (said, facts["filament_mm"].as_f64().unwrap())
+    };
+    let (said, filament) = with(3.5);
+    assert_eq!(said.lines().count(), 1, "{said}");
+    for words in ["warning: ", "3.5 mm", "1.75 mm", "that of the design"] {
+        assert!(said.contains(words), "{words}: {said}");
+    }
+    assert!((filament - 1.996 / 4.0).abs() < 0.001, "{filament}");
+    let (said, filament) = with(1.75);
+    assert!(said.is_empty(), "{said}");
+    assert!((filament - 1.996).abs() < 0.001, "{filament}");
+}
+
+#[test]
+fn what_the_reader_of_a_good_file_must_know_is_printed_and_the_file_is_written() {
+    let dir = folder("warnings");
+    let mut profile: Value = serde_json::from_str(&read(&repo(PROFILE))).unwrap();
+    profile["end_gcode"] = json!("M84");
+    let (hot, out) = (dir.join("profile.json"), dir.join("o.gcode"));
+    std::fs::write(&hot, profile.to_string()).unwrap();
+    let run = compile(&repo("conformance/stage1/arc.json"), &hot, &out, &[]);
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(0), "{said}");
+    let begins = format!("warning: {}: ", hot.display());
+    let said: Vec<_> = said
+        .lines()
+        .map(|line| line.strip_prefix(&begins).expect(line))
+        .collect();
+    assert_eq!(said.len(), 3, "{said:?}");
+    for (said, words) in said.iter().zip(["[gcode_arcs]", "`M104 S0`", "`M140 S0`"]) {
+        assert!(said.contains(words), "{words}: {said}");
+    }
+    assert!(out.exists() && dir.join("o.svg").exists());
+}
+
+#[test]
+fn a_start_that_homes_nothing_gets_no_file() {
+    let dir = folder("not-homed");
+    let mut profile: Value = serde_json::from_str(&read(&repo(PROFILE))).unwrap();
+    profile["start_gcode"] = json!(["M140 S60", "M109 S220", "M190 S60"]);
+    let (lost, out) = (dir.join("profile.json"), dir.join("o.gcode"));
+    std::fs::write(&lost, profile.to_string()).unwrap();
+    std::fs::write(&out, "the file of before").unwrap();
+    let run = compile(&repo(SQUARE), &lost, &out, &[]);
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("X, Y and Z") && said.contains("`G28`"),
+        "{said}"
+    );
+    assert!(run.stdout.is_empty() && read(&out) == "the file of before");
+    assert!(!dir.join("o.svg").exists());
 }

@@ -12,6 +12,14 @@ const CHORD: f64 = TAU / 72.0;
 /// Each view is half of the picture, and its drawing fits in this many pixels across and down.
 const ROOM: [f64; 2] = [540.0, 1040.0];
 const MIDDLE: f64 = 600.0;
+/// Says who drew the picture, so that the next one may replace it.
+const MARK: &str = "<!-- drawn by dry compile -->";
+
+/// Whether a file is one of these pictures.
+#[must_use]
+pub fn is_picture(file: &[u8]) -> bool {
+    String::from_utf8_lossy(file).contains(MARK)
+}
 
 /// The picture as SVG. The moves of lines outside `design_lines` are those of the start and end sequences.
 #[must_use]
@@ -49,6 +57,7 @@ pub fn picture_svg(moves: &[FileMove], design_lines: (usize, usize)) -> String {
     let _ = writeln!(
         svg,
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1200\" height=\"1200\" viewBox=\"0 0 1200 1200\">\n\
+         {MARK}\n\
          <style>\n\
          polyline, line {{ fill: none; }}\n\
          .print {{ stroke: #1f4e9c; }}\n\
