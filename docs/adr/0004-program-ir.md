@@ -4,6 +4,8 @@
   2027-01-01
 - **Date:** 2026-12-29
 - **Workstream:** Core re-verification, 3-axis printing (#408)
+- **Extended by:** [ADR 0005](0005-target-program.md), the program of operations that `dry compile` writes (L3). It is not the
+  `Program` of events below
 
 ## Decisions of the owner
 
