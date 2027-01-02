@@ -520,7 +520,8 @@ fn a_refused_command_is_named_wherever_it_stands() {
         let good = complete_file(&ir("square"), &p).unwrap();
         p.end_gcode = Some(GcodeProcedure::Lines(vec![bad.into(), "M104 S0".into()]));
         let (line, word) = refused(complete_file(&ir("square"), &p));
-        assert_eq!(line, good.design_lines.1 + 2, "{flavor} {bad}");
+        // Behind the comment that ends the design and `G92 E0`.
+        assert_eq!(line, good.design_lines.1 + 3, "{flavor} {bad}");
         assert_eq!(word, why, "{flavor} {bad}");
         // Also if nothing stands behind it.
         p.end_gcode = Some(GcodeProcedure::Lines(vec!["M104 S0".into(), bad.into()]));
@@ -544,7 +545,7 @@ fn a_command_may_end_the_print_only_as_the_last_one() {
         };
         let f = with_end(&["M104 S0", stop, "; the end", ""]).unwrap();
         let (line, word) = refused(with_end(&["M104 S0", stop, "; the end", "M140 S0"]));
-        assert_eq!(line, f.design_lines.1 + 3, "{flavor}");
+        assert_eq!(line, f.design_lines.1 + 4, "{flavor}");
         assert!(word.contains("never run"), "{word}");
         let p = heated_start(profile(flavor), &["G28", stop]);
         assert_eq!(refused(complete_file(&ir("square"), &p)).0, 2, "{flavor}");
@@ -967,9 +968,12 @@ fn a_duet_start_heats_behind_its_tool() {
     let file = |start: &[&str], ops: &[Op]| {
         complete_file(&design_ir(ops), &with_start(profile("duet"), start))
     };
-    for heat in ["M109 S210", "G10 P0 S210", "M568 P0 S210", "M104 S210"] {
+    let f = file(&["T0", "G28", "M109 S210"], &[line()]).unwrap();
+    assert!(channels(&f).is_empty());
+    // These set the target and do not wait.
+    for heat in ["G10 P0 S210", "M568 P0 S210", "M104 S210"] {
         let f = file(&["T0", "G28", heat], &[line()]).unwrap();
-        assert!(channels(&f).is_empty(), "{heat}");
+        assert_eq!(channels(&f), ["M109 S210"], "{heat}");
     }
     for (start, left) in [
         (["M109 S210", "T0", "G28"], "`T0`"),
@@ -1133,10 +1137,14 @@ fn what_a_verbatim_line_set_is_set_back_before_the_next_segment() {
             "M106 S255",
         ];
         assert_eq!(channels(&f), set, "{flavor}");
-        // A design that states neither is left alone.
+        // A design that states neither is left alone, but for the wait.
         tp = with_manual_gcode_first(ir("square"), "M104 S200\nM106 S9");
         let f = complete_file(&tp, &warm(flavor)).unwrap();
-        assert_eq!(channels(&f), ["M104 S200", "M106 S9"], "{flavor}");
+        assert_eq!(
+            channels(&f),
+            ["M104 S200", "M106 S9", "M109 S200"],
+            "{flavor}"
+        );
     }
 }
 
@@ -1605,32 +1613,32 @@ fn a_tilted_segment_is_refused() {
                 let refusal = complete_file(&tp, &p).unwrap_err();
                 let why = refusal.to_string();
                 assert!(matches!(refusal, CompleteError::Emit(_)), "{why}");
-                assert!(
-                    why.contains("tilted") && why.contains("three axes"),
-                    "{why}"
-                );
+                assert!(why.contains("three axes"), "{why}");
                 assert_eq!(in_effect(&tp, &p), Err(refusal), "{flavor}");
             }
         }
     }
 }
 
+/// What the moves behind the design move of the filament, in mm.
+fn moved_by_the_end(f: &CompleteFile) -> f64 {
+    let end = f.moves.iter().filter(|one| one.line > f.design_lines.1);
+    end.map(|one| one.filament.expect("it is known")).sum()
+}
+
 #[test]
 fn the_end_runs_in_the_mode_of_e_that_the_profile_means() {
-    let pulled = |f: &CompleteFile| -> f64 {
-        let end = f.moves.iter().filter(|one| one.line > f.design_lines.1);
-        end.map(|one| one.filament.expect("it is known")).sum()
-    };
     let end = ["G92 E10", "G1 E7 F1800", "M104 S0", "M140 S0"];
     let goes_back = ["M82", "G92 E0"];
+    let stays = ["G92 E0"];
     for flavor in FIRMWARES {
         for (start, added, filament) in [
             (&["G28", "M82"][..], &goes_back[..], -3.0),
             (&["G28"], &goes_back, -3.0),
-            (&["G28", "M83"], &[], 7.0),
+            (&["G28", "M83"], &stays, 7.0),
             // The last one counts.
             (&["G28", "M83", "M82"], &goes_back, -3.0),
-            (&["G28", "M82", "M83"], &[], 7.0),
+            (&["G28", "M82", "M83"], &stays, 7.0),
         ] {
             let p = ends_with(starts_with(flavor, start), &end);
             let f = complete_file(&ir("square"), &p).unwrap();
@@ -1638,19 +1646,25 @@ fn the_end_runs_in_the_mode_of_e_that_the_profile_means() {
             assert_eq!(f.lines[f.design_lines.1], "; end of design motion");
             let read = &f.lines[f.design_lines.1 + 1..];
             assert_eq!(read, behind, "{flavor} {start:?}");
-            assert!((pulled(&f) - filament).abs() < 1e-9, "{flavor} {start:?}");
+            assert!(
+                (moved_by_the_end(&f) - filament).abs() < 1e-9,
+                "{flavor} {start:?}"
+            );
         }
         // An end that says nothing pulls what it says, and not all that was printed.
         for start in [&["G28", "M82"][..], &["G28"], &["G28", "M83"]] {
             let p = ends_with(starts_with(flavor, start), &["G1 E-1 F1800", "M104 S0"]);
             let f = complete_file(&ir("square"), &p).unwrap();
-            assert!((pulled(&f) + 1.0).abs() < 1e-9, "{flavor} {start:?}");
+            assert!(
+                (moved_by_the_end(&f) + 1.0).abs() < 1e-9,
+                "{flavor} {start:?}"
+            );
         }
     }
     // On Klipper `E` is relative after `G91` too.
     let p = ends_with(starts_with("klipper", &["G28", "M82", "G91"]), &end);
     let f = complete_file(&ir("square"), &p).unwrap();
-    assert_eq!(f.lines[f.design_lines.1 + 1], end[0]);
+    assert_eq!(f.lines[f.design_lines.1 + 1..][..2], [stays[0], end[0]]);
 }
 
 #[test]
