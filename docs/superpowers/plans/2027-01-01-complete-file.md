@@ -723,8 +723,10 @@ generated CLI reference, which the list of steps before a review does not name.
   card's own pull request writes it so, and its row of the board says `done` with no number.
 - `tools/metrics.py collect` fills it in. For a record without a number it asks GitHub which merged pull request closed
   the issue (`gh issue view N --json closedByPullRequestsReferences`), writes the number into `records.json`, and keeps
-  the layout of the file, one card a line. An issue that no merged pull request closed stays `null`. So the next card
-  brings the number, as it brings the review rounds today.
+  the layout of the file, one card a line. An issue that no merged pull request closed stays `null`. Where several
+  merged pull requests name the issue, it is the one that closed it: the last one merged not later than the issue was
+  closed (`closedAt`), and none while the issue is open. So the next card brings the number, as it brings the review
+  rounds today.
 - `tools/metrics.py check` accepts one record without a number, the card of this very pull request. Two are a problem
   ("run tools/metrics.py collect"). A record without a number is not "the pull request of two cards". The pages show such a
   card by its issue, and "not known yet" where the number would stand.
@@ -733,7 +735,8 @@ generated CLI reference, which the list of steps before a review does not name.
 - A finding is `fixed` with the number of its card or of its pull request (`fixed, #441`). For a finding of the plan
   that number must be a card of a repair or of a `stage` step, or its pull request.
 - `tools/card.py merge PR` accepts a record that names this pull request, or a record without a number whose issue the
-  pull request closes (the `Closes #N` of its description).
+  pull request closes (the `Closes #N` of its description) and that main does not hold yet: after a merge main holds the
+  card's record without a number until the next `collect`, and a later `Fixes #N` must not pass on it.
 - This card's own record is the first without a number.
 
 **Pinned, the machine:**
@@ -743,8 +746,9 @@ generated CLI reference, which the list of steps before a review does not name.
   the load is not asked). A refused start is not a run and leaves no line in the log of the checks.
 - `--wait MINUTES` asks again every 30 seconds until the machine is ready or the time is over. `--anyway` starts at once.
 - Every run's line in the log of the checks gains `"machine"`: the free space and the load at its start, and whether it
-  was started with `--anyway` on a machine that was not ready. A run that did not pass and whose output says
-  `No space left on device` gains `"disk_full": true`.
+  was started with `--anyway` on a machine that was not ready. A run that did not pass and whose output, or the full
+  log of one of its failed steps, says `No space left on device` gains `"disk_full": true` (`check_all.py` prints only
+  the last 15 lines of such a log, and in #440 the message stood on line 13 of 43).
 - `card.py merge` writes `Full-checks: 4, 2 passed, 1 on a machine that was not ready` when at least one run that did
   not pass had a full disk or was started on a machine that was not ready, and the line of today otherwise.
   `tools/metrics.py` reads both forms and shows the third number in the column "Full checks" of `docs/metrics.md`. What
