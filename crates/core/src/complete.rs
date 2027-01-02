@@ -1,11 +1,11 @@
 //! A complete file for a printer: the start sequence of the profile, the modes, the motion of the design, the end
 //! sequence in the mode of `E` that the profile means. The start owns the cold start, the design owns the print: its
 //! nozzle temperature and its fan are written where they change, and until it has printed the printer waits for the
-//! nozzle. Whatever is written is read back through the machine state ([`crate::machine`]) before anyone gets it, so what
-//! a firmware makes of the file is known to be the design.
+//! nozzle before filament moves. Whatever is written is read back through the machine state ([`crate::machine`]) before
+//! anyone gets it, so what a firmware makes of the file is known to be the design.
 //!
-//! Nothing here sets the bed, selects a tool or tilts one: a design that needs another tool than the active one, or a
-//! tilted one, gets no file.
+//! Nothing here sets the bed, selects a tool or tilts one: a design that needs another tool than the active one, or
+//! states another orientation than (0, 0, 1), gets no file.
 
 use crate::emit::{
     emit_span, format_number as num, format_number_checked as num_checked, EmitParams,
@@ -298,8 +298,8 @@ fn still_hot(state: &State, firmware: Firmware) -> Vec<String> {
 struct Waited(Vec<Value<Tool>>);
 
 impl Waited {
-    /// `state` stands behind this line. Below `if` it may not run. Else an `M109` with a number is sure to: the table has
-    /// none that asks the state anything. Whatever else changes a target leaves it 0 or unknown.
+    /// `state` stands behind this line. An `M109` below `if`, or one that asks the state anything, may not run. Whatever
+    /// else changes a target leaves it 0 or unknown.
     fn follow(&mut self, text: &str, state: &State, firmware: Firmware) {
         for command in read(text, firmware).commands {
             for one in &command.events {
@@ -309,7 +309,7 @@ impl Waited {
                     _ => continue,
                 };
                 self.0.retain(|waited| *waited != tool);
-                if command.name == "M109" && state.block.is_none() {
+                if command.name == "M109" && one.when.is_empty() && state.block.is_none() {
                     self.0.push(tool);
                 }
             }
@@ -319,8 +319,8 @@ impl Waited {
 
 /// The lines of the design. `machine` and `waited` stand behind the line before them, and `machine` behind the last of
 /// them afterwards. A temperature or a fan that the machine does not hold already is written before its segment. Until the
-/// design has printed, the printer waits for the temperature, also for one that something else has set and nothing has
-/// waited for. With them the nozzle target at each segment.
+/// design has printed, the printer waits for the temperature, and before filament moves also for one that something else
+/// has set and nothing has waited for. With them the nozzle target at each segment.
 fn motion(
     toolpath: &Toolpath,
     params: &EmitParams,
@@ -342,7 +342,11 @@ fn motion(
             let word = num_checked(celsius, "nozzle temperature").map_err(fault)?;
             let wanted = Value::Known(written(celsius));
             let changes = run[0].temperature.is_some() && target != wanted;
-            let waits = !printed && written(celsius) > 0.0 && !waited.0.contains(&state.tool);
+            // Before a travel it would heat for a target that the design may lower behind it. `M109 S` of Marlin and
+            // RepRapFirmware does not wait for the nozzle to cool.
+            let moves = run.iter().any(|one| one.filament.value() != 0.0);
+            let waits =
+                !printed && moves && written(celsius) > 0.0 && !waited.0.contains(&state.tool);
             if changes || waits {
                 let command = if printed { "M104" } else { "M109" };
                 lines.push(format!("{command} S{word}"));

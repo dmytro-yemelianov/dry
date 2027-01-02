@@ -1832,6 +1832,57 @@ fn the_printer_waits_for_a_nozzle_that_the_start_only_sets() {
     }
 }
 
+/// The target may be of the start only: to wait for it would bring the nozzle there before the design states a lower one.
+#[test]
+fn nothing_waits_before_segments_that_move_no_filament() {
+    let heats = |text: &str| design_ir(&[verbatim(text), line()]);
+    for flavor in FIRMWARES {
+        let p = starts_cold_with(flavor, &["G28", "M104 S240"]);
+        for (tp, waits) in [
+            (
+                design_ir(&[to(50.0, 0.0), temp(215.0), line()]),
+                &["M109 S215"][..],
+            ),
+            (heats("M104 S215"), &["M104 S215", "M109 S215"]),
+            (heats("M109 S215"), &["M109 S215"]),
+        ] {
+            let f = complete_file(&tp, &p).unwrap();
+            assert_eq!(channels(&f), waits, "{flavor}");
+        }
+        // The fan parts the travel from the print, and the wait stands between them.
+        let tp = design_ir(&[to(50.0, 0.0), fan(1.0), line()]);
+        let f = complete_file(&tp, &p).unwrap();
+        assert!(f.lines[f.design_lines.0 - 1].starts_with("G0 "));
+        assert_eq!(channels(&f), ["M109 S240", "M106 S255"], "{flavor}");
+        // A retraction moves filament too.
+        let tp = design_ir(&[to(50.0, 0.0), retract(), fan(1.0), line()]);
+        let f = complete_file(&tp, &p).unwrap();
+        assert_eq!(f.lines[f.design_lines.0 - 1], "M109 S240", "{flavor}");
+    }
+}
+
+/// So nothing has to wait before a verbatim line: where one moves filament there is no file.
+#[test]
+fn a_verbatim_line_that_moves_filament_gets_no_file() {
+    let purge = "G1 X50 Y5 Z0.2 E10 F3000";
+    for flavor in FIRMWARES {
+        let p = starts_cold_with(flavor, &["G28", "M104 S220"]);
+        for ops in [
+            vec![verbatim(purge), line()],
+            vec![verbatim(&format!("M109 S215\n{purge}")), line()],
+            vec![to(0.0, 0.0), verbatim("G1 E10 F300"), line()],
+            // It repeats the prime of the design.
+            vec![to(0.0, 0.0), verbatim("G1 E2 F1800"), unretract(), line()],
+            vec![line(), verbatim("G1 E2 F1800")],
+        ] {
+            let refusal = complete_file(&design_ir(&ops), &p).unwrap_err();
+            let why = refusal.to_string();
+            assert!(matches!(refusal, CompleteError::ReadBack { .. }), "{why}");
+            assert!(why.contains("design"), "{flavor} {ops:?}: {why}");
+        }
+    }
+}
+
 #[test]
 fn a_verbatim_target_is_waited_for_until_the_design_has_printed() {
     for flavor in FIRMWARES {
