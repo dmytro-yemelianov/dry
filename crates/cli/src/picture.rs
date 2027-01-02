@@ -4,7 +4,7 @@
 //! meant. Its text is numbers and fixed words, and the same moves give the same bytes.
 
 use dry_core::complete::{FileMove, FileTurn};
-use std::f64::consts::TAU;
+use std::f64::consts::{FRAC_PI_2, TAU};
 use std::fmt::Write;
 
 /// The most that one chord of an arc spans.
@@ -134,28 +134,36 @@ fn points(one: &FileMove) -> Option<Vec<[f64; 3]>> {
         return one.turn.is_none().then(|| vec![start, end]);
     };
     let centre = [start[0] + i, start[1] + j];
-    let angle = |at: [f64; 3]| (at[1] - centre[1]).atan2(at[0] - centre[0]);
+    let from = libm::atan2(-j, -i);
     let way = if clockwise { -1.0 } else { 1.0 };
+    let turned = |to: f64| (way * (to - from)).rem_euclid(TAU);
     // An arc that ends where it starts is a whole circle.
     let swept = if start[..2] == end[..2] {
         TAU
     } else {
-        (way * (angle(end) - angle(start))).rem_euclid(TAU)
+        turned(libm::atan2(end[1] - centre[1], end[0] - centre[0]))
     };
-    let radius = i.hypot(j);
+    // How far along the arc each point between its ends is: the ends of the chords, and where it passes furthest along
+    // X or Y, so that the line reaches as far as the curve does.
     let chords = (swept / CHORD).ceil().max(1.0);
-    let mut points = vec![start];
-    for n in 1..chords as usize {
-        let share = n as f64 / chords;
-        let at = angle(start) + way * swept * share;
-        points.push([
-            centre[0] + radius * at.cos(),
-            centre[1] + radius * at.sin(),
-            start[2] + (end[2] - start[2]) * share,
-        ]);
-    }
-    points.push(end);
-    Some(points)
+    let sides = (0..4).map(|quarter| turned(f64::from(quarter) * FRAC_PI_2));
+    let mut along: Vec<f64> = (1..chords as usize)
+        .map(|n| swept * n as f64 / chords)
+        .chain(sides.filter(|side| *side > 0.0 && *side < swept))
+        .collect();
+    along.sort_by(f64::total_cmp);
+    // A side where a chord ends is one point.
+    along.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    let radius = libm::hypot(i, j);
+    let between = along.into_iter().map(|turn| {
+        let at = from + way * turn;
+        [
+            centre[0] + radius * libm::cos(at),
+            centre[1] + radius * libm::sin(at),
+            start[2] + (end[2] - start[2]) * turn / swept,
+        ]
+    });
+    Some([start].into_iter().chain(between).chain([end]).collect())
 }
 
 /// The lowest and the highest of each axis, `None` of no point.
@@ -305,6 +313,37 @@ mod tests {
         let step = 9.0 / (side.len() - 1) as f64;
         for (n, [_, z]) in side.iter().enumerate() {
             assert!((z - (0.2 + step * n as f64)).abs() < 0.006, "{n}: {z}");
+        }
+    }
+
+    #[test]
+    fn the_extents_of_an_arc_are_those_of_its_curve() {
+        // A quarter of a circle of radius 60 about (100, 100), from 7.5 to 97.5 degrees: its top is between two ends of
+        // chords of 5 degrees.
+        let at = |degrees: f64| {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            [100.0 + 60.0 * cos, 100.0 + 60.0 * sin]
+        };
+        for (from, to, clockwise) in [(7.5, 97.5, false), (97.5, 7.5, true)] {
+            let [x, y] = at(from);
+            let mut quarter = arc(at(from), at(to), [100.0 - x, 100.0 - y], clockwise);
+            quarter.end[2] = Some(9.2);
+            let svg = picture_svg(&[quarter], (1, 1));
+            let text = "prints X 92.17 to 159.49, Y 107.83 to 160.00 mm";
+            assert!(svg.contains(text), "{svg}");
+            // The top is a point of the line, in its place, and as high as its share of the way.
+            let above = drawn(view(&svg, "above")).remove(0).1;
+            let top = above
+                .iter()
+                .position(|p| *p == [100.0, 160.0])
+                .expect("top");
+            let side = drawn(view(&svg, "side")).remove(0).1;
+            let share = (90.0 - from).abs() / 90.0;
+            assert!(
+                (side[top][1] - (0.2 + 9.0 * share)).abs() < 0.006,
+                "{side:?}"
+            );
+            assert!(above.windows(2).all(|w| (w[0][0] > w[1][0]) != clockwise));
         }
     }
 

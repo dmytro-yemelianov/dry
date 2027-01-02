@@ -418,6 +418,7 @@ dependencies = [
  "dry-license",
  "dry-llm",
  "dry-moonraker",
+ "libm",
  "serde_json",
  "sha2 0.10.9",
  "ureq",

@@ -597,3 +597,40 @@ fn a_failed_compile_leaves_no_picture() {
         assert!(!dir.join("o.svg.dry-partial").exists());
     }
 }
+
+#[test]
+fn the_picture_states_the_extents_of_the_facts() {
+    let dir = folder("picture-extents");
+    // A circle of four arcs of radius 60 about (100, 100), none of which ends where the circle is furthest.
+    let at = |quarter: u32| {
+        let (sin, cos) = (7.5 + 90.0 * f64::from(quarter)).to_radians().sin_cos();
+        (100.0 + 60.0 * cos, 100.0 + 60.0 * sin)
+    };
+    let mut ops = vec![
+        json!({"op": "geometry", "width": 0.45, "height": 0.2}),
+        json!({"op": "extruder", "on": false}),
+        json!({"op": "move", "x": at(0).0, "y": at(0).1, "z": 0.2}),
+        json!({"op": "extruder", "on": true}),
+    ];
+    ops.extend((1..=4).map(|quarter| {
+        let (x, y) = at(quarter);
+        json!({"op": "arc", "cx": 100.0, "cy": 100.0, "x": x, "y": y, "z": 0.2, "clockwise": false})
+    }));
+    let (out, facts) = (dir.join("o.gcode"), dir.join("f.json"));
+    let more = ["--facts", facts.to_str().unwrap()];
+    let run = compile(&design_of(&dir, &ops), &repo(PROFILE), &out, &more);
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(0), "{said}");
+    let facts: Value = serde_json::from_str(&read(&facts)).unwrap();
+    let of = |axis: &str| {
+        let [lo, hi] = [0, 1].map(|n| facts["extents"][axis][n].as_f64().unwrap());
+        format!("{} {lo:.2} to {hi:.2}", axis.to_uppercase())
+    };
+    let svg = read(&dir.join("o.svg"));
+    let stated: Vec<_> = svg
+        .lines()
+        .filter_map(|line| line.split_once(">prints ")?.1.strip_suffix(" mm</text>"))
+        .collect();
+    let wanted = [("x", "y"), ("x", "z")].map(|(a, b)| format!("{}, {}", of(a), of(b)));
+    assert_eq!(stated, wanted);
+}
