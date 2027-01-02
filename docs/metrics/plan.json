@@ -25,11 +25,10 @@
    ]
   },
   {
-   "id": "P2",
-   "what": "One machine state for import and rewrite, taken from the effects table. Position, and what a macro, a tool change or an unknown command leaves unknown",
-   "kind": "repair",
+   "id": "S1",
+   "what": "Stage 1 of the compiler: one design, one complete file, one real print",
+   "kind": "stage",
    "cards": [
-    434,
     437,
     438,
     439,
@@ -37,7 +36,24 @@
     441,
     442,
     443,
-    449
+    449,
+    450
+   ],
+   "findings": []
+  },
+  {
+   "id": "S2",
+   "what": "Stage 2: the designs of the gallery print; it gets its own spec",
+   "kind": "later",
+   "cards": [],
+   "findings": []
+  },
+  {
+   "id": "P2",
+   "what": "One machine state for import and rewrite, taken from the effects table. Position, and what a macro, a tool change or an unknown command leaves unknown",
+   "kind": "repair",
+   "cards": [
+    434
    ],
    "findings": [
     "F32",
@@ -46,7 +62,8 @@
     "F63",
     "F84",
     "F99"
-   ]
+   ],
+   "waits": "owner, 2027-01-01"
   },
   {
    "id": "P3",
@@ -57,7 +74,8 @@
     "F79",
     "F83",
     "F95"
-   ]
+   ],
+   "waits": "owner, 2027-01-01"
   },
   {
    "id": "P4",
@@ -75,7 +93,8 @@
     "F87",
     "F90",
     "F94"
-   ]
+   ],
+   "waits": "owner, 2027-01-01"
   },
   {
    "id": "P5",
@@ -91,7 +110,8 @@
     "F89",
     "F91",
     "F92"
-   ]
+   ],
+   "waits": "owner, 2027-01-01"
   },
   {
    "id": "P6",
@@ -105,7 +125,8 @@
     "F54",
     "F55",
     "F110"
-   ]
+   ],
+   "waits": "owner, 2027-01-01"
   },
   {
    "id": "P7",
@@ -121,21 +142,24 @@
     "F97",
     "F98",
     "F100"
-   ]
+   ],
+   "waits": "owner, 2027-01-01"
   },
   {
    "id": "P8",
    "what": "Files from Cura and PrusaSlicer: 20 files from 3 slicers",
    "kind": "corpus",
    "cards": [],
-   "findings": []
+   "findings": [],
+   "waits": "owner, 2027-01-01"
   },
   {
    "id": "P9",
    "what": "What remains of the steps to `Program` of ADR 0004",
    "kind": "later",
    "cards": [],
-   "findings": []
+   "findings": [],
+   "waits": "owner, 2027-01-01"
   }
  ]
 }

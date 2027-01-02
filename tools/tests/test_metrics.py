@@ -7,7 +7,7 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -66,6 +66,12 @@ def data():
 
 def figure(d, name):
     return next(f[2:] for f in metrics.figures(d) if f[1].startswith(name))
+
+
+def built(test, *unbuilt):
+    """The gates of stage 1, with those of `unbuilt` not built, whatever is built today."""
+    real, metrics.GATES = metrics.GATES, tuple((n, f"gate {n}", n not in unbuilt) for n in range(1, 7))
+    test.addCleanup(setattr, metrics, "GATES", real)
 
 
 class Plan(unittest.TestCase):
@@ -251,6 +257,117 @@ class Plan(unittest.TestCase):
                 metrics.ROOT, metrics.load = real, load
 
 
+    def staged(self, d, conclusion="success"):
+        """`d` with a step of a stage after P1, whose card is merged."""
+        d["plan"]["steps"].insert(2, {"id": "S1", "what": "stage 1", "kind": "stage", "cards": [14], "findings": []})
+        d["cards"].append({"issue": 14, "pr": 15, "escaped": []})
+        d["github"]["main_ci"].update(gates=conclusion, built=[1, 2, 3, 4, 5, 6])
+        return d
+
+    def test_a_stage_step_is_now_until_its_gates_hold(self):
+        built(self, 4, 6)
+        self.assertEqual(self.step(self.staged(self.repaired()), "S1")["state"], "**now**")
+        built(self)
+        self.assertEqual(self.step(self.staged(self.repaired()), "S1")["state"], "done")
+        for conclusion in (None, "failure", "skipped"):
+            self.assertEqual(self.step(self.staged(self.repaired(), conclusion), "S1")["state"], "**now**", conclusion)
+        d = self.staged(self.repaired())
+        del d["github"]["main_ci"]["gates"]   # collected before the key
+        self.assertFalse(self.step(d, "S1")["done"])
+        d = self.staged(self.repaired())
+        d["plan"]["steps"][2]["cards"] = [14, 16]   # the second is not merged
+        self.assertFalse(self.step(d, "S1")["done"])
+
+    def test_a_gate_built_here_has_not_run_on_main(self):
+        built(self, 6)   # gate 4 is built here, and was not at the commit of the run
+        for conclusion, line, state in (
+                ("success", "gates 1, 2, 3 and 5 hold on main (a); gate 4 has not run on main yet", "holds on main"),
+                ("failure", "the CI step of gates 1, 2, 3 and 5 did not pass on main (a: failure); gate 4 has not run on main yet",
+                 "its CI step did not pass on main"),
+                (None, "gates 1, 2, 3, 4 and 5 have not run on main yet", "has not run on main yet")):
+            d = data()
+            d["github"]["main_ci"].update(gates=conclusion, built=[1, 2, 3, 5])
+            page = metrics.render_plan(d)
+            self.assertIn(f"- **Stage 1:** {line}; gate 6 is not built.\n", page)
+            self.assertIn(f"| 3 | gate 3 | {state} |\n| 4 | gate 4 | has not run on main yet |\n", page)
+        d = data()
+        d["github"]["main_ci"]["gates"] = "success"   # collected before the list: it claims nothing
+        page = metrics.render_plan(d)
+        self.assertIn("- **Stage 1:** gates 1, 2, 3, 4 and 5 have not run on main yet; gate 6 is not built.\n", page)
+        self.assertNotIn("holds on main", page)
+        built(self)
+        d = self.staged(self.repaired())
+        d["github"]["main_ci"]["built"] = [1, 2, 3, 5]
+        self.assertEqual(self.step(d, "S1")["state"], "**now**")
+
+    def test_a_waits_that_is_not_text_is_refused_by_the_rule(self):
+        for said in (None, 2027, ["owner", "2027-01-01"]):
+            d = data()
+            d["plan"]["steps"][3]["waits"] = said
+            load, metrics.load = metrics.load, lambda: d
+            try:
+                with redirect_stderr(io.StringIO()) as err, redirect_stdout(io.StringIO()):
+                    self.assertEqual(metrics.main(["check"]), 1)
+            finally:
+                metrics.load = load
+            self.assertIn("step P3: `waits` is not 'who, YYYY-MM-DD'", err.getvalue())
+
+    def test_a_step_that_waits_is_not_next(self):
+        d = self.staged(data())
+        for i in (1, 3):   # P1 and P2
+            d["plan"]["steps"][i]["waits"] = "owner, 2027-01-01"
+        self.assertEqual([(s["id"], s["state"]) for s in metrics.plan(d)],
+                         [("P0", "done"), ("P1", "waits"), ("S1", "**now**"), ("P2", "waits"), ("P3", "next")])
+        self.assertIn("- **Now:** S1 stage 1.\n- **Next:** P3 the rest.\n- **Waiting:** P1, P2 since 2027-01-01 (owner).\n",
+                      metrics.render_plan(d))
+        d["plan"]["steps"][3]["waits"] = "owner, 2027-02-02"
+        self.assertIn("**Waiting:** P1 since 2027-01-01 (owner); P2 since 2027-02-02 (owner).", metrics.render_plan(d))
+        d = self.repaired()
+        d["plan"]["steps"][1]["waits"] = "owner, 2027-01-01"   # done before it waited
+        self.assertEqual(self.step(d, "P1")["state"], "done")
+        self.assertIn("**Waiting:** nothing.", metrics.render_plan(d))
+
+    def test_a_card_that_is_next_in_a_step_that_waits_is_a_problem(self):
+        d = data()
+        d["plan"]["steps"][1]["waits"] = "owner, 2027-01-01"
+        self.refused(d, "card #12 is next, but")
+        d["board"][1]["state"] = "running"
+        self.refused(d, "card #12 is running, but")
+
+    def test_what_a_step_waits_for_says_who_and_since_when(self):
+        for said in ("owner 2027-01-01", "owner", "", "2027-01-01"):
+            d = data()
+            d["plan"]["steps"][3]["waits"] = said
+            self.refused(d, "step P3: `waits` is not 'who, YYYY-MM-DD'")
+
+    def test_a_card_of_a_stage_may_fix_a_finding_of_the_plan(self):
+        d = self.staged(self.repaired())
+        d["plan"]["steps"][1]["cards"], d["plan"]["steps"][2]["cards"] = [], [12]
+        d["cards"].pop()
+        self.assertEqual(metrics.problems(d), [])
+        d["plan"]["steps"][2]["kind"] = "later"
+        self.refused(d, "F1 is in the plan and 'fixed, #13'")
+
+    def test_the_stage_line_has_three_states(self):
+        built(self, 4, 6)
+        for conclusion, line, state in (
+                ("success", "gates 1, 2, 3 and 5 hold on main (a)", "holds on main"),
+                (None, "gates 1, 2, 3 and 5 have not run on main yet", "has not run on main yet"),
+                ("failure", "the CI step of gates 1, 2, 3 and 5 did not pass on main (a: failure)", "its CI step did not pass on main")):
+            d = data()
+            d["github"]["main_ci"].update(gates=conclusion, built=[1, 2, 3, 5])
+            page = metrics.render_plan(d).splitlines()
+            self.assertEqual(page[0], "# Plan: stage 1, then the repairs")
+            self.assertEqual(page[4], f"- **Stage 1:** {line}; gates 4 and 6 are not built.")
+            self.assertEqual([x.split(":**")[0] for x in page[4:10]],
+                             ["- **Stage 1", "- **Done", "- **Now", "- **Next", "- **Waiting", "- **Wrong answers of the engine"])
+            rows = page[page.index("| Gate | What | State |") + 2:][:6]
+            self.assertEqual(rows, [f"| {n} | gate {n} | {'not built' if n in (4, 6) else state} |" for n in range(1, 7)])
+        self.assertIn("have not run on main yet", metrics.render_plan(data()))   # collected before the key
+        built(self)
+        self.assertIn("- **Stage 1:** gates 1, 2, 3, 4, 5 and 6 have not run on main yet.\n", metrics.render_plan(data()))
+
+
 class Figures(unittest.TestCase):
     def test_only_open_reproduced_defects_count(self):
         self.assertEqual(figure(data(), "Known, reproduced"), ("1 (F1)", "0", False))
@@ -273,6 +390,33 @@ class Figures(unittest.TestCase):
             self.assertEqual(figure(d, name)[0], "2 (F2, F3)" if core else "1 (F3)", where)
         d["requirements"][0]["findings"] = ["F2", "F3"]
         self.assertEqual(figure(d, name)[0], "0")
+
+    def test_defects_are_split_by_the_files_they_name(self):
+        way, waits = "Of them, on the way from a design to a file", "Of them, in import and rewrite only"
+        for where, only in (("`gcode/lift.rs`, `classify_record`", True), ("`gcode.rs:699`, `gcode/rewrite.rs`", True),
+                            ("`crates/core/src/gcode/lift.rs`", True), ("`verify.rs`, `gcode/lift.rs`", False),
+                            ("`emit/gcode.rs`", False), ("`classify_record`", False), ("[limitations](14.md)", False),
+                            ("`gcode/`, `emit/`", False)):
+            d = data()
+            d["findings"][0]["where"] = where
+            self.assertEqual((figure(d, way), figure(d, waits)),
+                             ((("0", "", None), ("1 (F1)", "", None)) if only else (("1 (F1)", "", None), ("0", "", None))), where)
+        for d in (data(), self.six()):
+            names = [f[1] for f in metrics.figures(d)]
+            at = names.index("Known, reproduced, still open defects")
+            self.assertEqual([n.split(",")[0] for n in names[at + 1:at + 3]], ["Of them", "Of them"])
+
+    def only_name_of_its_cell(self, where):
+        d = data()
+        d["findings"][0]["where"] = where
+        return figure(d, "Of them, in import and rewrite only")[0]
+
+    def test_a_file_with_a_line_is_a_file(self):
+        self.assertEqual(self.only_name_of_its_cell("`gcode/lift.rs:5`"), "1 (F1)")
+
+    def test_a_file_with_a_range_of_lines_is_a_file(self):
+        self.assertEqual(self.only_name_of_its_cell("`gcode/lift.rs:10-20`"), "1 (F1)")
+        self.assertEqual(self.only_name_of_its_cell("`verify.rs:10-20`, `gcode/lift.rs`"), "0")
 
     def test_versions_of_one_slicer_are_one_slicer(self):
         self.assertEqual(figure(data(), "Slicers they")[0], "1 (OrcaSlicer)")
@@ -311,9 +455,9 @@ class Figures(unittest.TestCase):
         old = d["github"]["pull_requests"]["11"]
         for before, want in ((2, ("-1", "below 0", True)), (1, ("+0", "below 0", False)), (0, ("+1", "below 0", False))):
             old["open_defects"] = before
-            self.assertEqual(figure(d, "Change of that"), want)
+            self.assertEqual(figure(d, "Change of the number of open defects"), want)
         d["findings"], old["open_defects"] = [], 0
-        self.assertEqual(figure(d, "Change of that"), ("+0", "below 0", True))   # none left is good as well
+        self.assertEqual(figure(d, "Change of the number of open defects"), ("+0", "below 0", True))   # none left is good as well
 
     def test_found_fixed_and_brought_in_with_sums_of_the_latest_cards(self):
         d = self.six()
@@ -351,7 +495,7 @@ class Figures(unittest.TestCase):
         self.assertIn("| #10 | #11 | 15 | 2 | 40 min | 25 min | 2 |", metrics.render(data()))
 
     def test_no_change_is_claimed_without_enough_cards(self):
-        self.assertFalse([f for f in metrics.figures(data()) if f[1].startswith("Change of that")])
+        self.assertFalse([f for f in metrics.figures(data()) if f[1].startswith("Change of the number of open defects")])
 
     def test_a_job_that_does_not_block_is_named_and_a_skipped_one_is_not(self):
         self.assertEqual(figure(data(), "Jobs of ci.yml"), ("1: klipper (x)", "0", False))
@@ -417,6 +561,45 @@ class FirstAttempt(unittest.TestCase):
         self.assertEqual(metrics.first_attempt(self.RUN, [job("05:00"), job("02:00", "cancelled")])["conclusion"], "cancelled")
 
 
+class Gates(unittest.TestCase):
+    def test_gates_of_finds_the_step(self):
+        def jobs(*steps):
+            return [{"name": "core", "steps": [{"name": "build", "conclusion": "success"}]}, {"name": "no steps"},
+                    {"name": "klipper", "steps": [{"name": n, "conclusion": c} for n, c in steps]}]
+        self.assertEqual(metrics.gates_of(jobs(("build", "failure"), ("the gates of stage 1", "success"))), "success")
+        self.assertEqual(metrics.gates_of(jobs(("the gates of stage 1", "failure"))), "failure")
+        self.assertIsNone(metrics.gates_of(jobs(("build", "success"))))
+
+
+    def test_built_of_reads_the_gates_from_the_text_without_running_it(self):
+        text = ("import not_there\nraise SystemExit(3)\n"
+                "# number, what, whether it is built\nGATES = (\n    (1, 'a', True),\n    (2, 'b', False),\n    (3, 'c', True),\n)\n")
+        self.assertEqual(metrics.built_of(text), [1, 3])
+        self.assertEqual(metrics.built_of("OTHER = 1\n"), [])
+
+    def test_built_at_reads_the_file_of_that_commit(self):
+        real = metrics.git
+        self.addCleanup(setattr, metrics, "git", real)
+        for listed, want in (("100644 blob x\ttools/stage1_gates.py\n", [2]), ("", [])):
+            def git(*args):
+                if args[0] == "ls-tree":
+                    self.assertEqual(args[1], "c1")
+                    return listed
+                self.assertEqual(args, ("show", "c1:tools/stage1_gates.py"))
+                return "GATES = ((1, 'a', False), (2, 'b', True))\n"
+            metrics.git = git
+            self.assertEqual(metrics.built_at("c1"), want)
+        metrics.git = real
+        with self.assertRaisesRegex(RuntimeError, "git fetch origin main"):
+            metrics.built_at("0" * 40)
+
+    def test_a_cancelled_run_is_passed_over(self):
+        runs = [{"id": i, "conclusion": c} for i, c in enumerate(("cancelled", "failure", "success"))]
+        self.assertEqual(metrics.latest_run(runs)["id"], 1)
+        with self.assertRaisesRegex(RuntimeError, "cancelled"):
+            metrics.latest_run(runs[:1])
+
+
 class Collect(unittest.TestCase):
     def test_a_known_pull_request_is_kept_and_a_new_one_is_read(self):
         def gh(*args):
@@ -452,8 +635,17 @@ class Collect(unittest.TestCase):
             if url.endswith("/rulesets/1"):
                 return {"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "core"}]}}]}
             if "/jobs" in url:
-                return {"jobs": [job("05:00") | {"name": "core"}]}
+                return {"jobs": [job("05:00") | {"name": "core", "steps": [{"name": "the gates of stage 1", "conclusion": "success"}]}]}
+            if "branch=main" in url:
+                return {"workflow_runs": [FirstAttempt.RUN | {"id": 6, "conclusion": "cancelled", "head_sha": "c" * 40},
+                                          FirstAttempt.RUN | {"id": 7}]}
             return {"workflow_runs": [FirstAttempt.RUN | {"id": 7} | ({"status": "in_progress"} if "busy" in url else {})]}
+
+        def git(*args):
+            self.assertTrue(any("b" * 40 in a for a in args), args)
+            return "GATES = ((1, 'a', True), (2, 'b', False))\n" if args[0] == "show" else "100644 blob x\n"
+        self.addCleanup(setattr, metrics, "git", getattr(metrics, "git", None))
+        metrics.git = git
         real, metrics.gh = metrics.gh, gh
         try:
             got = metrics.collect([{"pr": n} for n in (14, 13, 12, 11)], {"11": {"kept": True, "open_defects": 4, "engine": "saved", "plan": "saved"}, "10": {"kept": True}})
@@ -470,6 +662,8 @@ class Collect(unittest.TestCase):
         new = got["pull_requests"]["12"]
         self.assertEqual((new["first_commit"], new["review_rounds"], len(new["runs"])), ("2026-12-29T00:30:00Z", 2, 1))
         self.assertEqual(got["required_checks"], ["core"])
+        self.assertEqual(got["main_ci"]["gates"], "success")
+        self.assertEqual((got["main_ci"]["commit"], got["main_ci"]["built"]), ("b" * 12, [1]))
 
 
 class Changes(unittest.TestCase):

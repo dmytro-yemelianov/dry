@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """Quality and pace of the work, computed the same way every time.
 
-  tools/metrics.py plan      print where the repairs are: done, now, next, and what each step has changed
+  tools/metrics.py plan      print where the plan is: stage 1, done, now, next, what waits, and what each step has changed
   tools/metrics.py report    print the figures
   tools/metrics.py write     regenerate docs/metrics.md and docs/plan.md
   tools/metrics.py check     fail when the pages, the plan, the records or the board do not agree (runs in CI)
-  tools/metrics.py collect   refresh docs/metrics/github.json from GitHub (needs gh; the only network step)
+  tools/metrics.py collect   refresh docs/metrics/github.json from GitHub (needs gh and a fetched main; the only network step)
 
 Every figure comes from files in the repository: docs/findings.md, docs/status.md, docs/system.md, the slicer corpus
-manifest, docs/metrics/records.json (one entry a card) and docs/metrics/github.json. `collect` adds merged
+manifest, tools/stage1_gates.py (which gates are built), docs/metrics/records.json (one entry a card) and
+docs/metrics/github.json. `collect` adds merged
 pull requests and never changes a value it already has, so an old figure cannot move.
 Same files, same output. A missed target is shown and never fails `check`: writing down a defect must
 stay free. Exit: 0 ok, 1 a check failed, 2 usage or environment error.
 """
+import ast
 import base64
 import json
 import re
@@ -25,6 +27,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from stage1_gates import GATES  # noqa: E402
+
+GATES_STEP = "the gates of stage 1"   # the step of ci.yml that computes them
+GATES_FILE = "tools/stage1_gates.py"
 FINDINGS, STATUS, PAGE = "docs/findings.md", "docs/status.md", "docs/metrics.md"
 SYSTEM = "docs/system.md"
 RECORDS, GITHUB = "docs/metrics/records.json", "docs/metrics/github.json"
@@ -43,6 +50,8 @@ CARD = r"#\d+|-"   # "-": a card the owner has decided, before its issue exists
 COLUMNS = {r"F\d+": 6, CARD: 3, ITEM: 6}   # of a findings row, a board row and a row of docs/system.md
 # A place in findings.md without one of these folders is in crates/core.
 OUTSIDE = re.compile(r"(crates/(?!core/)|(containers|deploy|docs|functions|integrations|py|sdk|services|tools|web)/)")
+# A name in backticks that is a file, as `verify.rs`, `gcode/lift.rs`, `gcode.rs:699` or `gcode.rs:10-20`; the group is the path.
+FILE = re.compile(r"((?:[\w.-]+/)*[\w-][\w.-]*\.[A-Za-z]\w*)(?::\d+(?:-\d+)?)?")
 
 
 def table(text, first):
@@ -95,6 +104,12 @@ def requirements(text):
 def is_core(finding):
     places = re.findall(r"`([^`]+)`", finding["where"])
     return not places or any(not OUTSIDE.match(p) for p in places)
+
+
+def in_rewrite_only(finding):
+    """Whether every file that the finding names is of import and rewrite: `gcode.rs` or under `gcode/`, not `emit/gcode.rs`."""
+    files = [m[1].removeprefix("crates/core/src/") for m in map(FILE.fullmatch, re.findall(r"`([^`]+)`", finding["where"])) if m]
+    return bool(files) and all(f == "gcode.rs" or f.startswith("gcode/") for f in files)
 
 
 def load(root=ROOT):
@@ -169,13 +184,17 @@ def plan(d):
         ids = step["findings"] + [f for f, s in began_in.items() if s == step["id"] and f not in step["findings"]]   # moved away: still its work
         still = [f for f in ids if state.get(f) != "fixed" or left[f]]
         cards = [c for c in step["cards"] if c in merged]
-        done = {"repair": bool(ids), "measure": True, "corpus": enough_files(d["corpus"]), "later": False}[step["kind"]]
+        done = {"repair": bool(ids), "measure": True, "corpus": enough_files(d["corpus"]), "later": False,
+                "stage": all(built and n in d["github"]["main_ci"].get("built", []) for n, _, built in GATES)
+                and d["github"]["main_ci"].get("gates") == "success"}[step["kind"]]
         done = done and not still and bool(cards) and len(cards) == len(step["cards"])
         first, measured = [f for f in ids if f in start["findings"]], [f for f in ids if f in start["findings"] or left[f]]
-        out.append({**step, "all": ids, "still": still, "merged": cards, "done": done, "state": "done" if done else "next" if now else "**now**",
+        waits = not done and "waits" in step
+        state_of = "done" if done else "waits" if waits else "next" if now else "**now**"
+        out.append({**step, "all": ids, "still": still, "merged": cards, "done": done, "state": state_of,
                     "start": sum(start["findings"].get(f, 0) for f in ids) if first else None,
                     "left": sum(left[f] for f in ids) if measured else None, "unmeasured": [f for f in ids if f not in measured]})
-        now = now or not done
+        now = now or not (done or waits)
     return out
 
 
@@ -186,8 +205,8 @@ def plan_problems(d):
     began_in, now_in = step_of(began), {s["id"]: s["kind"] for s in steps}
     out += [f"step {s['id']} was in the plan as '{s['kind']}' and is '{now_in.get(s['id'], 'gone')}'" for s in began if now_in.get(s["id"]) != s["kind"]]
     out += [f"step {s['id']}: a step that measures cannot be added to the plan" for s in steps if s["kind"] == "measure" and s["id"] not in {b["id"] for b in began}]
-    ours = {c["pr"] for c in d["cards"] if c["issue"] in {i for s in steps if s["kind"] == "repair" for i in s["cards"]}}
-    out += [f"{f['id']} is in the plan and '{f['note']}', but that is not the pull request of a repair of the plan" for f in d["findings"]
+    ours = {c["pr"] for c in d["cards"] if c["issue"] in {i for s in steps if s["kind"] in ("repair", "stage") for i in s["cards"]}}
+    out += [f"{f['id']} is in the plan and '{f['note']}', but that is not the pull request of a repair or a stage of the plan" for f in d["findings"]
             if f["state"] == "fixed" and f["id"] in step_of(steps) and not ours & {int(n) for n in re.findall(r"#(\d+)", f["note"])[:1]}]
     out += [f"{i} is marked fixed, but {left[i]} answers of the engine are still wrong because of it ({ENGINE_MODEL})"
             for i in state if state[i] == "fixed" and left[i]]
@@ -197,12 +216,14 @@ def plan_problems(d):
     out += [f"{f} is in the plan but not in {FINDINGS}" for f in sorted(placed - set(state))]
     must = set(open_defects(d["findings"])) | {f for f in left if left[f]} | set(began_in)
     out += [f"{f} is an open defect, makes answers wrong or was in the plan, but no step of {PLAN} has it" for f in sorted(must - placed)]
+    out += [f"step {s['id']}: `waits` is not 'who, YYYY-MM-DD'" for s in steps
+            if "waits" in s and not (isinstance(s["waits"], str) and re.fullmatch(r"[^,]+, \d{4}-\d{2}-\d{2}", s["waits"]))]
     for s in steps:
         if (s["kind"] == "repair") != bool(s["findings"]):
             out.append(f"step {s['id']}: a step has findings if and only if it is a repair")
         if s["kind"] != "measure":
             out += [f"step {s['id']}: card #{c} is older than the plan" for c in s["cards"] if c < d["plan"]["first_card"]]
-    now = next((s for s in plan(d) if not s["done"]), None)
+    now = next((s for s in plan(d) if s["state"] == "**now**"), None)
     out += [f"card #{c['issue']} is {c['state']}, but {PLAN} does not have it in the step that is now ({now and now['id']})" for c in d["board"]
             if c["state"] in ("next", "running") and c["issue"] is not None and c["issue"] not in (now or {"cards": []})["cards"]]
     return out
@@ -216,21 +237,69 @@ def parts(wrong):
     return "not measured" if wrong is None else ", ".join(f"{part} {number}" for part, number in wrong.items()) or "0"
 
 
+def numbered(gates):
+    """'gate 4', 'gates 4 and 6'."""
+    *first, last = [str(n) for n in gates]
+    return f"gates {', '.join(first)} and {last}" if first else f"gate {last}"
+
+
+def stage_of(d):
+    """-> (the line of stage 1, {built gate: its state}). The run on main says nothing of a gate that was not built at its
+    commit. CI runs the gates in one step, so a failure names none."""
+    ci = d["github"]["main_ci"]
+    said = ci.get("gates")
+    has = [n for n, _, built in GATES if built]
+    ran = [n for n in has if said is not None and n in ci.get("built", [])]
+    new = [n for n in has if n not in ran]
+    clauses, states = [], {n: "has not run on main yet" for n in new}
+    if ran:
+        if said == "success":
+            clauses.append(f"{numbered(ran)} {'hold' if len(ran) > 1 else 'holds'} on main ({ci['commit']})")
+            states |= dict.fromkeys(ran, "holds on main")
+        else:
+            clauses.append(f"the CI step of {numbered(ran)} did not pass on main ({ci['commit']}: {said})")
+            states |= dict.fromkeys(ran, "its CI step did not pass on main")
+    if new:
+        clauses.append(f"{numbered(new)} {'have' if len(new) > 1 else 'has'} not run on main yet")
+    rest = [n for n, _, built in GATES if not built]
+    if rest:
+        clauses.append(f"{numbered(rest)} {'are' if len(rest) > 1 else 'is'} not built")
+    return "; ".join(clauses) + ".", states
+
+
+def waiting(steps):
+    """'P2, P3 since 2027-01-01 (owner)': the steps that wait, by who decided it and when."""
+    by = {}
+    for s in steps:
+        if s["state"] == "waits":
+            by.setdefault(str(s["waits"]), []).append(s["id"])   # not text: `check` refuses it
+    said = []
+    for waits, ids in by.items():
+        who, _, since = waits.rpartition(", ")
+        said.append(f"{', '.join(ids)} since {since} ({who})")
+    return "; ".join(said) or "nothing"
+
+
 def render_plan(d):
     steps, (since, start, began), model = plan(d), baseline(d), engine_of(d["engine_model"])
     began_in = step_of(began)
     ids, open_ = set(began_in) | {f for s in steps for f in s["findings"]}, {f for s in steps for f in s["still"]}
-    todo = [s for s in steps if not s["done"]] + 2 * [{"id": "", "what": "nothing"}]
+    todo = [s for s in steps if s["state"] not in ("done", "waits")] + 2 * [{"id": "", "what": "nothing"}]
+    stage, gate_states = stage_of(d)
     placed = step_of(d["plan"]["steps"])
     moved = [f"{f} from {s} to {placed.get(f)}" for f, s in began_in.items() if placed.get(f) != s]
     outside = [f["id"] for f in d["findings"] if f["state"] == "open" and f["id"] not in ids]
     prs = d["github"]["pull_requests"]
-    lines = ["# Plan of the repairs", "",
+    lines = ["# Plan: stage 1, then the repairs", "",
              "Generated by `tools/metrics.py write` from `metrics/plan.json`; do not edit. `tools/metrics.py plan` prints it.", "",
+             f"- **Stage 1:** {stage}",
              f"- **Done:** {sum(s['done'] for s in steps)} of {len(steps)} steps; {len(ids - open_)} of {len(ids)} findings of the plan repaired.",
              f"- **Now:** {todo[0]['id']} {todo[0]['what']}.",
              f"- **Next:** {todo[1]['id']} {todo[1]['what']}.",
+             f"- **Waiting:** {waiting(steps)}.",
              f"- **Wrong answers of the engine:** {total(start['wrong'])} at the start ({f'after #{since}' if since else 'now'}), {total(model['wrong'])} now.",
+             "", "| Gate | What | State |", "|---|---|---|",
+             *[f"| {n} | {what} | {gate_states.get(n, 'not built')} |" for n, what, _ in GATES],
              "",
              "| Compared on | Programs | Wrong answers by part |", "|---|---|---|",
              f"| the start | {start['programs']} | {parts(start['wrong'])} |", f"| now | {model['programs']} | {parts(model['wrong'])} |", "",
@@ -248,7 +317,9 @@ def render_plan(d):
               "once in the total. In the table it counts for every finding that makes it wrong, so the steps add up to more. The programs are",
               "awkward on purpose: the number does not say how often a real file is affected, only whether a repair repaired anything.", "",
               "A finding is repaired if it is `fixed` in [findings.md](findings.md) **and** no wrong answer belongs to it any more. One that is not",
-              "measured rests on its test alone. A step is done if its findings, those it began with included, are repaired and its cards merged.", "",
+              "measured rests on its test alone. A `repair` step is done if its findings, those it began with included, are repaired and its cards merged.",
+              "A `stage` step is done when every gate of stage 1 is built, has run on main in a CI step that passed, and its cards are merged.",
+              "A step that `waits` is set aside: it is neither now nor next.", "",
               f"Moved since the start: {', '.join(moved) or 'none'}.", "",
               f"Open and in no step, because they are gaps, tests or questions: {', '.join(outside) or 'none'}.", "",
               "## What each card changed", "", "| Card | Defects found | Defects fixed | Wrong answers after it |", "|---|---|---|---|"]
@@ -366,9 +437,13 @@ def figures(d):
     bad = open_defects(d["findings"])
     add("Quality", "Known, reproduced, still open defects", f"{len(bad)}" + (f" ({', '.join(bad)})" if bad else ""),
         "0", not bad)
+    waits = [f["id"] for f in d["findings"] if f["id"] in bad and in_rewrite_only(f)]
+    for name, ids in (("Of them, on the way from a design to a file", [i for i in bad if i not in waits]),
+                      ("Of them, in import and rewrite only, whose repair waits", waits)):
+        add("Quality", name, f"{len(ids)}" + (f" ({', '.join(ids)})" if ids else ""))
     if len(merged) > LAST:   # against the state just before the latest cards
         change = len(bad) - merged[-LAST - 1]["open_defects"]
-        add("Quality", f"Change of that number over the {n}", f"{change:+d}", "below 0", change < 0 or not bad)
+        add("Quality", f"Change of the number of open defects over the {n}", f"{change:+d}", "below 0", change < 0 or not bad)
     unproved = [f["id"] for f in d["findings"] if f["state"] == "open" and f["id"] not in bad]
     add("Quality", "Other open findings (gaps, tests, not reproduced)", str(len(unproved)))
     add("Quality", "Fixed findings", str(sum(f["state"] == "fixed" for f in d["findings"])))
@@ -521,6 +596,43 @@ def defect_changes(commit):
     return changes(before, None if before is None else log_at(commit))
 
 
+def gates_of(jobs):
+    """How the step of the gates ended, in the jobs of one run as GitHub's jobs API gives them; None when no job has it."""
+    return next((s["conclusion"] for j in jobs for s in j.get("steps", []) if s["name"] == GATES_STEP), None)
+
+
+def git(*args):
+    r = subprocess.run(["git", *args], capture_output=True, text=True, cwd=ROOT, timeout=GH_TIMEOUT)
+    if r.returncode:
+        raise RuntimeError(f"git {args[0]}: {r.stderr.strip()}")
+    return r.stdout
+
+
+def built_of(text):
+    """The numbers of the gates that `GATES` calls built, in the text of tools/stage1_gates.py. Nothing of it is run."""
+    for node in ast.parse(text).body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "GATES" for t in node.targets):
+            return [number for number, _, built in ast.literal_eval(node.value) if built]
+    return []
+
+
+def built_at(commit):
+    """The gates that were built at a commit; none when the file was not there."""
+    try:
+        listed = git("ls-tree", commit, "--", GATES_FILE)
+    except RuntimeError as e:
+        raise RuntimeError(f"{e}; is the commit here? run `git fetch origin main`")
+    return built_of(git("show", f"{commit}:{GATES_FILE}")) if listed else []
+
+
+def latest_run(runs):
+    """The latest run that was not cancelled, of finished runs, newest first. A push cancels the run before it."""
+    run = next((r for r in runs if r["conclusion"] != "cancelled"), None)
+    if run is None:
+        raise RuntimeError(f"the latest {len(runs)} finished runs on main were all cancelled")
+    return run
+
+
 def collect(cards, known):
     api = API
 
@@ -568,11 +680,12 @@ def collect(cards, known):
         for rule in gh("api", f"{api}/rulesets/{rules['id']}")["rules"] if rules["enforcement"] == "active" else []:
             if rule["type"] == "required_status_checks":
                 required |= {c["context"] for c in rule["parameters"]["required_status_checks"]}
-    run = gh("api", f"{api}/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed&per_page=1")["workflow_runs"][0]
+    run = latest_run(gh("api", f"{api}/actions/workflows/ci.yml/runs?branch=main&event=push&status=completed&per_page=30")["workflow_runs"])
     jobs = gh("api", f"{api}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
     return {"collected_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "pull_requests": prs,
             "required_checks": sorted(required),
-            "main_ci": {"commit": run["head_sha"][:12], "jobs": {j["name"]: j["conclusion"] for j in sorted(jobs, key=lambda j: j["name"])}}}
+            "main_ci": {"commit": run["head_sha"][:12], "gates": gates_of(jobs), "built": built_at(run["head_sha"]),
+                        "jobs": {j["name"]: j["conclusion"] for j in sorted(jobs, key=lambda j: j["name"])}}}
 
 
 def main(argv):

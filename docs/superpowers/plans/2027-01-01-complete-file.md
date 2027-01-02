@@ -645,12 +645,17 @@ gates are on no page. The count of open defects does not say which of them a des
 - `collect` saves `main_ci["gates"]`: the conclusion of the step named `the gates of stage 1` in the latest finished CI
   run on main, and `null` when no job of that run has such a step. A function `gates_of(jobs)` picks it out of the
   answer of GitHub's jobs API, so that it is tested without GitHub. A `github.json` written before this card has no such
-  key; the page reads that as `null`.
+  key; the page reads that as `null`. `collect` takes the latest finished run that was not cancelled: a push that
+  follows cancels the run before it, and such a run says nothing.
+- `collect` also saves `main_ci["built"]`: the numbers of the gates that `GATES` of `tools/stage1_gates.py` calls built
+  **at the commit of that run** (read from git, without running the file), and `[]` when the file is not there. Without
+  it the card that builds a gate would say that the gate holds on main before it has run there.
 - `docs/metrics/plan.json`: a step `S1` of the new kind `stage` stands after `P1`: "Stage 1 of the compiler: one design,
   one complete file, one real print". It has no findings. Its cards are #437 to #443, #449 and #450, which leave `P2`
   (`P2` keeps #434). A step `S2` of kind `later` stands after it: "Stage 2: the designs of the gallery print; it gets
   its own spec". `P2` to `P9` each get `"waits": "owner, 2027-01-01"`.
-- A `stage` step is done when every gate of `GATES` is built, `main_ci["gates"]` is `success`, and its cards are merged.
+- A `stage` step is done when every gate of `GATES` is built and in `main_ci["built"]`, `main_ci["gates"]` is `success`,
+  and its cards are merged.
   A finding of the plan may be fixed by the pull request of a card of a `stage` step as well as of a repair (today only
   a repair's counts): a defect on the way from a design to a file is repaired there while `P2` to `P9` wait.
   A step that waits and is not done has the state `waits`; it is neither the step that is now nor the next one. No step
@@ -659,12 +664,14 @@ gates are on no page. The count of open defects does not say which of them a des
   **Stage 1**, **Done**, **Now**, **Next**, **Waiting** (the steps that wait, and since when), **Wrong answers of the
   engine**. The line of stage 1 names the built gates by number with one of three states: they hold on main, with the
   commit; they have not run on main yet, when the key is `null`; they did not pass on main, with the commit and the
-  conclusion, otherwise. Then it names the gates that are not built. A table of the six gates follows: number, what,
-  state.
+  conclusion, otherwise. A gate that is built here and is not in `main_ci["built"]` has not run on main yet, whatever
+  the key says, and the line names it apart. Then it names the gates that are not built. A table of the six gates
+  follows: number, what, state.
 - `docs/metrics.md` gets two rows straight after "Known, reproduced, still open defects", each with the numbers of its
   findings and no target: the defects on the way from a design to a file, and those in import and rewrite only, whose
-  repair waits. The rule reads the `Where` cell of a finding and takes, of the names in backticks, those that are files
-  (`name.ext`, with or without folders). A defect is in import and rewrite only when it names at least one file and
+  repair waits. The row that follows them, "Change of that number", names the number it means: the open defects. The
+  rule reads the `Where` cell of a finding and takes, of the names in backticks, those that are files
+  (`name.ext`, with or without folders, also with a line or a range of lines behind it). A defect is in import and rewrite only when it names at least one file and
   every file it names is `gcode.rs` or lies under `gcode/`. `emit/gcode.rs` is another file, the writer that every
   design goes through: a defect that names it is on the way. Every other open defect is on the way too. Today: 15 on the way
   (F33, F34, F37, F43, F54, F55, F69, F71, F72, F96, F97, F98, F99, F100, F110) and 19 in import and rewrite only. The
@@ -679,6 +686,8 @@ gates are on no page. The count of open defects does not say which of them a des
   and its cards are merged; with every gate built and `success` it is done); `a_step_that_waits_is_not_next` (now and
   next skip it, its state is `waits`, and the **Waiting** line lists it); `the_stage_line_has_three_states` (`success`,
   `null`, `failure`); `gates_of_finds_the_step` (a jobs answer with the step, one without it, one where it failed);
+  `a_gate_built_here_has_not_run_on_main` (gate 4 is built in `GATES`, is not in the saved list, and the key says
+  `success`: neither the line nor the table says that it holds; with all six built here the step stays now);
   `defects_are_split_by_the_files_they_name` (`gcode/lift.rs` and the name of a function: import and rewrite only;
   `verify.rs` and `gcode/lift.rs`: on the way; `emit/gcode.rs` alone: on the way; no file named: on the way);
   `a_card_that_is_next_in_a_step_that_waits_is_a_problem` (`check` refuses it, as it refuses a running card outside the
@@ -745,7 +754,8 @@ generated CLI reference, which the list of steps before a review does not name.
   as one on a machine that was not ready.
 
 **Pinned, the text** (`docs/workflow.md`): the list before a review names the generated CLI reference (`npm run
-reference` in `docs/site`, when the help of a command changed). The section on metrics says that a card's record holds
+reference` in `docs/site`, when the help of a command or a source that
+`docs/site/reference/generated/manifest.json` lists changed: #443 lost a full check to the hash of `docs/16`). The section on metrics says that a card's record holds
 no number and that the next card's `collect` fills it in. "After a merge" says that a finding is `fixed` with the number
 of its card or of its pull request. The guards say that `card.py check` does not start on a machine that is not ready.
 
