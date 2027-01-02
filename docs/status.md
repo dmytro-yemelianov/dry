@@ -23,8 +23,8 @@ defects and the suspended plan of the repairs.
 | #438 | A complete file: `dry compile` | done, #445 |
 | #439 | Klipper executes what `compile` wrote | done, #446 |
 | #440 | Nozzle temperature and fan are written (F34) | done, #448 |
-| #441 | `compile` checks a design against the profile | next |
-| #442 | A picture drawn from the file | waits |
+| #441 | `compile` checks a design against the profile | done, #451 |
+| #442 | A picture drawn from the file | next |
 | #443 | The gates of stage 1 are computed | waits |
 
 **The order of the work** (owner, 2027-01-01): stage 1, by [the plan for a complete file](superpowers/plans/2027-01-01-complete-file.md)
