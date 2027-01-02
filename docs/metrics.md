@@ -50,7 +50,7 @@ Full checks: runs of `card.py check`, those that stopped at a cheap step or were
 | Pull requests with no failed CI run | 24 of 24 | all | yes |
 | Full checks a card, average, last 5 cards | 2.2 |  |  |
 | Lines changed a card, median, last 5 cards | 1285 |  |  |
-| Cards not in the GitHub data yet | #447 |  |  |
+| Cards not in the GitHub data yet | #448 |  |  |
 
 ## Cards
 
@@ -80,4 +80,4 @@ Full checks: runs of `card.py check`, those that stopped at a cheap step or were
 | #437 | #444 | 1285 | 2 | 23 min | 8 min | 33 | 0 | 0 | 0 | 1, 1 passed |
 | #438 | #445 | 2083 | 3 | 153 min | 10 min | 34 | 1 | 0 | 0 | 3, 1 passed |
 | #439 | #446 | 836 | 2 | 107 min | 9 min | 34 | 0 | 0 | 0 | 4, 2 passed |
-| #440 | #447 |  | not known |  |  |  |  |  | 0 | not known |
+| #440 | #448 |  | not known |  |  |  |  |  | 0 | not known |

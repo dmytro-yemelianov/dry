@@ -22,7 +22,7 @@ defects and the suspended plan of the repairs.
 | #437 | The accepted text lands: Dry is the toolpath compiler again; stage 1 and its plan | done, #444 |
 | #438 | A complete file: `dry compile` | done, #445 |
 | #439 | Klipper executes what `compile` wrote | done, #446 |
-| #440 | Nozzle temperature and fan are written (F34) | done, #447 |
+| #440 | Nozzle temperature and fan are written (F34) | done, #448 |
 | #441 | `compile` checks a design against the profile | next |
 | #442 | A picture drawn from the file | waits |
 | #443 | The gates of stage 1 are computed | waits |
