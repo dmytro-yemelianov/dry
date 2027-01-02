@@ -107,11 +107,10 @@ and in every SDK. Do not run programs that earlier versions made with them (#386
 
 ### Fixed
 - **`dry compile` waits for the nozzle, and its end never pulls back the print** (#458). Until the design has printed,
-  `M109` stands before a segment if nothing has waited for the target: a start with only `M104 S220` let the print begin
-  while the nozzle was warming up. `G92 E0` stands before every end of a profile; behind a start with `M83`, an end with
+  `M109` stands before segments that move filament if nothing has waited for the target: a start with only `M104 S220` let
+  the print begin while the nozzle was warming up. `G92 E0` stands before every end of a profile; behind a start with `M83`, an end with
   `G90` (Marlin) or `M82` and then `G1 E-2` pulled back all that was printed. On RepRapFirmware the warning about a heater
-  that stays on says what `stop.g` may do, and the refusal of an orientation names it and what fits. In the core:
-  `machine::Command::name`, and `machine` exports `Whose`.
+  that stays on says what `stop.g` may do, and the refusal of an orientation names it and what fits.
 - **`verify` and `dry compile` refuse a cold `unretract` of a design** (F33, #458). `cold-extrusion` judges every segment that
   pushes filament, also one without volume. A retraction is not judged, and nothing changes for G-code that is read.
 - **A Klipper or Duet profile no longer makes `E` relative in a file that never states `M82` or `M83`.** `rewrite-gcode` and

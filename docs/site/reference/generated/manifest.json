@@ -23,7 +23,7 @@
     },
     "cliMain": {
       "path": "crates/cli/src/main.rs",
-      "sha256": "a9c63b7c7db82b1ad598c7f95e7f806b59afbde93f863c1a22c071fac95fb71e"
+      "sha256": "fcebb6ec2c75f660a57ba8673082a93603adb05b2cbd7b9aba10b63ac8810723"
     },
     "cliCookbook": {
       "path": "docs/15-cli-cookbook.md",
@@ -45,7 +45,7 @@
   "dynamic": {
     "cliHelp": {
       "command": "cargo run -q -p dry-cli -- --help",
-      "sha256": "ccdfcacf7e47c1b2ad8d22d1757369761f8c751addff459f07e76963dcccf983"
+      "sha256": "3d98523f0f131a85fa136c193913f02021e429cb40fd05ac3cc91cb8c0577cf1"
     }
   }
 }

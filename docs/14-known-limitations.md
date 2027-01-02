@@ -143,10 +143,11 @@ back before it writes it. What it does not do yet:
   S0` on all three firmwares does the same) the fan goes on after the print.
 - **A temperature that changes after the first printed move does not wait.** It is written as `M104`, so a design that
   cools the nozzle and heats it again prints on before it is hot.
-- **It knows one way to wait for the nozzle, `M109`.** Until the design has printed, Dry writes it itself where none has
-  waited for the target: a start with `M104 S220` is followed by `M109 S220`. So it is behind `M116`, `TEMPERATURE_WAIT` or
-  an `M109` below `if`, where the nozzle may be hot already and the line waits for nothing. Whether anything waits for the
-  bed it does not look at: use `M190` in the start.
+- **It knows one way to wait for the nozzle, `M109`.** Until the design has printed, Dry writes it itself before the
+  segments that move filament, if none has waited for the target: behind a start with `M104 S220` the first print or prime
+  has `M109 S220` before it. So it has behind `M116`, `TEMPERATURE_WAIT` or an `M109` below `if`, where the nozzle may be
+  hot already and the line waits for nothing. Whether anything waits for the bed it does not look at: use `M190` in the
+  start.
 - **It refuses a temperature or a fan that the firmware would take for another one:** 215.5 °C on Marlin, which reads whole
   degrees, and a fan of 1/255 on RepRapFirmware, where `M106 S1` is full speed.
 - **Its picture is of the moves, not of the print.** It is drawn from the moves that were read back, as lines without the
@@ -159,7 +160,9 @@ back before it writes it. What it does not do yet:
   you edited still has the comment and is replaced: keep it under another name.
 - **It verifies the design, not the start and the end of the profile.** The limits of the profile, such as the build volume,
   judge the moves of the design; a move of the start or the end that leaves the volume is not reported. The time it states
-  is that of `dry simulate`, without acceleration, heating, the start or the end.
+  is that of `dry simulate`, without acceleration, heating, the start or the end. `dry verify` with the same profile does not
+  know its start: a design that prints or primes before its first `temperature` is a `cold-extrusion` error there, though
+  `dry compile` writes its file behind a start that heats.
 - **It refuses a start that it cannot follow** (F109): one that calls a Klipper macro such as `START_PRINT`, or that selects
   no tool on RepRapFirmware. Write the start in plain commands, and on RepRapFirmware put `T0` before `G28`. After a
   Klipper macro these state everything again: `SET_GCODE_OFFSET X=0 Y=0 Z=0`, `G28`, `M220 S100`, `M221 S100`. The first of
@@ -172,6 +175,7 @@ back before it writes it. What it does not do yet:
 - **It refuses a design whose verbatim G-code leaves a mode, an offset or a factor changed** (`G91`, `G92 X5`, `M220 S50`) or
   unknown, as a Klipper macro does. The end of the profile relies on them, so take the change back in the design. What is unknown
   has no command that surely brings it back (`G17` on Marlin, `M900` or `G29` on Klipper): remove it, or move it to the profile.
+  A verbatim line that moves filament gets no file either, so write a purge as operations, or in the start of the profile.
 - **It runs the end of the profile with absolute `E`** (`M82`) unless the start is known to leave `E` relative, and
   always from 0 (`G92 E0`). A start that states neither `M82` nor `M83` counts as absolute, for the profiles of slicers
   are written so. An end that is meant as relative and moves filament more than once then moves another amount, so it
