@@ -126,14 +126,18 @@ back before it writes it. What it does not do yet:
   allowed. State the temperature in the design, or heat in the start with a command whose effect is known. On
   RepRapFirmware `T0` leaves the target unknown, for the tool change files may set it. Behind it `M109 S210`, `G10 P0
   S210` and `M568 P0 S210` leave it known, and `M568` with `A` leaves it unknown.
-- **It does not write a temperature or a fan that the design states after its last move.** The Dry IR keeps them with the
-  moves, so none carries them. The end of the profile owns cooling down and stopping the fan: without `M107` there (`M106
+- **It does not write a temperature or a fan that the design states after its last move, dwell or verbatim line.** The Dry
+  IR keeps them with those, so none carries them. `compile` names each such operation on stderr. The end of the profile owns cooling down and stopping the fan: without `M107` there (`M106
   S0` on all three firmwares does the same) the fan goes on after the print.
+- **A temperature that changes after the first printed move does not wait.** It is written as `M104`, so a design that
+  cools the nozzle and heats it again prints on before it is hot.
 - **It does not know whether the printer waits.** The machine state holds targets, not waits. If the start heats with `M104 S220`
   and the design states 220, there is no change to write, and nothing in the file waits for the heat. Use `M109` in the start.
 - **It refuses a temperature or a fan that the firmware would take for another one:** 215.5 °C on Marlin, which reads whole
   degrees, and a fan of 1/255 on RepRapFirmware, where `M106 S1` is full speed.
-- **It does not run the verifier.** No limit of the profile is checked, not even the build volume (planned in #441).
+- **It verifies the design, not the start and the end of the profile.** The limits of the profile, such as the build volume,
+  judge the moves of the design; a move of the start or the end that leaves the volume is not reported. The time it states
+  is that of `dry simulate`, without acceleration, heating, the start or the end.
 - **It refuses a start that it cannot follow** (F109): one that calls a Klipper macro such as `START_PRINT`, or that selects
   no tool on RepRapFirmware. Write the start in plain commands, and on RepRapFirmware put `T0` before `G28`. After a
   Klipper macro these state everything again: `SET_GCODE_OFFSET X=0 Y=0 Z=0`, `G28`, `M220 S100`, `M221 S100`.

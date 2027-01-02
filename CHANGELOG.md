@@ -10,12 +10,19 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
 ## [Unreleased]
 
 ### Added
+- **`dry compile` checks a design against the profile before it writes** and states the facts. It verifies the design
+  as `dry verify` does, with the temperatures that are in effect in the file, so a design that leaves the heating to the
+  start of the profile passes only if that start heats enough. An error, such as a move outside the build volume, writes
+  nothing and exits with 1; a warning is printed to stderr and the file is written. On success it prints the printed
+  length, filament, time and extent, and `--facts` has `time_s`. A `temperature` or `fan` after the design's last move,
+  dwell or verbatim line is named on stderr. Two of `--out`, `--ir` and `--facts` whose paths differ only in case are
+  refused on every system (#441).
 - **`dry compile` writes the nozzle temperature and the fan of a design** before the first move they hold for, on
   Klipper, Marlin and RepRapFirmware: `M109` until the design has printed, `M104` after that, and `M106`. They are
   read back at every move. A file that is not known to heat the nozzle where the design prints, primes or first
   retracts is refused and no longer written with a warning. So is a value that the firmware takes for another one,
   such as 215.5 °C on Marlin. The bed stays with the start of the profile, and cooling down with its end: what a
-  design states after its last move is not written. CI has Klipper hold the temperature and the fan of each move, for
+  design states after its last move, dwell or verbatim line is not written. CI has Klipper hold the temperature and the fan of each move, for
   the vase and a fourth design, and notice two more wrong files. `dry emit` still writes motion only, and its help
   says so (F34). In the core: `complete::in_effect`, which gives each segment without a temperature the one that the
   file has there (#440).
