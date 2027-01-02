@@ -187,7 +187,18 @@ fn what_nothing_heats_is_refused_and_a_design_that_states_its_temperature_is_hea
     std::fs::write(&design, json!({ "ops": ops }).to_string()).unwrap();
     let run = compile(&design, &cold, &out, &[]);
     assert_eq!(run.status.code(), Some(0));
-    assert!(run.stderr.is_empty());
+    // Verify's warnings about the corners of the square under this profile, its count, and nothing else.
+    let said = String::from_utf8_lossy(&run.stderr);
+    let mut corners = 0;
+    for line in said.lines().filter(|line| !line.is_empty()) {
+        if line.trim_start().starts_with("[Warning] junction-velocity") {
+            corners += 1;
+        } else {
+            let summary = line.starts_with("verify: ") && line.contains(" 0 error(s)");
+            assert!(summary, "{said}");
+        }
+    }
+    assert_eq!(corners, 3, "{said}");
     let text = read(&out);
     let at = |line: &str| text.lines().position(|l| l == line).expect(line);
     assert_eq!(at("M109 S205"), at("; design motion, written by Dry") + 1);
