@@ -491,8 +491,9 @@ enum Cmd {
     /// in effect in the file. The start and the end of the profile are not verified. An error writes nothing, exit code 1;
     /// a warning is printed and the file is written.
     ///
-    /// On success it prints the printed length, the filament, the time and the extent of the design. The time is that of
-    /// `dry simulate`: the moves at their feedrates and the dwells, without acceleration, heating, the start or the end.
+    /// On success it prints the printed length, the filament and the time of the design, and the extent of its moves that
+    /// print: travels reach further, so it is not all the room that the head needs. The time is that of `dry simulate`: the
+    /// moves at their feedrates and the dwells, without acceleration, heating, the start or the end.
     Compile {
         /// Design JSON, with its operations at `ops` or at `l1.ops`. Its `resolve_params` count before the profile.
         design: String,
