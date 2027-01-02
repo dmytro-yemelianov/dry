@@ -369,7 +369,9 @@ fn a_temperature_after_the_last_move_is_named() {
     assert_eq!(run.status.code(), Some(0), "{said}");
     let lines: Vec<_> = said.lines().collect();
     assert_eq!(lines.len(), 2, "{said}");
-    for (line, words) in lines.iter().zip(["`fan` 0", "`temperature` 0"]) {
+    // Each is found by its place in `ops`: behind the seven operations of the square.
+    let named = ["ops[7], `fan` 0", "ops[8], `temperature` 0"];
+    for (line, words) in lines.iter().zip(named) {
         assert!(line.contains(words), "{words}: {said}");
         assert!(line.contains("not written"), "{said}");
     }
