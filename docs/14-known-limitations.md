@@ -136,7 +136,14 @@ back before it writes it. What it does not do yet:
 - **It refuses a temperature or a fan that the firmware would take for another one:** 215.5 °C on Marlin, which reads whole
   degrees, and a fan of 1/255 on RepRapFirmware, where `M106 S1` is full speed.
 - **It does not refuse a cold `unretract`** (F33). A design that pushes filament with `unretract` while the nozzle is set
-  below the minimum temperature of the profile gets its file, because verify does not judge an unretract.
+  below the minimum temperature of the profile gets its file, because verify does not judge the temperature of an unretract.
+- **Its picture is of the moves, not of the print.** It is drawn from the moves that were read back, as lines without the
+  width or the height of the bead, so it shows neither gaps nor overlap between beads that lie side by side. It has two
+  views, from above and along Y; what stands behind something else in a view is not told apart from it. A move with an end
+  or a centre that the machine state does not know is not drawn, such as the first move of a design, whose start nobody
+  knows; the picture says how many there are. A move in place, such as a retraction, has no length and does not show.
+  Homing and whatever else the start does without a move are not in it. Without `--picture`, it replaces the file at
+  `OUT` with the extension `svg`.
 - **It verifies the design, not the start and the end of the profile.** The limits of the profile, such as the build volume,
   judge the moves of the design; a move of the start or the end that leaves the volume is not reported. The time it states
   is that of `dry simulate`, without acceleration, heating, the start or the end.

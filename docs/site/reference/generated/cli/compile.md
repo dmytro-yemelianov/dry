@@ -15,6 +15,8 @@ The nozzle temperature and the fan of the design are written before the first mo
 
 The design is also verified against the limits of the profile, as `dry verify` does, with the temperatures that are in effect in the file. The start and the end of the profile are not verified. An error writes nothing, exit code 1; a warning is printed and the file is written.
 
+It also draws a picture of what the written file will draw, from above and from the side, out of the moves that were read back. A file that stands at the path of the picture is replaced.
+
 On success it prints the printed length, the filament and the time of the design, and the extent of its moves that print: travels reach further, so it is not all the room that the head needs. The time is that of `dry simulate`: the moves at their feedrates and the dwells, without acceleration, heating, the start or the end.
 
 Usage: dry compile [OPTIONS] --profile <PROFILE> --out <OUT> <DESIGN>
@@ -35,6 +37,12 @@ Options:
 
       --facts <FACTS>
           Also write here, as JSON, what was read back from the file (length, filament and extents) and the time
+
+      --picture <PICTURE>
+          Where to draw the picture of the file, an SVG [default: OUT with the extension `svg`]
+
+      --no-picture
+          Draw no picture
 
   -h, --help
           Print help (see a summary with '-h')

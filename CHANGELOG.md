@@ -10,6 +10,12 @@ profile/report contracts version independently (see `docs/10-dry-ir-v0-spec.md` 
 ## [Unreleased]
 
 ### Added
+- **`dry compile` draws a picture of what the written file will draw:** one SVG with a view from above and one from
+  the side, out of the moves that were read back from the file, with arcs drawn round. Printing moves are solid, and a
+  line printed twice is darker; moves without filament are dashed; the start and the end sequences have their own colour.
+  It goes to `OUT` with the extension `svg`, or to `--picture PATH`, and `--no-picture` draws none. A picture is written
+  by default, so a file that stands at that path is replaced, and `-o part.svg` is refused without `--no-picture`. In the
+  core: `FileMove::turn`, the arc of a move as it was read (#442).
 - **`dry compile` checks a design against the profile before it writes** and states the facts. It verifies the design
   as `dry verify` does, with the temperatures that are in effect in the file, so a design that leaves the heating to the
   start of the profile passes only if that start heats enough. An error, such as a move outside the build volume, writes

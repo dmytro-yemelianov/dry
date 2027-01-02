@@ -323,6 +323,51 @@ fn a_printing_arc_reads_back() {
 }
 
 #[test]
+fn the_moves_of_a_file_carry_their_arcs() {
+    let design: Design = serde_json::from_str(&read("conformance/stage1/arc.json")).unwrap();
+    let circle = resolve_checked(&design, &ResolveParams::default()).unwrap();
+    for flavor in FIRMWARES {
+        let f = complete_file(&circle, &warm(flavor)).unwrap();
+        let design = f.design_lines.0..=f.design_lines.1;
+        let (printing, others): (Vec<_>, Vec<_>) = f
+            .moves
+            .iter()
+            .partition(|one| design.contains(&one.line) && one.filament > Some(0.0));
+        assert_eq!(printing.len(), 4, "{flavor}");
+        for one in printing {
+            let turn = one.turn.as_ref().expect("a printing move is an arc");
+            assert!(!turn.clockwise, "{flavor}");
+            for n in 0..2 {
+                // The start and the way to the centre are each a written number.
+                let centre = one.start[n].unwrap() + turn.to_centre[n].unwrap();
+                assert!((centre - 100.0).abs() <= 2.0 * ROUNDING, "{flavor}");
+            }
+        }
+        assert!(others.iter().all(|one| one.turn.is_none()), "{flavor}");
+
+        let square = complete_file(&ir("square"), &warm(flavor)).unwrap();
+        assert!(square.moves.iter().all(|one| one.turn.is_none()));
+    }
+}
+
+#[test]
+fn an_arc_of_the_start_says_what_is_known_of_it() {
+    let turn = |plane, arc| {
+        let start = ["T0", "G28", "G90", "G1 X10 Y10 Z5 F3000", plane, arc, "G17"];
+        let f = complete_file(&ir("square"), &heated_start(profile("duet"), &start)).unwrap();
+        let mut turns = f.moves.into_iter().filter_map(|one| one.turn);
+        let turn = turns.next().expect("the start has an arc");
+        assert_eq!(turns.next(), None);
+        (turn.clockwise, turn.to_centre)
+    };
+    let known = [Some(2.0), Some(-1.0)];
+    assert_eq!(turn("G17", "G2 X14 Y8 I2 J-1"), (true, known));
+    assert_eq!(turn("G17", "G3 X14 Y8 I2 J-1"), (false, known));
+    // The centre of an arc in another plane is not one in XY.
+    assert_eq!(turn("G18", "G2 X14 Z5 I2 K0"), (true, [None; 2]));
+}
+
+#[test]
 fn the_extents_of_an_arc_are_those_of_its_curve() {
     let facts = |end, clockwise| {
         let tp = design_ir(&[extruder_on(), to(10.0, 0.0), arc(end, clockwise)]);

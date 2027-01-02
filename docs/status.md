@@ -7,9 +7,9 @@ At most 60 lines. How to work: [workflow.md](workflow.md).
 **Product (owner, 2027-01-01):** a toolpath compiler: a design written as code becomes the program for one machine.
 [00-vision-and-scope.md](00-vision-and-scope.md) says what it is and what comes first.
 
-**Goal:** the six points of stage 1 there, each computed by a script in CI. `dry compile` writes start, motion,
-nozzle temperature, fan and end and reads them back; no limit of the profile is checked yet. [metrics.md](metrics.md) and [plan.md](plan.md) still count the
-defects and the suspended plan of the repairs.
+**Goal:** the six points of stage 1 there, each computed by a script in CI. `dry compile` checks a design against the
+limits of the profile, writes start, motion, nozzle temperature, fan and end, reads them back, and draws a picture from
+the file. [metrics.md](metrics.md) and [plan.md](plan.md) still count the defects and the suspended plan of the repairs.
 
 | Card | What | State |
 |---|---|---|
@@ -24,8 +24,8 @@ defects and the suspended plan of the repairs.
 | #439 | Klipper executes what `compile` wrote | done, #446 |
 | #440 | Nozzle temperature and fan are written (F34) | done, #448 |
 | #441 | `compile` checks a design against the profile | done, #451 |
-| #442 | A picture drawn from the file | next |
-| #443 | The gates of stage 1 are computed | waits |
+| #442 | A picture drawn from the file | done, #452 |
+| #443 | The gates of stage 1 are computed | next |
 | #449 | The plan page shows stage 1 and what waits | waits |
 | #450 | The card tools stop guessing: the pull request number, and a machine that is not ready | waits |
 

@@ -436,3 +436,201 @@ fn a_warning_is_printed_and_the_file_is_written() {
     assert!(!String::from_utf8_lossy(&run.stdout).contains("Warning"));
     assert!(out.exists());
 }
+
+/// The drawn moves of the view from above: the class and the number of points of each.
+fn drawn(svg: &str) -> Vec<(String, usize)> {
+    let above = svg.split_once("<g id=\"above\"").expect("a view").1;
+    let above = above.split_once("</g>").unwrap().0;
+    above
+        .lines()
+        .filter_map(|line| line.strip_prefix("<polyline class=\""))
+        .map(|line| {
+            let (class, rest) = line.split_once('"').unwrap();
+            let points = rest.split_once("points=\"").unwrap().1;
+            let points = points.split_once('"').unwrap().0;
+            (class.to_string(), points.split(' ').count())
+        })
+        .collect()
+}
+
+fn solid(svg: &str) -> Vec<(String, usize)> {
+    let mut drawn = drawn(svg);
+    drawn.retain(|(class, _)| class == "print");
+    drawn
+}
+
+#[test]
+fn compile_draws_a_picture_next_to_the_file() {
+    let dir = folder("picture");
+    for flavor in ["klipper", "marlin", "duet"] {
+        let mut profile: Value = serde_json::from_str(&read(&repo(PROFILE))).unwrap();
+        profile["firmware"]["flavor"] = json!(flavor);
+        if flavor == "duet" {
+            profile["start_gcode"] = json!(["T0", "G28", "M140 S60", "M109 S220", "M190 S60"]);
+        }
+        let path = dir.join("profile.json");
+        std::fs::write(&path, profile.to_string()).unwrap();
+        // OUT without an extension gets one.
+        for (name, picture) in [("o.gcode", "o.svg"), ("bare", "bare.svg")] {
+            let (out, ir) = (dir.join(name), dir.join("i.json"));
+            let run = compile(&repo(SQUARE), &path, &out, &["--ir", ir.to_str().unwrap()]);
+            let said = String::from_utf8_lossy(&run.stderr);
+            assert_eq!(run.status.code(), Some(0), "{flavor}: {said}");
+            let ir: Value = serde_json::from_str(&read(&ir)).unwrap();
+            let printing = ir["segments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|s| s["filament"].as_f64().unwrap() > 0.0 && s["start"] != s["end"])
+                .count();
+            assert_eq!(printing, 4);
+            let svg = read(&dir.join(picture));
+            assert_eq!(solid(&svg).len(), printing, "{flavor}: {svg}");
+        }
+    }
+    assert!(!std::fs::read_dir(&dir).unwrap().any(|file| file
+        .unwrap()
+        .path()
+        .to_str()
+        .unwrap()
+        .contains("partial")));
+}
+
+#[test]
+fn the_picture_goes_where_it_is_asked_and_is_the_same_each_time() {
+    let dir = folder("picture-path");
+    let (out, one, two) = (dir.join("o.gcode"), dir.join("one.svg"), dir.join("two"));
+    for picture in [&one, &two] {
+        let more = ["--picture", picture.to_str().unwrap()];
+        let run = compile(&repo(SQUARE), &repo(PROFILE), &out, &more);
+        assert_eq!(run.status.code(), Some(0));
+    }
+    assert_eq!(read(&one), read(&two));
+    assert!(!dir.join("o.svg").exists());
+}
+
+#[test]
+fn no_picture_when_asked() {
+    let dir = folder("no-picture");
+    let out = dir.join("o.gcode");
+    let run = compile(&repo(SQUARE), &repo(PROFILE), &out, &["--no-picture"]);
+    assert_eq!(run.status.code(), Some(0));
+    assert!(out.exists() && !dir.join("o.svg").exists());
+
+    let picture = dir.join("p.svg");
+    let more = ["--no-picture", "--picture", picture.to_str().unwrap()];
+    let run = compile(&repo(SQUARE), &repo(PROFILE), &dir.join("q.gcode"), &more);
+    assert_eq!(run.status.code(), Some(2));
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+    // Without a picture, OUT may end in svg.
+    let out = dir.join("part.svg");
+    let run = compile(&repo(SQUARE), &repo(PROFILE), &out, &["--no-picture"]);
+    assert_eq!(run.status.code(), Some(0));
+    assert!(read(&out).ends_with("M84\n"));
+}
+
+#[test]
+fn the_picture_of_arcs_is_round() {
+    let dir = folder("picture-arcs");
+    let out = dir.join("o.gcode");
+    let run = compile(
+        &repo("conformance/stage1/arc.json"),
+        &repo(PROFILE),
+        &out,
+        &[],
+    );
+    assert_eq!(run.status.code(), Some(0));
+    let solid = solid(&read(&dir.join("o.svg")));
+    assert_eq!(solid.len(), 4, "{solid:?}");
+    assert!(solid.iter().all(|(_, points)| *points > 2), "{solid:?}");
+}
+
+#[test]
+fn a_picture_path_that_is_another_output_is_refused() {
+    let dir = folder("picture-same");
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_string();
+    let (ir, facts) = (path("I.json"), path("o.svg"));
+    let cases: [(&str, Vec<&str>); 5] = [
+        ("part.svg", vec![]),
+        ("part.SVG", vec![]),
+        ("o.gcode", vec!["--facts", &facts]),
+        ("o.gcode", vec!["--picture", "O"]),
+        ("o.gcode", vec!["--ir", &ir, "--picture", "I"]),
+    ];
+    for (out, mut more) in cases {
+        let same = match more.last() {
+            Some(&"O") => Some(path("O.GCODE")),
+            Some(&"I") => Some(path("i.json")),
+            _ => None,
+        };
+        if let Some(same) = &same {
+            *more.last_mut().unwrap() = same;
+        }
+        let run = compile(&repo(SQUARE), &repo(PROFILE), &dir.join(out), &more);
+        let said = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.code(), Some(2), "{out} {more:?}: {said}");
+        assert!(said.contains("the same file"), "{said}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn a_failed_compile_leaves_no_picture() {
+    let dir = folder("picture-failed");
+    let design = square_outside(&dir);
+    let out = dir.join("o.gcode");
+    let run = compile(&design, &repo(PROFILE), &out, &[]);
+    assert_eq!(run.status.code(), Some(1));
+    assert!(!dir.join("o.svg").exists() && !out.exists());
+
+    std::fs::write(dir.join("o.svg"), "old").unwrap();
+    // Refused by verify, and refused because the file cannot be complete.
+    let mut profile: Value = serde_json::from_str(&read(&repo(PROFILE))).unwrap();
+    profile["start_gcode"] = json!("START_PRINT BED=60");
+    let macros = dir.join("profile.json");
+    std::fs::write(&macros, profile.to_string()).unwrap();
+    for (design, profile) in [(design, repo(PROFILE)), (repo(SQUARE), macros)] {
+        let run = compile(&design, &profile, &out, &[]);
+        assert_eq!(run.status.code(), Some(1));
+        assert_eq!(read(&dir.join("o.svg")), "old");
+        assert!(!dir.join("o.svg.dry-partial").exists());
+    }
+}
+
+#[test]
+fn the_picture_states_the_extents_of_the_facts() {
+    let dir = folder("picture-extents");
+    // A circle of four arcs of radius 60 about (100, 100), none of which ends where the circle is furthest.
+    let at = |quarter: u32| {
+        let (sin, cos) = (7.5 + 90.0 * f64::from(quarter)).to_radians().sin_cos();
+        (100.0 + 60.0 * cos, 100.0 + 60.0 * sin)
+    };
+    let mut ops = vec![
+        json!({"op": "geometry", "width": 0.45, "height": 0.2}),
+        json!({"op": "extruder", "on": false}),
+        json!({"op": "move", "x": at(0).0, "y": at(0).1, "z": 0.2}),
+        json!({"op": "extruder", "on": true}),
+    ];
+    ops.extend((1..=4).map(|quarter| {
+        let (x, y) = at(quarter);
+        json!({"op": "arc", "cx": 100.0, "cy": 100.0, "x": x, "y": y, "z": 0.2, "clockwise": false})
+    }));
+    let (out, facts) = (dir.join("o.gcode"), dir.join("f.json"));
+    let more = ["--facts", facts.to_str().unwrap()];
+    let run = compile(&design_of(&dir, &ops), &repo(PROFILE), &out, &more);
+    let said = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(0), "{said}");
+    let facts: Value = serde_json::from_str(&read(&facts)).unwrap();
+    let of = |axis: &str| {
+        let [lo, hi] = [0, 1].map(|n| facts["extents"][axis][n].as_f64().unwrap());
+        format!("{} {lo:.2} to {hi:.2}", axis.to_uppercase())
+    };
+    let svg = read(&dir.join("o.svg"));
+    let stated: Vec<_> = svg
+        .lines()
+        .filter_map(|line| line.split_once(">prints ")?.1.strip_suffix(" mm</text>"))
+        .collect();
+    let wanted = [("x", "y"), ("x", "z")].map(|(a, b)| format!("{}, {}", of(a), of(b)));
+    assert_eq!(stated, wanted);
+}
