@@ -26,8 +26,8 @@ The state of stage 1 is what `python3 tools/stage1_gates.py target/debug/dry` pr
 | #440 | Nozzle temperature and fan are written (F34) | done, #448 |
 | #441 | `compile` checks a design against the profile | done, #451 |
 | #442 | A picture drawn from the file | done, #452 |
-| #443 | The gates of stage 1 are computed | next |
-| #449 | The plan page shows stage 1 and what waits | waits |
+| #443 | The gates of stage 1 are computed | done, #453 |
+| #449 | The plan page shows stage 1 and what waits | next |
 | #450 | The card tools stop guessing: the pull request number, and a machine that is not ready | waits |
 
 **The order of the work** (owner, 2027-01-01): stage 1, by [the plan for a complete file](superpowers/plans/2027-01-01-complete-file.md)
