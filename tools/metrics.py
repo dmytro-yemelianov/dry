@@ -5,7 +5,8 @@
   tools/metrics.py report    print the figures
   tools/metrics.py write     regenerate docs/metrics.md and docs/plan.md
   tools/metrics.py check     fail when the pages, the plan, the records or the board do not agree (runs in CI)
-  tools/metrics.py collect   refresh docs/metrics/github.json from GitHub (needs gh and a fetched main; the only network step)
+  tools/metrics.py collect   refresh docs/metrics/github.json from GitHub, and write into records.json the numbers that
+                             cards did not know (needs gh and a fetched main; the only network step)
 
 Every figure comes from files in the repository: docs/findings.md, docs/status.md, docs/system.md, the slicer corpus
 manifest, tools/stage1_gates.py (which gates are built), docs/metrics/records.json (one entry a card) and
@@ -362,7 +363,8 @@ def problems(d):
     recorded = [(c["issue"], c["pr"]) for c in d["cards"]]
     unnumbered = [i for i, p in recorded if p is None]
     if len(unnumbered) > 1:   # one is the card of this very pull request
-        out.append(f"cards {', '.join(f'#{i}' for i in unnumbered)} have no pull request number and only one may: run tools/metrics.py collect")
+        out.append(f"cards {', '.join(f'#{i}' for i in unnumbered)} have no pull request number and only one may: run tools/metrics.py collect, "
+                   f"and type into {RECORDS} the number of one that it does not find")
     out += [f"#{p} is the pull request of two cards" for p in sorted({p for i, p in set(recorded) if p and len({j for j, q in recorded if q == p}) > 1})]
     out += [f"card #{i} is recorded twice for {f'#{p}' if p else 'no number'}" for i, p in sorted(set(recorded), key=lambda r: (r[0], r[1] or 0))
             if recorded.count((i, p)) > 1]
@@ -652,12 +654,15 @@ def latest_run(runs):
 
 
 def closed_by(issue, taken):
-    """The merged pull request of this repository that closed the issue, or None. `taken`: those that records of the issue name."""
-    said = gh("issue", "view", str(issue), "--json", "closedByPullRequestsReferences,url")
+    """The merged pull request of this repository that closed the issue, or None, as for an open issue. Of those that name
+    the issue it is the last one merged by the time it was closed. `taken`: those that records of the issue name."""
+    said = gh("issue", "view", str(issue), "--json", "closedByPullRequestsReferences,url,closedAt")
+    if not said["closedAt"]:
+        return None
     here = said["url"].rsplit("/issues/", 1)[0] + "/pull/"   # a pull request of another repository may close it too
-    return max((p["number"] for p in said["closedByPullRequestsReferences"]
-                if p["url"].startswith(here) and p["number"] not in taken
-                and gh("pr", "view", str(p["number"]), "--json", "mergedAt")["mergedAt"]), default=None)
+    merged = [(gh("pr", "view", str(p["number"]), "--json", "mergedAt")["mergedAt"], p["number"])
+              for p in said["closedByPullRequestsReferences"] if p["url"].startswith(here) and p["number"] not in taken]
+    return max(((at, number) for at, number in merged if at and at <= said["closedAt"]), default=(None, None))[1]
 
 
 def with_numbers(text, found):
@@ -670,7 +675,8 @@ def with_numbers(text, found):
 
 
 def collect(cards, known):
-    """-> the new github.json. A card of `cards` without a number gets it, when a merged pull request closed its issue."""
+    """-> the new github.json. A card of `cards` without a number gets it, when a merged pull request closed its issue.
+    `main` writes records.json before github.json: after a write that failed between them, collect again."""
     api = API
     for c in cards:
         if c["pr"] is None:

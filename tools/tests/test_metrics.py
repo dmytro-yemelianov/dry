@@ -785,6 +785,37 @@ class Numbers(unittest.TestCase):
         d["github"]["pull_requests"]["11"]["full_checks"]["not_ready"] = 1
         self.assertIn("| 0 | 4, 2 passed, 1 on a machine that was not ready |", metrics.render(d))
 
+    def closed(self, closed_at, merged):
+        """`metrics.gh` for an issue closed at `closed_at`, named by the pull requests of `merged`, {number: when}."""
+        def gh(*args):
+            if args[:2] == ("issue", "view"):
+                self.assertIn("closedAt", args[4].split(","))
+                return {"url": "u/issues/1", "closedAt": closed_at,
+                        "closedByPullRequestsReferences": [{"number": n, "url": f"u/pull/{n}"} for n in merged]}
+            return {"mergedAt": merged[int(args[2])]}
+        real, metrics.gh = metrics.gh, gh
+        self.addCleanup(setattr, metrics, "gh", real)
+
+    def test_the_pull_request_that_closed_the_issue_is_the_last_merged_by_then(self):
+        # neither the lowest number nor the highest: 30 closed the issue, 20 was merged before it, 40 long after
+        self.closed("2026-08-01T20:10:42Z", {20: "2026-07-01T00:00:00Z", 30: "2026-08-01T20:10:41Z", 40: "2026-09-04T06:57:59Z"})
+        self.assertEqual(metrics.closed_by(1, set()), 30)
+        self.assertEqual(metrics.closed_by(1, {30}), 20)   # another record of the issue holds 30
+        self.closed("2026-08-01T20:10:42Z", {40: "2026-09-04T06:57:59Z"})
+        self.assertIsNone(metrics.closed_by(1, set()))
+
+    def test_an_open_issue_has_no_closing_pull_request(self):
+        self.closed(None, {30: "2026-08-01T20:10:41Z"})
+        self.assertIsNone(metrics.closed_by(1, set()))
+
+    def test_a_number_goes_into_one_line_only(self):
+        line = '{"issue": 12, "pr": null, "escaped": []}'
+        self.assertEqual(metrics.with_numbers(f"{line}\n{line}\n", {12: 13}), line.replace("null", "13") + f"\n{line}\n")
+
+    def test_a_number_that_cannot_be_written_is_an_error(self):
+        with self.assertRaisesRegex(RuntimeError, "type it there"):
+            metrics.with_numbers('{"pr": null, "issue": 12}', {12: 13})
+
     def test_collect_fills_in_the_number(self):
         repo = "https://github.com/o/r"
         refs = {12: [(repo, 13), (repo, 15), ("https://github.com/o/other", 99)],   # 15 is open, 99 is not of here
@@ -845,6 +876,12 @@ class Messages(unittest.TestCase):
         collect = metrics.collect
         self.addCleanup(setattr, metrics, "collect", collect)
         metrics.collect = lambda cards, known: metrics.built_at("c" * 40)
+        tmp = tempfile.TemporaryDirectory()   # a `collect` that does not fail writes its files
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(setattr, metrics, "ROOT", metrics.ROOT)
+        metrics.ROOT = Path(tmp.name)
+        (metrics.ROOT / metrics.RECORDS).parent.mkdir(parents=True)
+        (metrics.ROOT / metrics.RECORDS).write_text('{"cards": []}')
         for run, said in ((hangs, "git ls-tree: no answer"), (broken, "tools/stage1_gates.py at cccccccccccc cannot be read")):
             metrics.subprocess.run = run
             with redirect_stderr(io.StringIO()) as err:

@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -431,8 +432,12 @@ class Commands(unittest.TestCase):
             setattr(card, name, getattr(fresh, name))
         self.assertGreater(card.free_bytes(self.repo), 0)
         self.assertEqual(card.load_now()[1], os.cpu_count())
-        real = os.getloadavg
-        self.addCleanup(setattr, os, "getloadavg", real)
+        real = os.getloadavg, card.shutil.disk_usage
+        self.addCleanup(lambda: (setattr(os, "getloadavg", real[0]), setattr(card.shutil, "disk_usage", real[1])))
+        os.getloadavg = lambda: (1.0, 5.0, 15.0)
+        self.assertEqual(card.load_now()[0], 1.0)   # of the last minute
+        card.shutil.disk_usage = lambda path: shutil._ntuple_diskusage(total=3, used=2, free=1)
+        self.assertEqual(card.free_bytes(self.repo), 1)
 
         def none():
             raise OSError("no load average")
@@ -485,6 +490,66 @@ class Commands(unittest.TestCase):
             log = self.checked(output, code)
             self.run_card("check")
         self.assertEqual([x.get("disk_full") for x in self.lines(log)], [True, True, None, None])
+
+    def test_a_full_disk_is_found_in_the_log_of_a_failed_step(self):
+        full, gone = self.repo.parent / "step-03.log", self.repo.parent / "gone.log"
+        full.write_text("error: [Errno 28] No space left on device\n" + "more\n" * 30)
+        summary = "FAIL     3s  formal: mutations (format, run early)\n\nFAIL  formal: mutations (format, run early)  ({})\n    more"
+        log = self.checked(summary.format(full), 1)
+        self.run_card("check")
+        self.checked(summary.format(gone), 1)
+        self.assertEqual(self.run_card("check")[0], 1)
+        full.write_text("more\n")
+        self.checked(summary.format(full), 1)
+        self.run_card("check")
+        self.assertEqual([x.get("disk_full") for x in self.lines(log)], [True, None, None])
+
+    def held_by_main(self):
+        """Main holds card #1 without a number: it is merged and nothing has collected since."""
+        (self.repo / card.metrics.RECORDS).write_text(self.UNNUMBERED)
+        self.git("commit", "-q", "-am", "merged"); self.git("push", "-q", "origin", "HEAD:main")
+
+    def test_merge_refuses_a_record_that_main_already_holds(self):
+        self.held_by_main()
+        self.started()
+        for body in ("Fixes #1", "Closes #2\n\nFixes #1"):
+            self.pr["body"] = body
+            code, text = self.merge()
+            self.assertEqual(code, 1, text)
+            self.assertIn(f"it has no entry in {card.metrics.RECORDS}", text)
+        self.assertEqual({c[2] for c in self.calls}, {"view"})
+
+    def test_merge_accepts_the_next_card_beside_a_record_that_main_holds(self):
+        for old in ("null", "9"):   # the next card's collect brought the number, or could not yet
+            with self.subTest(old):
+                self.setUp()
+                self.held_by_main()
+                self.started(f'{{"cards": [{{"issue": 1, "pr": {old}}}, {{"issue": 2, "pr": null}}]}}')
+                self.pr["body"] = "Closes #2"
+                code, text = self.merge()
+                self.assertEqual(code, 0, text)
+
+    def test_merge_asks_main_as_it_is_on_origin(self):
+        self.started()
+        self.pr["body"] = "Closes #1"
+        other = self.repo.parent / "other"   # main moved on origin after this clone last saw it
+        self.git("clone", "-q", str(self.repo.parent / "origin"), str(other), cwd=self.repo.parent)
+        (other / card.metrics.RECORDS).write_text(self.UNNUMBERED)
+        self.git("commit", "-q", "-am", "merged", cwd=other); self.git("push", "-q", "origin", "HEAD:main", cwd=other)
+        branch = self.repo.parent / "repo-wt-x"
+        (branch / card.metrics.RECORDS).write_text(self.UNNUMBERED)
+        self.git("commit", "-q", "-am", "c", cwd=branch); self.git("push", "-q", "origin", "card/1-x", cwd=branch)
+        self.pr["headRefOid"] = self.git("rev-parse", "HEAD", cwd=branch)
+        self.assertEqual(self.merge()[0], 1)
+
+    def test_a_line_with_a_machine_that_is_null_cannot_be_read(self):
+        tree = self.started()
+        log = Path(self.git("rev-parse", "--path-format=absolute", "--git-dir", cwd=tree)) / "card-checks.jsonl"
+        log.write_text(json.dumps({"branch": "card/1-x", "result": "passed", "machine": None}) + "\n")
+        code, text = self.merge()
+        self.assertEqual(code, 0, text)
+        self.assertIn("line 1 cannot be read", text)
+        self.assertIn("Full-checks: 1, 0 passed", next(c for c in self.calls if c[2] == "edit")[-1])
 
     def test_the_line_of_the_merge_counts_the_machine(self):
         tree = self.started()

@@ -130,9 +130,10 @@ def may_merge(pr, accepted, recorded):
     return why
 
 
-def has_record(cards, n, body):
-    """A record names this pull request, or names no number and is of an issue that the description closes."""
-    closed = {int(i) for i in re.findall(CLOSES, body)}
+def has_record(cards, main, n, body):
+    """A record of `cards` names this pull request, or names no number and is of an issue that the description closes.
+    One that main holds without a number is of a pull request merged before, and does not count."""
+    closed = {int(i) for i in re.findall(CLOSES, body)} - {c["issue"] for c in main if c["pr"] is None}
     return any(c["pr"] == n or (c["pr"] is None and c["issue"] in closed) for c in cards)
 
 
@@ -205,6 +206,21 @@ def ready_machine(minutes, anyway):
         time.sleep(min(ASK_AGAIN, left))
 
 
+def disk_was_full(lines):
+    """Whether what `check_all.py` printed, or the full log of a step it names as failed, says so. It prints only the
+    end of such a log."""
+    said = "No space left on device"
+    if any(said in x for x in lines):
+        return True
+    for name in (m[1] for x in lines if (m := re.fullmatch(r"FAIL  .*  \((.+\.log)\)", x))):
+        try:
+            if said in Path(name).read_text(encoding="utf-8", errors="replace"):
+                return True
+        except OSError:   # the log is gone
+            pass
+    return False
+
+
 def check(a):
     figures = ready_machine(a.wait, a.anyway)   # a refused start is no run: nothing is written
     gitdir = git_dir(ROOT)
@@ -224,7 +240,7 @@ def check(a):
         else:
             result = "passed" if any(x.startswith("check_all: stamp written") for x in lines) else "no-stamp"
         first = next((re.sub(r"^FAIL\s+(\d+s\s+)?", "", x) for x in lines if x.startswith("FAIL")), None)
-        if result != "passed" and any("No space left on device" in x for x in lines):
+        if result != "passed" and disk_was_full(lines):
             line["disk_full"] = True
         with open(gitdir / CHECKS, "a+b") as f:
             if f.seek(0, os.SEEK_END):
@@ -302,7 +318,7 @@ def full_checks(branch):
             run = json.loads(text)
             mine, result = run["branch"] == branch, run["result"]
             not_ready = bool(run.get("disk_full") or run.get("machine", {}).get("anyway"))
-        except (ValueError, KeyError, TypeError):   # half written: whose it was is not known, so it is counted
+        except (ValueError, KeyError, TypeError, AttributeError):   # half written: whose it was is not known, so it is counted
             print(f"card: {log} line {n} cannot be read; counted as a run without a pass", file=sys.stderr)
             mine, result, not_ready = True, "unreadable", False
         if mine and result != "error":
@@ -315,12 +331,13 @@ def full_checks(branch):
 def merge(a):
     try:
         pr = pull_request(a.pr)
-        out("git", "fetch", "-q", "origin", pr["headRefName"])
-        cards = json.loads(out("git", "show", f"{pr['headRefOid']}:{metrics.RECORDS}"))["cards"]
+        out("git", "fetch", "-q", "origin", "main", pr["headRefName"])
+        cards, main_cards = (json.loads(out("git", "show", f"{at}:{metrics.RECORDS}"))["cards"]
+                             for at in (pr["headRefOid"], "origin/main"))
         counted = full_checks(pr["headRefName"])
     except RuntimeError as e:
         raise RuntimeError(f"#{a.pr}: nothing was changed: {e}")
-    why = may_merge(pr, a.accepted, has_record(cards, a.pr, pr["body"]))
+    why = may_merge(pr, a.accepted, has_record(cards, main_cards, a.pr, pr["body"]))
     if a.rounds < 1:
         why.append("--rounds counts the accepting review too, so it is at least 1")
     if why:
