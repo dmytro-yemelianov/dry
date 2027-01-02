@@ -28,6 +28,7 @@
   {"issue": 441, "pr": 451, "escaped": []},
   {"issue": 442, "pr": 452, "escaped": []},
   {"issue": 443, "pr": 453, "escaped": []},
-  {"issue": 449, "pr": 454, "escaped": []}
+  {"issue": 449, "pr": 454, "escaped": []},
+  {"issue": 450, "pr": null, "escaped": []}
  ]
 }

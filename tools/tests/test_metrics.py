@@ -593,6 +593,14 @@ class Gates(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "git fetch origin main"):
             metrics.built_at("0" * 40)
 
+    def test_built_of_sees_gates_with_a_type_annotation(self):
+        self.assertEqual(metrics.built_of("GATES: tuple = ((1, 'a', True), (2, 'b', False))\n"), [1])
+        self.assertEqual(metrics.built_of("GATES: tuple\n"), [])
+
+    def test_a_run_that_could_not_start_is_passed_over(self):
+        runs = [{"id": 0, "conclusion": "startup_failure"}, {"id": 1, "conclusion": "failure"}]
+        self.assertEqual(metrics.latest_run(runs)["id"], 1)
+
     def test_a_cancelled_run_is_passed_over(self):
         runs = [{"id": i, "conclusion": c} for i, c in enumerate(("cancelled", "failure", "success"))]
         self.assertEqual(metrics.latest_run(runs)["id"], 1)
@@ -718,6 +726,170 @@ class Gh(unittest.TestCase):
             metrics.gh("api", "x")
 
 
+class Numbers(unittest.TestCase):
+    """A card does not know the number of its own pull request: its record holds null until the next card collects."""
+
+    def unnumbered(self):
+        """Card #12 is done in this very pull request: no number on the board, null in the record."""
+        d = data()
+        d["board"][1].update(state="done", pr=None)
+        d["cards"].append({"issue": 12, "pr": None, "escaped": []})
+        return d
+
+    def test_one_record_without_a_number_is_accepted(self):
+        d = self.unnumbered()
+        self.assertEqual(metrics.problems(d), [])
+        again = data()
+        again["cards"].append({"issue": 10, "pr": None, "escaped": []})   # a second pull request of a recorded issue
+        self.assertEqual(metrics.problems(again), [])
+        self.assertIn("| #12 | not known yet |  | not known |", metrics.render(d))
+        self.assertEqual(figure(d, "Cards not in")[0], "card #12 (pull request not known yet)")
+        self.assertNotIn("None", metrics.render(d) + metrics.render_plan(d))
+        d["cards"].append({"issue": 20, "pr": 20})   # an earlier card that was not collected is still refused
+        self.assertEqual(metrics.problems(d), [f"{metrics.GITHUB} lacks #20, card #12: run tools/metrics.py collect"])
+
+    def test_two_records_without_a_number_are_a_problem(self):
+        d = self.unnumbered()
+        d["cards"].append({"issue": 14, "pr": None})
+        self.assertEqual(metrics.problems(d),
+                         ["cards #12, #14 have no pull request number and only one may: run tools/metrics.py collect, "
+                          f"and type into {metrics.RECORDS} the number of one that it does not find"])
+
+    def test_a_done_row_needs_a_record_not_a_number(self):
+        d = data()
+        d["board"][0].update(pr=None)
+        self.assertEqual(metrics.problems(d), [])
+        d["cards"][0]["issue"] = 9
+        self.assertEqual(metrics.problems(d), [f"card #10 is done but has no entry in {metrics.RECORDS}"])
+        d = self.unnumbered()
+        d["board"][1]["pr"] = 13   # a row that gives a number must give the record's
+        self.assertEqual(metrics.problems(d), [f"card #12 (#13) is done but has no entry in {metrics.RECORDS}"])
+
+    def test_a_finding_is_fixed_with_the_number_of_its_card(self):
+        d = self.unnumbered()
+        d["engine_model"]["known"] = {}
+        for note, good in (("fixed, #12", True), ("fixed, #10", False), ("fixed, #11", False), ("fixed, #14", False)):
+            d["findings"][0].update(state="fixed", note=note)   # #10 and its #11 only measured
+            self.assertEqual([p for p in metrics.problems(d) if p.startswith("F1 ")] == [], good, note)
+        d["plan"]["steps"][1]["cards"], d["cards"] = [12], d["cards"][:1]   # no record of #12: nothing of it counts
+        d["findings"][0].update(note="fixed, #12")
+        self.assertTrue(any(p.startswith("F1 is in the plan") for p in metrics.problems(d)))
+
+    def test_full_checks_reads_both_forms(self):
+        for body, want in (("Full-checks: 4, 2 passed\n", {"run": 4, "passed": 2}),
+                           ("Full-checks: 4, 2 passed, 1 on a machine that was not ready\r\n", {"run": 4, "passed": 2, "not_ready": 1}),
+                           ("Full-checks: 4, 2 passed, 1 on a slow machine\n", None)):
+            self.assertEqual(metrics.full_checks(body), want, body)
+        d = data()
+        d["github"]["pull_requests"]["11"]["full_checks"] = {"run": 4, "passed": 2}
+        self.assertIn("| 0 | 4, 2 passed |", metrics.render(d))
+        d["github"]["pull_requests"]["11"]["full_checks"]["not_ready"] = 1
+        self.assertIn("| 0 | 4, 2 passed, 1 on a machine that was not ready |", metrics.render(d))
+
+    def closed(self, closed_at, merged):
+        """`metrics.gh` for an issue closed at `closed_at`, named by the pull requests of `merged`, {number: when}."""
+        def gh(*args):
+            if args[:2] == ("issue", "view"):
+                self.assertIn("closedAt", args[4].split(","))
+                return {"url": "u/issues/1", "closedAt": closed_at,
+                        "closedByPullRequestsReferences": [{"number": n, "url": f"u/pull/{n}"} for n in merged]}
+            return {"mergedAt": merged[int(args[2])]}
+        real, metrics.gh = metrics.gh, gh
+        self.addCleanup(setattr, metrics, "gh", real)
+
+    def test_the_pull_request_that_closed_the_issue_is_the_last_merged_by_then(self):
+        # neither the lowest number nor the highest: 30 closed the issue, 20 was merged before it, 40 long after
+        self.closed("2026-08-01T20:10:42Z", {20: "2026-07-01T00:00:00Z", 30: "2026-08-01T20:10:41Z", 40: "2026-09-04T06:57:59Z"})
+        self.assertEqual(metrics.closed_by(1, set()), 30)
+        self.assertEqual(metrics.closed_by(1, {30}), 20)   # another record of the issue holds 30
+        self.closed("2026-08-01T20:10:42Z", {40: "2026-09-04T06:57:59Z"})
+        self.assertIsNone(metrics.closed_by(1, set()))
+
+    def test_an_open_issue_has_no_closing_pull_request(self):
+        self.closed(None, {30: "2026-08-01T20:10:41Z"})
+        self.assertIsNone(metrics.closed_by(1, set()))
+
+    def test_a_number_goes_into_one_line_only(self):
+        line = '{"issue": 12, "pr": null, "escaped": []}'
+        self.assertEqual(metrics.with_numbers(f"{line}\n{line}\n", {12: 13}), line.replace("null", "13") + f"\n{line}\n")
+
+    def test_a_number_that_cannot_be_written_is_an_error(self):
+        with self.assertRaisesRegex(RuntimeError, "type it there"):
+            metrics.with_numbers('{"pr": null, "issue": 12}', {12: 13})
+
+    def test_collect_fills_in_the_number(self):
+        repo = "https://github.com/o/r"
+        refs = {12: [(repo, 13), (repo, 15), ("https://github.com/o/other", 99)],   # 15 is open, 99 is not of here
+                14: [(repo, 16)],   # closed without a merge
+                10: [(repo, 11), (repo, 17)]}   # 11 is the first record's, 17 the second's
+        merged = {13: "2026-12-29T01:09:00Z", 15: None, 16: None, 11: "x", 17: "2026-12-30T00:00:00Z"}
+        known = {"opened": "2026-12-29T01:00:00Z", "merged": "2026-12-29T01:25:00Z", "open_defects": 1, "found": [], "engine": None}
+
+        def gh(*args):
+            if args[:2] == ("issue", "view"):
+                self.assertEqual(args[3:], ("--json", "closedByPullRequestsReferences,url,closedAt"))
+                n = int(args[2])
+                return {"url": f"{repo}/issues/{n}", "closedAt": "2026-12-30T00:00:00Z", "closedByPullRequestsReferences":
+                        [{"number": number, "url": f"{at}/pull/{number}"} for at, number in refs[n]]}
+            if args[0] == "pr" and args[-1] == "mergedAt":
+                return {"mergedAt": merged[int(args[2])]}
+            if args[0] == "pr":
+                fetched.append(args[2])
+                return {"mergedAt": None}
+            if "branch=main" in args[1]:
+                return {"workflow_runs": [FirstAttempt.RUN | {"id": 7}]}
+            return {"jobs": []} if "/jobs" in args[1] else []
+
+        text = ('{\n "cards": [\n'
+                '  {"issue": 10, "pr": 11, "review_rounds": 2, "escaped": []},\n'
+                '  {"issue": 10, "pr": null, "escaped": []},\n'
+                '  {"issue": 12, "pr": null, "escaped": ["F1"]},\n'
+                '  {"issue": 14, "pr": null, "escaped": []}\n'
+                ' ]\n}\n')
+        fetched = []
+        with tempfile.TemporaryDirectory() as root:
+            records = Path(root) / metrics.RECORDS
+            records.parent.mkdir(parents=True)
+            records.write_text(text)
+            (Path(root) / metrics.GITHUB).write_text(json.dumps({"pull_requests": {"11": known}}))
+            saved = metrics.ROOT, metrics.load, metrics.gh, metrics.git
+            metrics.ROOT, metrics.load, metrics.gh, metrics.git = Path(root), data, gh, lambda *args: ""
+            try:
+                with redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(metrics.main(["collect"]), 0, err.getvalue())
+            finally:
+                metrics.ROOT, metrics.load, metrics.gh, metrics.git = saved
+            self.assertEqual(records.read_text(), text.replace('10, "pr": null', '10, "pr": 17').replace('12, "pr": null', '12, "pr": 13'))
+        self.assertEqual(sorted(fetched), ["13", "17"])   # the numbers just found are collected in the same run
+
+
+class Messages(unittest.TestCase):
+    def test_collect_ends_in_a_message_not_a_traceback(self):
+        def hangs(cmd, **kw):
+            raise metrics.subprocess.TimeoutExpired(cmd, kw["timeout"])
+
+        def broken(cmd, **kw):
+            text = "100644 blob x\n" if cmd[1] == "ls-tree" else "GATES = (\n"
+            return metrics.subprocess.CompletedProcess(cmd, 0, text, "")
+
+        real = metrics.subprocess.run
+        self.addCleanup(setattr, metrics.subprocess, "run", real)
+        collect = metrics.collect
+        self.addCleanup(setattr, metrics, "collect", collect)
+        metrics.collect = lambda cards, known: metrics.built_at("c" * 40)
+        tmp = tempfile.TemporaryDirectory()   # a `collect` that does not fail writes its files
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(setattr, metrics, "ROOT", metrics.ROOT)
+        metrics.ROOT = Path(tmp.name)
+        (metrics.ROOT / metrics.RECORDS).parent.mkdir(parents=True)
+        (metrics.ROOT / metrics.RECORDS).write_text('{"cards": []}')
+        for run, said in ((hangs, "git ls-tree: no answer"), (broken, "tools/stage1_gates.py at cccccccccccc cannot be read")):
+            metrics.subprocess.run = run
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(metrics.main(["collect"]), 2)
+            self.assertIn(said, err.getvalue())
+
+
 class Problems(unittest.TestCase):
     def one(self, change, text):
         d = data()
@@ -739,7 +911,7 @@ class Problems(unittest.TestCase):
         self.one(lambda d: d["findings"].append(dict(d["findings"][0])), "F1 is used twice")
         self.one(lambda d: d["findings"][3].update(note="fixed"), "without a pull request")
         self.one(lambda d: d["findings"][0].update(state="opne"), "unknown state")
-        self.one(lambda d: d["board"][0].update(pr=None), "done without a pull request")
+        self.one(lambda d: (d["board"][0].update(pr=None), d["cards"].clear()), "is done but has no entry")
         self.one(lambda d: d["board"][1].update(state="soon"), "unknown state")
         self.one(lambda d: (d["board"].extend([{"issue": i, "state": "running", "pr": None} for i in (13,)]),
                             d["plan"]["steps"][1]["cards"].append(13)), "more than one")
