@@ -496,9 +496,10 @@ enum Cmd {
     /// It also draws a picture of what the written file will draw, from above and from the side, out of the moves that
     /// were read back. A file that stands at the path of the picture is replaced.
     ///
-    /// On success it prints the printed length, the filament and the time of the design, and the extent of its moves that
-    /// print: travels reach further, so it is not all the room that the head needs. The time is that of `dry simulate`: the
-    /// moves at their feedrates and the dwells, without acceleration, heating, the start or the end.
+    /// On success it prints the printed length, the filament and the time of the design, the extent of its moves that
+    /// print, and where the picture is. Travels reach further than the extent, so it is not all the room that the head
+    /// needs. The time is that of `dry simulate`: the moves at their feedrates and the dwells, without acceleration,
+    /// heating, the start or the end.
     Compile {
         /// Design JSON, with its operations at `ops` or at `l1.ops`. Its `resolve_params` count before the profile.
         design: String,
@@ -1821,9 +1822,9 @@ fn run(cli: Cli) -> ExitCode {
                 });
                 write(&path, facts.to_string());
             }
-            if let Some(path) = picture {
+            if let Some(path) = &picture {
                 write(
-                    &path,
+                    path,
                     picture::picture_svg(&complete.moves, complete.design_lines),
                 );
             }
@@ -1834,6 +1835,9 @@ fn run(cli: Cli) -> ExitCode {
                 "extent: X {:.3} to {:.3}, Y {:.3} to {:.3}, Z {:.3} to {:.3} mm",
                 x[0], x[1], y[0], y[1], z[0], z[1]
             );
+            if let Some(path) = picture {
+                println!("picture: {path}");
+            }
             ExitCode::SUCCESS
         }
         Cmd::Emit {

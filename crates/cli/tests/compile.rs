@@ -318,10 +318,14 @@ fn compile_states_the_facts() {
     assert_eq!(run.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&run.stdout),
-        "printed length: 40.000 mm\n\
-         filament: 1.996 mm\n\
-         time: 2.400 s\n\
-         extent: X 0.000 to 10.000, Y 0.000 to 10.000, Z 0.200 to 0.200 mm\n"
+        format!(
+            "printed length: 40.000 mm\n\
+             filament: 1.996 mm\n\
+             time: 2.400 s\n\
+             extent: X 0.000 to 10.000, Y 0.000 to 10.000, Z 0.200 to 0.200 mm\n\
+             picture: {}\n",
+            dir.join("o.svg").display()
+        )
     );
 
     let simulated = Command::new(env!("CARGO_BIN_EXE_dry"))
@@ -635,4 +639,22 @@ fn the_picture_states_the_extents_of_the_facts() {
         .collect();
     let wanted = [("x", "y"), ("x", "z")].map(|(a, b)| format!("{}, {}", of(a), of(b)));
     assert_eq!(stated, wanted);
+}
+
+#[test]
+fn the_picture_is_named_on_standard_output() {
+    let dir = folder("picture-line");
+    let (out, other) = (dir.join("o.gcode"), dir.join("p.svg"));
+    let line = |more: &[&str]| {
+        let run = compile(&repo(SQUARE), &repo(PROFILE), &out, more);
+        assert_eq!(run.status.code(), Some(0));
+        let said = String::from_utf8(run.stdout).unwrap();
+        let named = said.lines().filter(|line| line.starts_with("picture: "));
+        named.map(str::to_string).collect::<Vec<_>>()
+    };
+    let beside = dir.join("o.svg");
+    assert_eq!(line(&[]), [format!("picture: {}", beside.display())]);
+    let more = ["--picture", other.to_str().unwrap()];
+    assert_eq!(line(&more), [format!("picture: {}", other.display())]);
+    assert!(line(&["--no-picture"]).is_empty());
 }
