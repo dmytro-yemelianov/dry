@@ -186,11 +186,26 @@ class KlipperEmitDiff(unittest.TestCase):
             found, _ = tool.judge(WANTED, "\n".join(lines), trace(lines), (design[0] + 1, design[1] + 1))
             self.assertIn(f"line {number + 1} ", found)
 
+    def test_filament_pushed_behind_the_design_is_noticed(self):
+        lines = [*FILE[:DESIGN[1]], "G1 E5 F1800", *FILE[DESIGN[1]:]]
+        found, _ = tool.judge(WANTED, "\n".join(lines), trace(lines), DESIGN)
+        self.assertIn(f"line {DESIGN[1] + 1} ", found)
+
+    def test_a_move_straight_before_the_design_is_noticed(self):
+        lines = [*FILE[:DESIGN[0] - 1], "G1 X50 Y50 E5 F3000", *FILE[DESIGN[0] - 1:]]
+        found, _ = tool.judge(WANTED, "\n".join(lines), trace(lines), (DESIGN[0] + 1, DESIGN[1] + 1))
+        self.assertIn(f"line {DESIGN[0]} ", found)
+
     def test_a_folder_that_is_no_klipper_is_a_fault(self):
         with contextlib.redirect_stderr(io.StringIO()) as said:
             self.assertEqual(tool.main(["dry", "--local", "/nonexistent"]), 2)
         self.assertEqual(said.getvalue().count("\n"), 1)
         self.assertIn("/nonexistent is no Klipper source tree", said.getvalue())
+
+    def test_a_folder_that_is_there_and_is_no_klipper_is_a_fault(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(tool.main(["dry", "--local", folder]), 2)
+        self.assertIn(f"{folder} is no Klipper source tree", said.getvalue())
 
     def test_every_change_of_a_move_is_noticed(self):
         for n, (end, filament, speed) in enumerate(WANTED):
@@ -250,6 +265,13 @@ class KlipperEmitDiff(unittest.TestCase):
             chords = [((x + radius * math.cos(a), y + radius * math.sin(a), 0.2), 1 / 200, 20) for a in angles]
             self.assertLess(math.dist(chords[-1][0], wanted[1][0]), 1e-9)
             self.noticed(wanted, [wanted[0], *chords])
+
+    def test_a_radius_off_by_twice_the_tolerance_is_noticed(self):
+        wanted, chords = self.arc(), arc(200)
+        for off in (-0.004, 0.004):  # the tolerance is 0.002 mm
+            bent = [((x * (1 + off / 10), y * (1 + off / 10), z), filament, speed)
+                    for (x, y, z), filament, speed in chords[:-1]]  # the end stays where it is
+            self.noticed(wanted, [wanted[0], *bent, chords[-1], wanted[2]])
 
     def test_another_way_to_the_end_of_an_arc_is_noticed(self):
         wanted, chords = self.arc(), arc()

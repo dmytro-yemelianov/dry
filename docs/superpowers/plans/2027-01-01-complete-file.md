@@ -598,13 +598,18 @@ pub fn in_effect(toolpath: &Toolpath, profile: &Profile) -> Result<Toolpath, Com
 
 **Pinned:** gate 1 holds when every case compiles to a file that has the profile's start and end lines and the three
 mode lines; gate 3 when `filament_mm` and `printed_length_mm` of `--facts` equal the filament length and the extruding distance
-of `dry simulate --json` on the `--ir` file, and the extents equal those the tool works out itself from the printing
-segments of that file, each within 0.0000005 times the number of segments; gate 5 when the picture exists and is not empty; gate 2 is
-the exit code of `tools/klipper_emit_diff.py`, or `not run here` without `--klipper`.
+of `dry simulate --json` on the `--ir` file, each within 0.0000005 times the number of segments, because each is a sum
+over them; and when the extents equal those the tool works out itself from the printing segments of that file (for an
+arc, of its curve), within 0.000002, because an extent does not add up over the segments: at most four written numbers
+make one (for an arc its start, the offset of the centre and the two that give the radius); gate 5 when something
+prints and the picture of every case exists and has, in each of its two views, as many elements of the class `print` as
+the `--ir` file has printing segments (a segment prints if it pushes filament and the head moves); gate 2 is the exit
+code of `tools/klipper_emit_diff.py`, or `not run here` without `--klipper`.
 
 - [ ] **Step 1: Write the failing tests** with a stub in place of `dry`: a stub that writes a file without `M83` makes
-  gate 1 print `fails` and the tool exit 1; a stub whose facts differ from simulate by 0.01 mm makes gate 3 fail; gates
-  4 and 6 print `not built` and leave the exit code at 0 when the others hold.
+  gate 1 print `fails` and the tool exit 1; a stub whose facts differ from simulate by 0.01 mm makes gate 3 fail; a stub
+  whose picture lacks one printing element, and one that writes no picture, make gate 5 fail; gates 4 and 6 print
+  `not built` and leave the exit code at 0 when the others hold.
 - [ ] **Step 2: Run them.** `python3 -m unittest discover -s tools/tests -p 'test_stage1_gates.py'`. Expected: import error.
 - [ ] **Step 3: Implement** the tool.
 - [ ] **Step 4: Run it.** `python3 tools/stage1_gates.py target/debug/dry`. Expected: gates 1, 3, 5 `holds`, gate 2
@@ -646,6 +651,8 @@ gates are on no page. The count of open defects does not say which of them a des
   (`P2` keeps #434). A step `S2` of kind `later` stands after it: "Stage 2: the designs of the gallery print; it gets
   its own spec". `P2` to `P9` each get `"waits": "owner, 2027-01-01"`.
 - A `stage` step is done when every gate of `GATES` is built, `main_ci["gates"]` is `success`, and its cards are merged.
+  A finding of the plan may be fixed by the pull request of a card of a `stage` step as well as of a repair (today only
+  a repair's counts): a defect on the way from a design to a file is repaired there while `P2` to `P9` wait.
   A step that waits and is not done has the state `waits`; it is neither the step that is now nor the next one. No step
   is removed or renamed, no finding moves, and no count of the wrong answers changes.
 - `docs/plan.md` has the title `# Plan: stage 1, then the repairs` and begins with these lines, in this order:
@@ -658,7 +665,8 @@ gates are on no page. The count of open defects does not say which of them a des
   findings and no target: the defects on the way from a design to a file, and those in import and rewrite only, whose
   repair waits. The rule reads the `Where` cell of a finding and takes, of the names in backticks, those that are files
   (`name.ext`, with or without folders). A defect is in import and rewrite only when it names at least one file and
-  every file it names is `gcode.rs` or lies under `gcode/`. Every other open defect is on the way. Today: 15 on the way
+  every file it names is `gcode.rs` or lies under `gcode/`. `emit/gcode.rs` is another file, the writer that every
+  design goes through: a defect that names it is on the way. Every other open defect is on the way too. Today: 15 on the way
   (F33, F34, F37, F43, F54, F55, F69, F71, F72, F96, F97, F98, F99, F100, F110) and 19 in import and rewrite only. The
   target of the total stays where it is: targets are the owner's.
 - `docs/workflow.md`: the point "Decided by the owner on 2027-01-01" says that stage 1 is the step `S1`, which is now,
@@ -672,9 +680,9 @@ gates are on no page. The count of open defects does not say which of them a des
   next skip it, its state is `waits`, and the **Waiting** line lists it); `the_stage_line_has_three_states` (`success`,
   `null`, `failure`); `gates_of_finds_the_step` (a jobs answer with the step, one without it, one where it failed);
   `defects_are_split_by_the_files_they_name` (`gcode/lift.rs` and the name of a function: import and rewrite only;
-  `verify.rs` and `gcode/lift.rs`: on the way; no file named: on the way);
+  `verify.rs` and `gcode/lift.rs`: on the way; `emit/gcode.rs` alone: on the way; no file named: on the way);
   `a_card_that_is_next_in_a_step_that_waits_is_a_problem` (`check` refuses it, as it refuses a running card outside the
-  step that is now).
+  step that is now); `a_card_of_a_stage_may_fix_a_finding_of_the_plan`.
 - [ ] **Step 2: Run them.** `python3 -m unittest discover -s tools/tests -p 'test_metrics.py'`. Expected: the new tests
   fail.
 - [ ] **Step 3: Implement**, change `plan.json`, then run `python3 tools/metrics.py collect`. A test found on main that
@@ -714,7 +722,7 @@ generated CLI reference, which the list of steps before a review does not name.
 - A row of the board that says `done` needs a record of that card, and no longer a number. Where a row gives a number,
   it must be the record's, as today.
 - A finding is `fixed` with the number of its card or of its pull request (`fixed, #441`). For a finding of the plan
-  that number must be a repair card of the plan or its pull request.
+  that number must be a card of a repair or of a `stage` step, or its pull request.
 - `tools/card.py merge PR` accepts a record that names this pull request, or a record without a number whose issue the
   pull request closes (the `Closes #N` of its description).
 - This card's own record is the first without a number.

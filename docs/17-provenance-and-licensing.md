@@ -63,7 +63,7 @@ shipped in any release artifact.**
 |---|---|---|
 | `serde`, `serde_json` | core, CLI, bindings | MIT / Apache-2.0 |
 | `miniz_oxide` | core (DEFLATE) | MIT / Apache-2.0 / Zlib |
-| `libm` | core (math) | MIT / Apache-2.0 |
+| `libm` | core (math), CLI (the picture) | MIT / Apache-2.0 |
 | `clap` | CLI | MIT / Apache-2.0 |
 | `pyo3` | Python binding | MIT / Apache-2.0 |
 | `wasm-bindgen` | wasm binding | MIT / Apache-2.0 |

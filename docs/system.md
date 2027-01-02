@@ -29,7 +29,7 @@ Paths without a folder are in `crates/core/src`.
 | SYS-12 | CLI, with upload to Moonraker | files, flags | files, exit codes | `crates/cli/src/main.rs`, `crates/moonraker` | supported |
 | SYS-13 | SDKs | calls from Python, TypeScript, wasm | the same engine | `py`, `sdk/ts`, `crates/wasm` | supported |
 | SYS-14 | Comparison with Klipper | corpus files before and after `--mode safe` | pass or the first difference | `tools/klipper_motion_diff.py`, `tools/klipper` | supported |
-| SYS-15 | CNC: RS-274, GRBL, pockets | - | - | `generate/pocket.rs`, `tools/linuxcnc_motion_diff.py` | deferred |
+| SYS-15 | CNC: RS-274, GRBL, pockets | - | - | `generate/pocket.rs`, `tools/linuxcnc_motion_diff.py` | frozen |
 | SYS-16 | Robots: KRL, RAPID, APT, IRBCAM | - | - | `emit/krl.rs`, `emit/rapid.rs`, `apt.rs`, `emit/irbcam.rs` | frozen |
 | SYS-17 | 5-axis | - | - | `emit/kinematics.rs` | frozen |
 | SYS-18 | Lathe | - | - | `generate/lathe.rs` | frozen |
