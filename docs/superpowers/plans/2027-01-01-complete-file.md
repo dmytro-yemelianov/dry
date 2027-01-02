@@ -814,10 +814,11 @@ faults around them. Each is silent today. This card is the one repair of that re
 **Pinned, the end of the file:**
 - The end of the profile runs in the mode of `E` that the profile means, not in the design's `M83`. If the start is known
   to leave `E` relative, nothing is added. Otherwise `M82` and `G92 E0` stand between `; end of design motion` and the end.
-- Why `G92 E0`, and why also for a start that says nothing: of the 635 ends of `conformance/profiles`, 95 move another
-  amount of filament under `M83` than under these two lines. All 95 are of profiles whose start says `M82` or nothing, and
-  that are written for absolute `E`; `G92 E10` and `G1 E7` pull 3 mm there and push 7 mm today. `M82` alone would leave
-  `E` at the sum of the print, and `G1 E-1` would pull back all of it.
+- Why `G92 E0`, and why also for a start that says nothing: of the 635 ends of `conformance/profiles`, 89 move another
+  amount of filament under `M83` than under these two lines when they are read as Marlin, which all of them name, and 95
+  when they are read as Klipper. All of them are of profiles whose start says `M82` or nothing, and that are written for
+  absolute `E`; `G92 E10` and `G1 E7` pull 3 mm there and push 7 mm today. `M82` alone would leave `E` at the sum of the
+  print, and `G1 E-1` would pull back all of it.
 - `G90` and `G21` stay in force for the end, as a slicer leaves them. No start of the catalogue leaves `G91` or `G20`.
 
 **Pinned, warnings:**

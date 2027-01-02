@@ -121,14 +121,16 @@ back before it writes it. What it does not do yet:
 
 - **It writes the nozzle temperature and the fan, and no more.** The bed is for the start of the profile: a design has no bed
   temperature. `dry emit` writes none of them.
-- **It writes no tool change** (F34) and refuses a design that states another tool than the active one, so the start has to
-  select it. On Klipper the design may change it with a verbatim `ACTIVATE_EXTRUDER EXTRUDER=extruder1`, and `M109 S215`
-  behind it: the `M104` that Dry writes there itself does not wait. A verbatim `T1` is refused: on Marlin and RepRapFirmware
-  it leaves the offsets unknown, and to Klipper it is a macro.
-- **It refuses a tilted toolframe**, for the file has three axes. `dry emit` and other 3-axis output leave the tilt out.
+- **It writes no tool change** (F34) and refuses a design that states another tool than the active one, so the start has
+  to select it. On Klipper the design may change it with a verbatim `ACTIVATE_EXTRUDER EXTRUDER=extruder1`. Once the
+  design has printed, put `M109 S215` behind it: the `M104` that Dry writes there itself does not wait. A verbatim `T1`
+  is refused: on Marlin and RepRapFirmware it leaves the offsets unknown, and to Klipper it is a macro.
+- **It refuses an orientation that is not exactly (0, 0, 1)**, for the file has three axes: a tilted one, and also (0, 0, 2).
+  `dry emit` and other 3-axis output leave the orientation out.
 - **It refuses a start that does not home X, Y and Z**, unless verbatim lines of the design do so before its first move. It
   looks for the `G28` and not for what comes after it: motors that are turned off again lose the homing, and Dry does not
-  see that (F122).
+  see that (F122). It does not know a delta, which homes all three at any `G28`: a start that homes one with `G28 Z0` is
+  refused, and `G28` works.
 - **It warns, and writes the file,** where the design has arcs on Klipper or Marlin, where the nozzle or the bed is known to
   stay hot after the last line, and where the design was resolved for another filament diameter than that of the profile.
 - **It refuses a file that it does not know to heat the nozzle** where filament moves: at the first print, prime or
@@ -141,19 +143,20 @@ back before it writes it. What it does not do yet:
   S0` on all three firmwares does the same) the fan goes on after the print.
 - **A temperature that changes after the first printed move does not wait.** It is written as `M104`, so a design that
   cools the nozzle and heats it again prints on before it is hot.
-- **It does not know whether the printer waits.** The machine state holds targets, not waits. If the start heats with `M104 S220`
-  and the design states 220, there is no change to write, and nothing in the file waits for the heat. Use `M109` in the start.
+- **It knows one way to wait for the nozzle, `M109`.** Until the design has printed, Dry writes it itself where none has
+  waited for the target: a start with `M104 S220` is followed by `M109 S220`. So it is behind `M116`, `TEMPERATURE_WAIT` or
+  an `M109` below `if`, where the nozzle may be hot already and the line waits for nothing. Whether anything waits for the
+  bed it does not look at: use `M190` in the start.
 - **It refuses a temperature or a fan that the firmware would take for another one:** 215.5 °C on Marlin, which reads whole
   degrees, and a fan of 1/255 on RepRapFirmware, where `M106 S1` is full speed.
-- **It does not refuse a cold `unretract`** (F33). A design that pushes filament with `unretract` while the nozzle is set
-  below the minimum temperature of the profile gets its file, because verify does not judge the temperature of an unretract.
 - **Its picture is of the moves, not of the print.** It is drawn from the moves that were read back, as lines without the
   width or the height of the bead, so it shows neither gaps nor overlap between beads that lie side by side. It has two
   views, from above and along Y; what stands behind something else in a view is not told apart from it. A move with an end
   or a centre that the machine state does not know is not drawn, such as the first move of a design, whose start nobody
   knows; the picture says how many there are. A move in place, such as a retraction, has no length and does not show.
   Homing and whatever else the start does without a move are not in it. Without `--picture` it goes to `OUT` with the
-  extension `svg`, where it replaces only a picture that `dry compile` drew.
+  extension `svg`, where it replaces only a picture that `dry compile` drew. It knows one by the comment in it, and one that
+  you edited still has the comment and is replaced: keep it under another name.
 - **It verifies the design, not the start and the end of the profile.** The limits of the profile, such as the build volume,
   judge the moves of the design; a move of the start or the end that leaves the volume is not reported. The time it states
   is that of `dry simulate`, without acceleration, heating, the start or the end.
@@ -169,9 +172,10 @@ back before it writes it. What it does not do yet:
 - **It refuses a design whose verbatim G-code leaves a mode, an offset or a factor changed** (`G91`, `G92 X5`, `M220 S50`) or
   unknown, as a Klipper macro does. The end of the profile relies on them, so take the change back in the design. What is unknown
   has no command that surely brings it back (`G17` on Marlin, `M900` or `G29` on Klipper): remove it, or move it to the profile.
-- **It runs the end of the profile with absolute `E` from 0** (`M82`, `G92 E0`) unless the start is known to leave `E` relative.
-  A start that states neither `M82` nor `M83` counts as absolute, for the profiles of slicers are written so. An end that is meant as relative and
-  moves filament more than once then moves another amount, so it should state `M82` or `M83` itself.
+- **It runs the end of the profile with absolute `E`** (`M82`) unless the start is known to leave `E` relative, and
+  always from 0 (`G92 E0`). A start that states neither `M82` nor `M83` counts as absolute, for the profiles of slicers
+  are written so. An end that is meant as relative and moves filament more than once then moves another amount, so it
+  should state `M82` or `M83` itself.
 
 What the file takes for granted, because Dry cannot see it:
 
