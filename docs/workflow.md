@@ -1,6 +1,6 @@
 # How work is done here
 
-One page. The state is in [status.md](status.md), the repairs and their progress in [plan.md](plan.md), the known
+One page. The state is in [status.md](status.md), stage 1, the repairs and their progress in [plan.md](plan.md), the known
 defects in [findings.md](findings.md), and the long-term plan in [02-roadmap.md](02-roadmap.md).
 
 ## What may be worked on
@@ -71,16 +71,18 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
 
 ## The plan of the repairs
 
-- `docs/metrics/plan.json` holds the steps: a cause, its findings, its cards. `tools/metrics.py write` computes
-  [plan.md](plan.md) from it, the findings and the machine model's counts. Nobody types that a step is done.
+- `docs/metrics/plan.json` holds the steps: a stage of the compiler or a cause with its findings, and their cards.
+  `tools/metrics.py write` computes [plan.md](plan.md) from it, the findings, the machine model's counts and the gates
+  of stage 1 on main. Nobody types that a step is done. A step that `waits` says who decided it and when.
 - A finding is repaired when it is `fixed` **and** no wrong answer belongs to it any more. CI refuses `fixed` with a count
   left, an open defect that no step repairs, a finding that leaves the plan, and a running card outside the current step.
   A finding moved to another step still holds back the one it began in. A plan finding is
-  `fixed` only by the pull request of a repair card of the plan. Steps are not removed or renamed; an urgent card goes
+  `fixed` only by the pull request of a card of a repair or of a stage step of the plan. Steps are not removed or renamed; an urgent card goes
   into the current step.
 - Decided by the owner on 2027-01-01: the order of 2026-12-30, in the next two points, is suspended. Stage 1 of
   [what Dry is](00-vision-and-scope.md) is built by the cards of
-  [the plan for a complete file](superpowers/plans/2027-01-01-complete-file.md). Each is a card of the step that is now,
+  [the plan for a complete file](superpowers/plans/2027-01-01-complete-file.md). Stage 1 is the step `S1`, which is now;
+  its state is the six gates on top of [plan.md](plan.md); `P2` to `P9` wait. Each of its cards is a card of `S1`,
   moves no count of the plan unless it says so, and names the gate of stage 1 it serves.
 - Decided by the owner on 2026-12-30: after the card that is next then (issue #431), a finding that comes from a part's
   own state is repaired by moving that part (import, verify, rewrite, emit) to the one machine state of
@@ -96,8 +98,9 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
 - A repair card names the count it will lower. If the count did not fall, the card repaired nothing, whatever its tests say:
   stop and report. A finding that is not measured (P6 before emit is compared) first gets a comparison, or a test that failed
   before the repair, named in the pull request. A count of another finding that rose is explained in the pull request.
-- Run `tools/metrics.py plan` at the start of a session and after every merge, and give the owner its first lines: what is
-  done, what runs now, what is next, and the wrong answers before and after.
+- Run `tools/metrics.py plan` at the start of a session and after every merge, and give the owner its first lines: the
+  gates of stage 1 first, then what is done, what runs now, what is next, what waits, and the wrong answers before and
+  after.
 
 ## Metrics
 
@@ -109,7 +112,8 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
 - A defect that a finished card brought in is a findings row, and its number goes into that card's `escaped`, in
   the pull request whose review finds it.
 - Open defects of the printing core come before anything frozen. If their number did not fall over the last
-  cards, propose to the owner that the next card on the board is one of them.
+  cards, propose to the owner that the next card on the board is one of them. [metrics.md](metrics.md) splits the number:
+  the defects on the way from a design to a file, and those in import and rewrite only, whose repair waits.
 - Read the page before taking the next card. A missed target is a reason to propose a card, not to widen the
   running one. Targets are changed by the owner. Figures never fail a build, so recording a defect stays free.
 

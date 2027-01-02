@@ -13,6 +13,8 @@ Full checks: runs of `card.py check`, those that stopped at a cheap step or were
 | Figure | Now | Target | Met |
 |---|---|---|---|
 | Known, reproduced, still open defects | 34 (F32, F33, F34, F37, F43, F54, F55, F56, F57, F58, F59, F69, F71, F72, F73, F75, F77, F78, F81, F82, F83, F86, F87, F89, F90, F91, F92, F94, F96, F97, F98, F99, F100, F110) | 0 | **no** |
+| Of them, on the way from a design to a file | 15 (F33, F34, F37, F43, F54, F55, F69, F71, F72, F96, F97, F98, F99, F100, F110) |  |  |
+| Of them, in import and rewrite only: their repair waits | 19 (F32, F56, F57, F58, F59, F73, F75, F77, F78, F81, F82, F83, F86, F87, F89, F90, F91, F92, F94) |  |  |
 | Change of that number over the last 5 cards | +1 | below 0 | **no** |
 | Other open findings (gaps, tests, not reproduced) | 30 |  |  |
 | Fixed findings | 21 |  |  |
