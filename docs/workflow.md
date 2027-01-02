@@ -56,8 +56,9 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
   `tools/check_test_weakening.py`), the tests of the changed crates and the build variants of CI
   (`--no-default-features`), makes the generated CLI reference again (`npm run reference` in `docs/site`) when the help
   of a command or a source that `docs/site/reference/generated/manifest.json` lists changed, and lists every route to
-  the changed behaviour (commands and flags, bindings, buttons, exports, copies of the code) and every mode (firmware, absolute and relative E, with and without a profile).
-  Each has a test or a reason. In #386 and #402 later rounds found routes nobody had listed.
+  the changed behaviour (commands and flags, bindings, buttons, exports, copies of the code) and every mode (firmware,
+  absolute and relative E, with and without a profile). Each has a test or a reason. In #386 and #402 later rounds found
+  routes nobody had listed.
 - A defect that escapes a second round: stop and report. The next attempt is one rule for all routes.
 - The reviewer gives a reproduction for each finding, and someone else repeats it before the fix; what cannot be
   reproduced is marked so, not fixed. The author never accepts their own change.
@@ -77,11 +78,11 @@ tools/card.py merge PR --accepted SHA --rounds N    # only the commit the review
 - `docs/metrics/plan.json` holds the steps: a stage of the compiler or a cause with its findings, and their cards.
   `tools/metrics.py write` computes [plan.md](plan.md) from it, the findings, the machine model's counts and the gates
   of stage 1 on main. Nobody types that a step is done. A step that `waits` says who decided it and when.
-- A finding is repaired when it is `fixed` **and** no wrong answer belongs to it any more. CI refuses `fixed` with a count
-  left, an open defect that no step repairs, a finding that leaves the plan, and a running card outside the current step.
-  A finding moved to another step still holds back the one it began in. A plan finding is
-  `fixed` only by a card of a repair or of a stage step of the plan, or its pull request. Steps are not removed or renamed; an
-  urgent card goes into the current step.
+- A finding is repaired when it is `fixed` **and** no wrong answer belongs to it any more. CI refuses `fixed` with a
+  count left, an open defect that no step repairs, a finding that leaves the plan, and a running card outside the
+  current step. A finding moved to another step still holds back the one it began in. A plan finding is `fixed` only by
+  a card of a repair or of a stage step of the plan, or its pull request. Steps are not removed or renamed; an urgent
+  card goes into the current step.
 - Decided by the owner on 2027-01-01: the order of 2026-12-30, in the next two points, is suspended. Stage 1 of
   [what Dry is](00-vision-and-scope.md) is built by the cards of
   [the plan for a complete file](superpowers/plans/2027-01-01-complete-file.md). Stage 1 is the step `S1`, which is now;
