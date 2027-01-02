@@ -745,7 +745,8 @@ generated CLI reference, which the list of steps before a review does not name.
   as one on a machine that was not ready.
 
 **Pinned, the text** (`docs/workflow.md`): the list before a review names the generated CLI reference (`npm run
-reference` in `docs/site`, when the help of a command changed). The section on metrics says that a card's record holds
+reference` in `docs/site`, when the help of a command or a source that
+`docs/site/reference/generated/manifest.json` lists changed: #443 lost a full check to the hash of `docs/16`). The section on metrics says that a card's record holds
 no number and that the next card's `collect` fills it in. "After a merge" says that a finding is `fixed` with the number
 of its card or of its pull request. The guards say that `card.py check` does not start on a machine that is not ready.
 
