@@ -36,7 +36,7 @@ sha2 = "0.10"
 # `bench` job only needs the benches to compile and run (docs/13-performance-and-scale.md).
 criterion = { version = "0.5", default-features = false }
 # 9.0.x is the last line that supports the workspace MSRV (1.88).
-zip = { version = "~9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "~9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [[bench]]
 name = "engine_codec"
